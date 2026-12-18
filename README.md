@@ -20,6 +20,7 @@ This project is intended to be relatively easy to breadboard or prototype in som
 * On screen menu system
 * Kempston and Sinclair joystick emulation
 * Kempston mouse emulation
+* ULAplus 64 colour palette and the Timex screen modes (second screen, hi-colour, hi-res) on the scanline VGA builds: see [docs/ulaplus-timex.md](docs/ulaplus-timex.md)
 
 ## Updates
 05/10/25
@@ -298,6 +299,8 @@ and set FF_USE_FIND to 1
 ```
 #define FF_USE_FIND            1
 ```
+For SD cards that stop answering after the first load (snapshots and tapes fail until a reset), apply [patches/pimoroni-pico-sdcard.patch](patches/pimoroni-pico-sdcard.patch) to pimoroni-pico instead of the edit below; the patch says how.
+
 Edit:
 ```sh
 pimoroni-pico/drivers/sdcard/sdcard.c

@@ -1,0 +1,212 @@
+ULAplus and the Timex screen modes: a test to type in Spectrum BASIC
+====================================================================
+
+For the VGA builds (ZxSpectrumPicoVga_*), see docs/ulaplus-timex.md.
+Ports in decimal: 48955 = ULAplus register, 65339 = ULAplus data, 255 = Timex screen mode.
+Works in 48 BASIC and in 128 BASIC. Do part A before part B: B uses its palette.
+A reset from the emulator menu puts everything back to standard at any time
+(palette off and cleared to black, standard screen mode).
+
+
+Quick checks, one line each, right after a reset
+------------------------------------------------
+
+    PRINT IN 65339
+
+Expect 0. (255 means this image has no ULAplus.)
+
+    PRINT IN 255
+
+Expect 255. Port 255 reads 255 until something is written to it.
+
+    OUT 48955,15: OUT 65339,28: OUT 48955,0: OUT 65339,255: OUT 48955,64: OUT 65339,1
+
+Expect white text on a red screen with a red border (stronger than the normal
+red). Paper 7 and border 7 are palette entry 15, set to red; ink 0 is entry 0,
+set to white. Every other colour is still black, so in 128 BASIC the bar with
+"128 BASIC" at the bottom goes black while you type. To get back:
+
+    OUT 48955,64: OUT 65339,0
+
+or reset. Reset before part A.
+
+
+Part A: the 64 colour palette
+-----------------------------
+
+    10 FOR n=0 TO 7
+    20 LET c=224*INT (n/4)+28*(INT (n/2)-2*INT (n/4))+3*(n-2*INT (n/2))
+    30 OUT 48955,n: OUT 65339,c: OUT 48955,8+n: OUT 65339,c
+    40 LET c=32*n
+    50 OUT 48955,16+n: OUT 65339,c: OUT 48955,24+n: OUT 65339,c
+    60 LET c=32*n+28
+    70 OUT 48955,32+n: OUT 65339,c: OUT 48955,40+n: OUT 65339,c
+    80 LET c=32*n+3
+    90 OUT 48955,48+n: OUT 65339,c: OUT 48955,56+n: OUT 65339,c
+   100 NEXT n
+   110 BORDER 2: CLS
+   120 FOR f=0 TO 1: FOR b=0 TO 1: FOR p=0 TO 7
+   130 PRINT FLASH f; BRIGHT b; PAPER p; INK 9;" AB ";
+   140 NEXT p: NEXT b: NEXT f
+   150 GO SUB 200: OUT 48955,64: OUT 65339,1
+   160 GO SUB 200: OUT 48955,10: OUT 65339,224
+   170 GO SUB 200: OUT 48955,64: OUT 65339,0
+   180 GO SUB 200: STOP
+   200 PRINT AT 6,0;"IN 65339 = ";IN 65339;"   ": PAUSE 0: RETURN
+
+Lines 10-100 set the palette: the standard colours at full strength, then a
+ramp from black to green, one from red to yellow and one from blue to cyan.
+RUN, and press a key to go from each step to the next:
+
+Step 1, palette still off. The usual picture: red border, four rows of eight
+  blocks " AB ". Row 1 the normal colours, row 2 the bright ones, rows 3 and 4
+  the same and FLASHING.
+  Below them: IN 65339 = 227
+  (227 is palette entry 63 read back. 255 here means this image has no ULAplus.)
+
+Step 2, palette on (OUT 48955,64: OUT 65339,1). Nothing flashes any more.
+  Row 1: black, blue, red, magenta, green, cyan, yellow, white, all at full
+         strength (stronger than the normal non-bright colours).
+  Row 2: eight steps from black to full green.
+  Row 3: eight steps from red through orange to yellow.
+  Row 4: eight steps from blue to cyan.
+  The border is a stronger red and the rest of the screen a stronger white
+  than in step 1.
+  IN 65339 = 1
+
+Step 3, one palette entry changed (entry 10 = paper 2 = border 2, to green).
+  The border and the third block of row 1 turn green together.
+  Nothing else changes.
+  IN 65339 = 224
+
+Step 4, palette off (OUT 48955,64: OUT 65339,0). Exactly the picture of step 1
+  again, rows 3 and 4 flashing, border normal red.
+  IN 65339 = 0
+
+  Then the report "9 STOP statement, 180:2". The palette keeps its values while
+  it is off: OUT 48955,64: OUT 65339,1 brings the colours of step 3 back.
+
+
+Part B: Timex hi-colour (an attribute for every 8x1 pixels)
+-----------------------------------------------------------
+
+Type NEW first (in 128 BASIC choose 128 BASIC again from the menu). This is
+needed: the hi-colour attributes are at 24576 to 30719, and the program of
+part A reaches that far. NEW keeps the palette of part A; a reset does not.
+
+    10 BORDER 1: CLS
+    20 FOR i=1 TO 8: PRINT "8x1 attributes, Timex hi-colour": NEXT i
+    30 OUT 255,2
+    40 FOR l=0 TO 7: LET c=64+8*l+7*(l<4): LET b=24576+256*l
+    50 FOR a=b TO b+255: POKE a,c: NEXT a: NEXT l
+    60 FOR a=30720 TO 30975: POKE a,56: NEXT a
+    70 PAUSE 0: OUT 48955,64: OUT 65339,1
+    80 PAUSE 0: OUT 255,1
+    90 PAUSE 0: OUT 255,0: OUT 48955,64: OUT 65339,0
+
+(In line 40 the letter after FOR is a small L.) RUN:
+
+Step 1, hi-colour on (OUT 255,2). The screen goes black inside a blue border,
+  as the hi-colour attributes are all 0 after a reset (if the machine has run
+  other things since, there may be coloured rubbish instead). During the next
+  12 seconds or so the eight lines of text come back, striped: every character
+  row is eight thin horizontal stripes, from the top black, blue, red, magenta,
+  green, cyan, yellow, white, all bright. The text is white on the top four
+  stripes and black on the bottom four. The stripes appear one colour after
+  the other. That is 8 colours of paper in one character row, which the
+  standard screen cannot do. The lower two thirds of the screen stay black.
+  Wait until nothing changes any more (about 2 more seconds), then press a key.
+
+Step 2, hi-colour with the palette (OUT 48955,64: OUT 65339,1). The stripes
+  become eight steps from black to full green, the text green on the top four
+  stripes and black on the bottom four. The border is a stronger blue.
+  (All black here means the palette of part A was lost: there was a reset.)
+
+Step 3, second screen (OUT 255,1): the screen at 24576 shown as a normal
+  screen, still with the palette. The top third is a regular pattern of fine
+  black and white stripes and dots (the attribute bytes of step 1 seen as
+  pixels), the rest is black.
+
+Step 4, back (OUT 255,0, palette off). The normal screen with the eight lines
+  of text, normal blue border, report "0 OK, 90:4". Then:
+
+    PRINT IN 255
+
+  Expect 0: once port 255 has been written it reads back what was written.
+
+
+Part C (optional): hi-colour selected through the ULAplus port
+--------------------------------------------------------------
+
+This way only works while port 255 has not been written since the last reset,
+so reset first, then:
+
+    10 PRINT "mode group": FOR a=24576 TO 24831: POKE a,22: NEXT a
+    20 OUT 48955,66: PAUSE 0: OUT 48955,64
+    30 PRINT IN 255
+
+RUN. After a few seconds the screen goes black with eight thin red lines
+across the top third (the top pixel line of each of the first eight character
+rows has red paper). Press a key: the normal screen is back, and it prints
+255, as port 255 was never written.
+
+
+Part D: Timex hi-res (512x192, two colours)
+-------------------------------------------
+
+Each part is one line without a line number, so nothing has to be typed while
+the screen is in hi-res. Type NEW first if there is a program in memory (the
+second screen at 24576 is POKEd again).
+
+    CLS: PRINT "512 pixels": FOR a=24576 TO 26623: POKE a,170: NEXT a: OUT 255,6: PAUSE 0: OUT 255,22: PAUSE 0: OUT 255,0
+
+For about 22 seconds only "512 pixels" is on the normal screen (the POKEs),
+then:
+
+Step 1, hi-res (OUT 255,6). Black on white, and the border is white too: paper
+  and border are the bright white, clearly lighter than the normal screen.
+  In hi-res each character cell of the screen is 16 pixels wide: the left 8 are
+  the byte of the normal screen, the right 8 the byte of the second screen.
+  So "512 pixels" is at the top left with every letter half as wide as normal,
+  and the top third of the screen has 32 vertical bars, one to the right of
+  every character position, each made of 4 very fine black lines (one hi-res
+  pixel wide, one pixel apart; on some monitors they blur to grey bars). The
+  lower two thirds are empty. Press a key.
+
+Step 2, another ink (OUT 255,22 is 6+8*2, ink 2). The same picture in red on
+  cyan with a cyan border. Press a key.
+
+  The normal screen is back, with the report "0 OK, 0:10".
+
+Hi-res with the palette (the fine lines of the line above are still in the
+second screen):
+
+    OUT 48955,16: OUT 65339,3: OUT 48955,31: OUT 65339,124: OUT 48955,64: OUT 65339,1: OUT 255,6: PAUSE 0: OUT 255,0: OUT 65339,0
+
+  At once: an orange screen with an orange border and the 32 bars of fine
+  lines in blue. Whatever text is at the top of the normal screen is there
+  too, in blue with letters of half the width. (With the palette on, hi-res
+  ink i is entry 16+i and the paper and border are entry 31-i: here entry 16
+  is blue and entry 31 orange.) Press a key: the normal screen is back,
+  palette off.
+
+    PRINT IN 255
+
+  Expect 0.
+
+
+Summary of the ports
+--------------------
+
+  OUT 48955,n      n = 0..63: select palette entry n
+  OUT 65339,c      set its colour, c = 32*green + 4*red + blue
+                   (green and red 0..7, blue 0..3)
+  entry number     = 16*(2*FLASH + BRIGHT) + INK, or the same + 8 + PAPER
+                   border colour b = entry 8 + b
+  OUT 48955,64: OUT 65339,1    palette on  (,0 = off)
+  OUT 255,2        hi-colour: pixels at 16384, attributes at 24576 (8x1)
+  OUT 255,1        second screen: pixels at 24576, attributes at 30720
+  OUT 255,6+8*i    hi-res, 512x192: of every 16 pixels the left 8 are the byte
+                   at 16384.. and the right 8 the byte at 24576..; ink i
+                   (0..7) on paper 7-i, both bright, the border is the paper
+  OUT 255,0        standard screen

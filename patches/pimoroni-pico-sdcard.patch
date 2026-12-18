@@ -1,0 +1,298 @@
+SD card fix for the pico-zxspectrum builds that use the Pimoroni SD card
+driver over PIO SPI (pimoroni-pico/drivers/sdcard/sdcard.c).
+
+The fault: the first load from the card works, later ones fail until a
+reset (snapshots, tapes; the file list shows "??????.???").
+
+Apply in the pimoroni-pico clone, to the file as it is in git:
+    git checkout drivers/sdcard/sdcard.c      (drops the README's clkdiv 3.0 -> 3.6 edit, which this replaces)
+    git apply ../pico-zxspectrum/patches/pimoroni-pico-sdcard.patch
+The README's other edit (FF_USE_FIND 1 in drivers/fatfs/ffconf.h) is still needed.
+
+Images built with it run on a Pico with the Pimoroni VGA Demo Base. The
+paths that recover from a failed read were exercised in a host simulation
+only.
+
+What it changes (PIO build, unless noted):
+- The SPI clock is worked out from clk_sys and put right again when clk_sys
+  changes. The emulator mounts the card at the boot clock (125 or 150 MHz) and
+  then raises clk_sys to 250/252/270 MHz for its video mode, which doubled the
+  SPI clock behind the driver's back (to clk_sys/14.4 = 17.4 to 18.75 MHz; the
+  released images with divider 3.0: 20.8 to 22.5 MHz).
+- Data rate 12.5 MHz at most (SDCARD_PIO_SPI_HZ), divider a whole number.
+- The card is set up at 100 kHz (CLK_SLOW), as the SD specification asks,
+  not at the data rate.
+- A read or write that fails is tried again (SDCARD_RETRIES, 2) after the card
+  has been set up again. Before, a card that stopped answering once failed
+  every later access until reset: nothing initialised it again. (All builds.)
+- The PIO program is loaded once. Before, every mount attempt loaded it again
+  and the 12th or so stopped the firmware in pio_add_program (no card in the
+  slot at power up, then refresh in the menu).
+
+diff --git a/drivers/sdcard/sdcard.c b/drivers/sdcard/sdcard.c
+index 754a82f..f951219 100644
+--- a/drivers/sdcard/sdcard.c
++++ b/drivers/sdcard/sdcard.c
+@@ -53,6 +53,20 @@
+ #define CLK_SLOW	(100 * KHZ)
+ #define CLK_FAST	(30 * MHZ)
+ 
++/* SPI clock of the PIO build once the card is set up. MISO is sampled half a
++/  clock after the card is told to shift, so the rate decides how long the
++/  pads, the wiring and the card (up to 14ns by itself) may take: 40ns here.
++/  It was 17 to 22MHz (clk_sys / 14.4 or / 12, with clk_sys at 250 to 270MHz),
++/  which left 22 to 28ns. */
++#ifndef SDCARD_PIO_SPI_HZ
++#define SDCARD_PIO_SPI_HZ	(12500 * KHZ)
++#endif
++
++/* Times a failed read or write is tried again, after setting the card up again */
++#ifndef SDCARD_RETRIES
++#define SDCARD_RETRIES	2
++#endif
++
+ static volatile
+ DSTATUS Stat = STA_NOINIT;	/* Physical drive status */
+ 
+@@ -87,10 +101,46 @@ static inline void cs_deselect(uint cs_pin) {
+     asm volatile("nop \n nop \n nop"); // FIXME
+ }
+ 
++#ifdef SDCARD_PIO
++/* The PIO program takes 4 PIO clocks for a bit, and the PIO clock is clk_sys
++/  divided: the divider has to follow clk_sys. */
++static uint32_t pio_spi_hz;		/* SPI clock asked for (0: not set up yet) */
++static uint32_t pio_spi_sys_hz;	/* clk_sys the divider was worked out for */
++
++static uint32_t pio_spi_clkdiv(uint32_t hz)
++{
++	uint32_t sys_hz = clock_get_hz(clk_sys);
++	/* Rounded up to a whole number: never faster than asked for, and every
++	/  clock has the same length (a fractional divider makes short ones) */
++	uint32_t div = (sys_hz + 4 * hz - 1) / (4 * hz);
++
++	pio_spi_hz = hz;
++	pio_spi_sys_hz = sys_hz;
++	return div < 1 ? 1 : div > 65535 ? 65535 : div;
++}
++
++static void pio_spi_set_hz(uint32_t hz)
++{
++	pio_sm_set_clkdiv(pio_spi.pio, pio_spi.sm, (float)pio_spi_clkdiv(hz));
++}
++#endif
++
++/* clk_sys may change after the card was set up (a program that reads its
++/  settings from the card before it chooses the clock for its video mode does
++/  that): put the SPI clock back to what was asked for. */
++static void spi_clock_check(void)
++{
++#ifdef SDCARD_PIO
++	if (pio_spi_hz && clock_get_hz(clk_sys) != pio_spi_sys_hz) pio_spi_set_hz(pio_spi_hz);
++#endif
++}
++
+ static void FCLK_SLOW(void)
+ {
+ #ifndef SDCARD_PIO
+     spi_set_baudrate(SDCARD_SPI_BUS, CLK_SLOW);
++#else
++    pio_spi_set_hz(CLK_SLOW);
+ #endif
+ }
+ 
+@@ -98,6 +148,8 @@ static void FCLK_FAST(void)
+ {
+ #ifndef SDCARD_PIO
+     spi_set_baudrate(SDCARD_SPI_BUS, CLK_FAST);
++#else
++    pio_spi_set_hz(SDCARD_PIO_SPI_HZ);
+ #endif
+ }
+ 
+@@ -160,12 +212,16 @@ void init_spi(void)
+     gpio_set_dir(SDCARD_PIN_SPI0_MISO, GPIO_OUT);
+     gpio_set_dir(SDCARD_PIN_SPI0_MOSI, GPIO_OUT);
+ 
+-	float clkdiv = 3.0f;
++	/* The card is set up at CLK_SLOW, as the SD specification asks for */
++	float clkdiv = (float)pio_spi_clkdiv(CLK_SLOW);
+ 	int cpol = 0;
+ 	int cpha = 0;
+-	uint cpha0_prog_offs = pio_add_program(pio_spi.pio, &spi_cpha0_program);
++	/* The program is loaded once: this function runs each time the card is
++	/  mounted, and the PIO has room for 32 instructions only */
++	static int cpha0_prog_offs = -1;
++	if (cpha0_prog_offs < 0) cpha0_prog_offs = pio_add_program(pio_spi.pio, &spi_cpha0_program);
+ 	pio_spi_init(pio_spi.pio, pio_spi.sm,
+-				cpha0_prog_offs,
++				(uint)cpha0_prog_offs,
+ 				8,       // 8 bits per SPI frame
+ 				clkdiv,
+ 				cpha,
+@@ -342,24 +398,17 @@ BYTE send_cmd (		/* Return value: R1 resp (bit7==1:Failed to send) */
+ 
+ 
+ /*-----------------------------------------------------------------------*/
+-/* Initialize disk drive                                                 */
++/* Set the card up: SPI mode, card type                                  */
+ /*-----------------------------------------------------------------------*/
+ 
+-DSTATUS disk_initialize (
+-	BYTE drv		/* Physical drive number (0) */
+-)
++static
++DSTATUS card_init (void)
+ {
+ 	BYTE n, cmd, ty, ocr[4];
+ 	const uint32_t timeout = 1000; /* Initialization timeout = 1 sec */
+ 	uint32_t t;
+ 
+ 
+-	if (drv) return STA_NOINIT;			/* Supports only drive 0 */
+-	init_spi();							/* Initialize SPI */
+-    sleep_ms(10);
+-
+-	if (Stat & STA_NODISK) return Stat;	/* Is card existing in the soket? */
+-
+ 	FCLK_SLOW();
+ 	CS_LOW();
+ 	for (n = 10; n; n--) xchg_spi(0xFF);	/* Send 80 dummy clocks */
+@@ -400,6 +449,33 @@ DSTATUS disk_initialize (
+ 	return Stat;
+ }
+ 
++/* A read or write failed. Set the card up again, as after power up: a card
++/  that lost its state (a dip of its supply, a damaged command) answers no
++/  command until then, and FatFs asks for that only when it mounts. */
++static
++int card_recover (void)	/* 1:OK, 0:Failed */
++{
++	return (card_init() & STA_NOINIT) ? 0 : 1;
++}
++
++
++/*-----------------------------------------------------------------------*/
++/* Initialize disk drive                                                 */
++/*-----------------------------------------------------------------------*/
++
++DSTATUS disk_initialize (
++	BYTE drv		/* Physical drive number (0) */
++)
++{
++	if (drv) return STA_NOINIT;			/* Supports only drive 0 */
++	init_spi();							/* Initialize SPI */
++    sleep_ms(10);
++
++	if (Stat & STA_NODISK) return Stat;	/* Is card existing in the soket? */
++
++	return card_init();
++}
++
+ 
+ 
+ /*-----------------------------------------------------------------------*/
+@@ -421,16 +497,13 @@ DSTATUS disk_status (
+ /* Read sector(s)                                                        */
+ /*-----------------------------------------------------------------------*/
+ 
+-DRESULT disk_read (
+-	BYTE drv,		/* Physical drive number (0) */
++static
++DRESULT read_sectors (
+ 	BYTE *buff,		/* Pointer to the data buffer to store read data */
+ 	LBA_t sector,	/* Start sector number (LBA) */
+ 	UINT count		/* Number of sectors to read (1..128) */
+ )
+ {
+-	if (drv || !count) return RES_PARERR;		/* Check parameter */
+-	if (Stat & STA_NOINIT) return RES_NOTRDY;	/* Check if drive is ready */
+-
+ 	if (!(CardType & CT_BLOCK)) sector *= 512;	/* LBA ot BA conversion (byte addressing cards) */
+ 
+ 	if (count == 1) {	/* Single sector read */
+@@ -453,6 +526,27 @@ DRESULT disk_read (
+ 	return count ? RES_ERROR : RES_OK;	/* Return result */
+ }
+ 
++DRESULT disk_read (
++	BYTE drv,		/* Physical drive number (0) */
++	BYTE *buff,		/* Pointer to the data buffer to store read data */
++	LBA_t sector,	/* Start sector number (LBA) */
++	UINT count		/* Number of sectors to read (1..128) */
++)
++{
++	DRESULT res;
++	int retry = 0;
++
++	if (drv || !count) return RES_PARERR;		/* Check parameter */
++	if (Stat & STA_NOINIT) return RES_NOTRDY;	/* Check if drive is ready */
++
++	spi_clock_check();
++	while ((res = read_sectors(buff, sector, count)) != RES_OK) {
++		if (retry++ >= SDCARD_RETRIES || !card_recover()) break;
++	}
++
++	return res;
++}
++
+ 
+ 
+ #if !FF_FS_READONLY && !FF_FS_NORTC
+@@ -507,17 +601,13 @@ int xmit_datablock (	/* 1:OK, 0:Error */
+ /* Write sector(s)                                                       */
+ /*-----------------------------------------------------------------------*/
+ 
+-DRESULT disk_write (
+-	BYTE drv,			/* Physical drive number (0) */
++static
++DRESULT write_sectors (
+ 	const BYTE *buff,	/* Ponter to the data to write */
+ 	LBA_t sector,		/* Start sector number (LBA) */
+ 	UINT count			/* Number of sectors to write (1..128) */
+ )
+ {
+-	if (drv || !count) return RES_PARERR;		/* Check parameter */
+-	if (Stat & STA_NOINIT) return RES_NOTRDY;	/* Check drive status */
+-	if (Stat & STA_PROTECT) return RES_WRPRT;	/* Check write protect */
+-
+ 	if (!(CardType & CT_BLOCK)) sector *= 512;	/* LBA ==> BA conversion (byte addressing cards) */
+ 
+ 	if (!_select()) return RES_NOTRDY;
+@@ -542,6 +632,28 @@ DRESULT disk_write (
+ 
+ 	return count ? RES_ERROR : RES_OK;	/* Return result */
+ }
++
++DRESULT disk_write (
++	BYTE drv,			/* Physical drive number (0) */
++	const BYTE *buff,	/* Ponter to the data to write */
++	LBA_t sector,		/* Start sector number (LBA) */
++	UINT count			/* Number of sectors to write (1..128) */
++)
++{
++	DRESULT res;
++	int retry = 0;
++
++	if (drv || !count) return RES_PARERR;		/* Check parameter */
++	if (Stat & STA_NOINIT) return RES_NOTRDY;	/* Check drive status */
++	if (Stat & STA_PROTECT) return RES_WRPRT;	/* Check write protect */
++
++	spi_clock_check();
++	while ((res = write_sectors(buff, sector, count)) != RES_OK) {
++		if (retry++ >= SDCARD_RETRIES || !card_recover()) break;
++	}
++
++	return res;
++}
+ #endif
+ 
+ 
+@@ -563,6 +675,7 @@ DRESULT disk_ioctl (
+ 	if (drv) return RES_PARERR;					/* Check parameter */
+ 	if (Stat & STA_NOINIT) return RES_NOTRDY;	/* Check if drive is ready */
+ 
++	spi_clock_check();
+ 	res = RES_ERROR;
+ 
+ 	switch (cmd) {

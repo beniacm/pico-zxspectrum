@@ -99,6 +99,7 @@ void ZxSpectrum::reset(ZxSpectrumType type)
   memset(_RAM, 0, sizeof(_RAM));
   _port254 = 0x20;  //0x30;
   _ay.reset();
+  _ulaPlus.reset();
   if (_keyboard1) _keyboard1->reset();
   if (_keyboard2) _keyboard2->reset();
   if (_mouse) _mouse->reset();

@@ -13,6 +13,7 @@
 #include "128k_rom_1.h"
 #include "128k_rom_2.h"
 #include "ZxSpectrumAy.h"
+#include "ZxSpectrumUlaPlus.h"
 #include "hardware/pwm.h"
 #include "ZxSpectrumAudio.h"
 #include "ZxSpectrumMouse.h"
@@ -60,6 +61,7 @@ private:
   PulseProcChain _pulseChain;
   
   ZxSpectrumAy _ay;
+  ZxSpectrumUlaPlus _ulaPlus;
   ZxSpectrumType _type;
   ZxSpectrumIntSource _intSource;
   uint32_t _modMul;
@@ -159,6 +161,15 @@ private:
       return _mouse->buttons();
     }
 
+    if (address == ZX_SPECTRUM_ULAPLUS_DATA_PORT) {
+      return _ulaPlus.readData();
+    }
+
+    // Timex screen mode
+    if ((address & 0xFF) == 0xFF) {
+      return _ulaPlus.readTimex();
+    }
+
     return 0xFF;
   }
 
@@ -188,6 +199,24 @@ inline void writeIO(uint16_t address, uint8_t value)
         }
 			  return;
 		  }; 
+
+      if (address == ZX_SPECTRUM_ULAPLUS_REG_PORT)
+      {
+        _ulaPlus.writeReg(value);
+        return;
+      } //BF3B
+
+      if (address == ZX_SPECTRUM_ULAPLUS_DATA_PORT)
+      {
+        _ulaPlus.writeData(value);
+        return;
+      } //FF3B
+
+      if ((address & 0xFF) == 0xFF)
+      {
+        _ulaPlus.writeTimex(value);
+        return;
+      } //xxFF Timex screen mode
   	}
     else
 	    {
@@ -312,6 +341,7 @@ public:
   ZxSpectrumKeyboard *keyboard1() { return _keyboard1; }
   ZxSpectrumKeyboard *keyboard2() { return _keyboard2; }
   ZxSpectrumMouse *mouse() { return _mouse; }
+  ZxSpectrumUlaPlus *ulaPlus() { return &_ulaPlus; }
   
   void tzxOptionHandlers(
     std::function<void()> clearOptions,

@@ -32,6 +32,7 @@ set(HOST_TEST_INCLUDES
 foreach(target
   pulse_proc
   ay
+  ulaplus
 )
   add_executable(${target}_tests
     ${PULSE_PROC_SRC}
@@ -43,3 +44,5 @@ foreach(target
   add_test(NAME ${target}_suite COMMAND ${target}_tests)
   set_tests_properties(${target}_suite PROPERTIES TIMEOUT 10)
 endforeach()
+
+target_sources(ulaplus_tests PRIVATE ${PICO_PROJECT_FOLDER}/src/ZxSpectrumPrepareScanvideoScanline.cpp)

@@ -202,6 +202,9 @@ void __not_in_flash_func(ZxScanlineVgaRenderLoop)(
   scanvideo_setup(_scanvideo_mode);
   scanvideo_timing_enable(true);
 
+  // This renderer can show the ULAplus palette and the Timex screen modes
+  zxSpectrum.ulaPlus()->colourHandler(zx_scanvideo_ulaplus_colour);
+
   unsigned char* screenPtr = zxSpectrum.screenPtr();
   unsigned char* attrPtr = screenPtr + (32 * 24 * 8);
 
@@ -244,6 +247,21 @@ void __not_in_flash_func(ZxScanlineVgaRenderLoop)(
         scanline_buffer,
         y - blankTopLines,
         frame_num);
+    }
+    else if (const uint32_t video = zxSpectrum.ulaPlus()->video()) {
+      unsigned char* p = screenPtr;
+      if (video & ZX_SPECTRUM_VIDEO_PAGE) p = zxSpectrum.memPtr(video & ZX_SPECTRUM_VIDEO_PAGE7 ? 7 : 5);
+      // The second screen is 0x2000 above the first one
+      unsigned char* s = video & ZX_SPECTRUM_VIDEO_SCREEN1 ? p + 0x2000 : p;
+      zx_prepare_scanvideo_scanline_ex(
+        scanline_buffer, 
+        y - blankTopLines, 
+        frame_num,
+        s,
+        video & ZX_SPECTRUM_VIDEO_EXT ? p + 0x2000 : s + (32 * 24 * 8),
+        zxSpectrum.borderColour(y - blankTopLines),
+        video
+      );
     }
     else { 
       zx_prepare_scanvideo_scanline(

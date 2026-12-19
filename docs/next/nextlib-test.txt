@@ -1,9 +1,13 @@
 nextlib and nextdemo on the Pico: a test
 ========================================
 
-For the images ZxSpectrumPicoVga_*_round4.uf2 (VGA), and the same with
-_round4_didaktik (with the Didaktik ROMs, local only). They have everything
-of the _round3b images too (see round3-test.txt), and:
+For the images ZxSpectrumPicoVga_*_round4b.uf2 (VGA), and the same with
+_round4b_didaktik (with the Didaktik ROMs, local only). They are the round 4
+images with new tapes in the flash (round 4b): the library stops with
+"J Invalid I/O device" on a machine without the Next registers, the finish
+puts back the Next registers it changed, and two lines of the last page of the
+demo are shorter. The emulator itself is the same as in round 4. They have
+everything of the _round3b images too (see round3-test.txt), and:
   - two tapes in the flash: nextlib (a library for BASIC, see nextlib.txt)
     and nextdemo (a demo of it). They need no SD card.
   - in the menu: F1, Tape player, "Built-in tapes" (key 5).
@@ -49,9 +53,9 @@ Step 2: watch it. After each picture it waits 5 seconds (a key goes on at
      standard screen behind.
   7. ULAplus: dark blue, "ULAplus: 32 papers here" and 4 rows of 8
      coloured boxes each (32 colours, from the 64 of ULAplus).
-  8. A white page "What this machine has": machine id 8 (an emulator),
-     core 3.2.3, BASIC 48, free memory, speed 0, the modes, Layer 2 in the
-     banks 2 to 4.
+  8. A white page "What this machine has": "Machine id 8: an emulator",
+     core 3.2.3, BASIC 48, free memory, speed 0, the modes, "Layer 2: the
+     16K banks 2 to 4". No line runs on into the next one.
   At the end: "nextdemo has ended. The memory is as it was..." and
   "9 STOP statement, 950:6". The border is white.
   On the PC the drawing took 35 seconds with the fast speed; if the Pico
@@ -111,6 +115,9 @@ Step 2: type these (each one ENTER; FN is symbol shift 2 in E mode):
     -> the standard screen again, white
   RANDOMIZE USR 61443
     -> nothing to see: the memory is as before the set-up
+  OUT 9275,18: PRINT IN 9531
+    (OUT and IN: E mode, then symbol shift O and symbol shift I)
+    -> 8: the bank of Layer 2 as before the set-up (the library had 2 there)
 
 Step 3 (Layer 2 with the standard screen in front, Pico 1 limit):
   RANDOMIZE USR 61440: RANDOMIZE FN m(5,0): FOR i=0 TO 191: RANDOMIZE FN r(0,i,256,1,i): NEXT i
@@ -146,7 +153,24 @@ Step 3 (needs the SD card): F11, then
   PC), or LOAD "nextlib" keeps loading it.
 
 
-Part 5: on a real Next (if you have one)
+Part 5: a second set-up and the registers (48K)
+-----------------------------------------------
+
+Step 1: F11. Then (each one ENTER; OUT and IN as in part 3):
+  OUT 9275,20: OUT 9531,85
+    (the transparent colour 85 instead of 227: the library sets 227)
+  LOAD "nextlib"
+  RANDOMIZE USR 61440
+    -> nothing to see (a second set-up does not copy the memory again)
+  RANDOMIZE FN m(5,0): PRINT #4; AT 1,1; INK 255; PAPER 0;"again"
+    -> "again" in white on black at the top left
+  RANDOMIZE USR 61443
+    -> the standard screen as before
+  OUT 9275,20: PRINT IN 9531
+    -> 85: the finish has put back the value from before the set-up
+
+
+Part 6: on a real Next (if you have one)
 ----------------------------------------
 
 Copy nextlib.tap and nextdemo.tap to the SD card of the Next. In the

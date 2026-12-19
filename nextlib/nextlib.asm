@@ -7,7 +7,7 @@
 ;
 ;   RANDOMIZE USR 61440        set-up (the loader does it): the memory below, the palettes,
 ;                              the standard screen, PRINT #4
-;   RANDOMIZE USR 61443        finish: the memory as it was before the set-up
+;   RANDOMIZE USR 61443        finish: the memory and the registers as they were before the set-up
 ; and with DEF FN (the loader nextlib.bas has the lines), for example RANDOMIZE FN p(10,20,2):
 ;   FN m(n,i)        mode n: 0 standard, 1 Timex hi-colour, 2 Timex hi-res (ink i), 3 LoRes,
 ;                    4 Radastan, 5 Layer 2; it clears the picture
@@ -93,6 +93,18 @@ rreg:   ld bc,NREG
         inc b
         in a,(c)
         ret
+
+; Read the registers of the list of register, value pairs at HL into its values
+saveregs:
+        ld a,(hl)
+        inc a
+        ret z
+        dec a
+        inc hl
+        call rreg
+        ld (hl),a
+        inc hl
+        jr saveregs
 
 ; Write the list of register, value pairs at HL, up to 255
 nregs:  ld a,(hl)
@@ -248,7 +260,32 @@ copypage:
         ldir
         ret
 
-setup:  di
+; No Next registers: a BASIC error, nothing written
+nonext: ei
+        rst 8
+        db 0x12                 ; J Invalid I/O device
+
+setup:  ; First a look at the memory map, without writing anything: on a machine without the Next
+        ; registers (a Spectrum, an emulator without them) the set-up stops with
+        ; "J Invalid I/O device". On a Next and on the emulator slot 2 has page 10 and the slots 4
+        ; and 5 the pages 4 and 5 (12 and 13 after the set-up). Elsewhere the port gives 255 or
+        ; what is on the bus. With the interrupt off, so that no interrupt routine (NextZXOS or
+        ; one of a program) can select another register between the select and the read.
+        di
+        ld a,0x52
+        call rreg
+        cp PG_SCR
+        jr nz,nonext
+        ld a,0x54
+        call rreg
+        and 0xF7                ; 4 or 12 -> 4
+        cp L2BANK * 2
+        jr nz,nonext
+        ld a,0x55
+        call rreg
+        and 0xF7                ; 5 or 13 -> 5
+        cp L2BANK * 2 + 1
+        jr nz,nonext
         ld (savesp),sp          ; the stack can be in a slot that changes
         ld sp,stack
         ld a,0x53
@@ -265,6 +302,8 @@ setup:  di
         call rreg
         cp PG_B4
         jr z,.m4
+        ld hl,saved             ; the registers the library changes, for the finish
+        call saveregs
         ld a,L2BANK * 2
         ld e,PG_B4
         call copypage
@@ -358,6 +397,8 @@ finish: di
         ld a,0x55
         ld e,L2BANK * 2 + 1
         call nreg
+        ld hl,saved             ; and the registers as they were before the set-up
+        call nregs
 .m4:    ld hl,0
         ld (STRM4),hl
         ld sp,(savesp)
@@ -1585,6 +1626,9 @@ le2:    dw 0
 rx:     dw 0
 rn:     dw 0
 savesp: dw 0
+; The registers that the set-up changes and the finish puts back (the memory map apart), with
+; their values from before the set-up
+saved:  db 0x12,0, 0x14,0, 0x42,0, 0x43,0, 0x40,0, 0x4A,0, 0xFF
         ds 32
 stack:
 nl_end:

@@ -60,15 +60,15 @@
 810 RANDOMIZE FN m(0,0): RANDOMIZE FN c(56): RANDOMIZE FN x(7,v)
 820 LET i=FN n(0): LET r=FN n(1)
 830 PRINT #4; AT 0,0; INK 1; PAPER 5;"  What this machine has         "
-840 PRINT #4; AT 2,0; INK 0; PAPER 7;"Machine id ";i;: IF i=8 THEN PRINT #4;" (an emulator)";
-850 IF i=10 THEN PRINT #4;" (a ZX Spectrum Next)";
+840 PRINT #4; AT 2,0; INK 0; PAPER 7;"Machine id ";i;: IF i=8 THEN PRINT #4;": an emulator";
+850 IF i=10 THEN PRINT #4;": ZX Spectrum Next";
 860 PRINT #4'"Core ";INT (r/16);".";r-16*INT (r/16);".";FN n(14)
 870 PRINT #4'"BASIC ";: IF PEEK 23611-32*INT (PEEK 23611/32)>=16 THEN PRINT #4;"128": GO TO 890
 880 PRINT #4;"48"
 890 PRINT #4'"Free for BASIC ";PEEK 23730+256*PEEK 23731-PEEK 23653-256*PEEK 23654;" bytes"
 900 PRINT #4'"Speed register 7: ";FN n(7)
 910 PRINT #4''"Modes: standard, Timex hi-colour"'"and hi-res, LoRes, Radastan,"'"Layer 2, ULAplus, Next palettes"
-920 PRINT #4''"Layer 2 is in the 16K banks ";FN n(18);" to ";FN n(18)+2
+920 PRINT #4''"Layer 2: the 16K banks ";FN n(18);" to ";FN n(18)+2
 930 PRINT #4''"LIST to see how it is done."'"nextlib.txt tells every call."
 940 GO SUB 9000
 950 RANDOMIZE FN m(0,0): RANDOMIZE USR @v_finish@: BORDER 7: CLS : PRINT "nextdemo has ended."'"The memory is as it was. For the"'"calls again: RANDOMIZE USR @v_setup@": STOP

@@ -51,10 +51,16 @@ superset of what is here.
   screen, hi-colour, and the menu with extra ROMs.
 - Everything else only on a PC: unit tests from the Next's register
   documentation (`test/host`), and the emulator's own code run on the PC
-  with BASIC programs typed in and the pictures compared. The library tape
-  was also run in ZEsarUX's Next machine, which shows the standard screen,
-  hi-res, LoRes and Layer 2 as expected (ZEsarUX does not show hi-colour,
-  Radastan or this ULAplus palette, so those rest on the documentation).
+  with BASIC programs typed in and the pictures compared.
+- The two tapes were run in ZEsarUX's Next machine in six set-ups (the 48K
+  and 128K machines of the boot menu, NextZXOS 2.06 in 48K, 128K and USR 0
+  mode, the fast 48K start): the demo runs to its end, the standard screen,
+  hi-colour, hi-res, LoRes and Layer 2 are the same pictures as here, and the
+  registers are as before the load afterwards. ZEsarUX does not draw Radastan
+  or this ULAplus palette on its Next machine; for those two the registers
+  and the screen memory were compared instead.
+- On a Spectrum without the Next registers the library stops with
+  "J Invalid I/O device" (seen in ZEsarUX's 48K and 128K machines).
 - Not tested on a real Next.
 
 ## Step by step texts, to type in BASIC

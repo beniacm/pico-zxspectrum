@@ -1,7 +1,7 @@
 nextlib: the screen modes of the ZX Spectrum Next from Spectrum BASIC
 ====================================================================
 
-nextlib is a small machine code library (2699 bytes, of which 2606 are code
+nextlib is a small machine code library (2770 bytes, of which 2664 are code
 and tables) for Spectrum BASIC. With it a BASIC program can use the screen
 modes of the Next: Timex hi-colour, Timex hi-res (512 x 192), LoRes (128 x 96
 in 256 colours), Radastan (128 x 96 in 16 colours) and Layer 2 (256 x 192 in
@@ -16,7 +16,9 @@ The emulator has two tapes in its flash, so they work with no SD card:
   nextlib    the library, with a short BASIC loader
   nextdemo   a demo program in BASIC that shows all of it, with the library
 The files nextlib.tap and nextdemo.tap are the same tapes, for a Next or for
-another emulator.
+another emulator. On a machine without the Next registers (a Spectrum 48K or
+128K, an emulator of one) the set-up stops with "J Invalid I/O device" and
+changes nothing: the loader stops at line 9990, the demo at line 2.
 
 
 1. Loading
@@ -75,10 +77,12 @@ the picture are left out, so a line or a rectangle can go over the edge.
 Two more calls, without FN:
   RANDOMIZE USR 61440   set-up (the loader does it). Again any time: it puts
                         the palettes, the mode and PRINT #4 back as after
-                        the first set-up.
-  RANDOMIZE USR 61443   finish: the standard screen and the memory as before
-                        the set-up (part 6). PRINT #4 is closed. After it only
-                        RANDOMIZE USR 61440 works, the FN calls do not.
+                        the first set-up. Without the Next registers it
+                        gives "J Invalid I/O device" (part 5).
+  RANDOMIZE USR 61443   finish: the standard screen, the memory and the Next
+                        registers as before the set-up (part 6). PRINT #4 is
+                        closed. After it only RANDOMIZE USR 61440 works, the
+                        FN calls do not.
 
 
 3. The calls
@@ -269,7 +273,10 @@ FN x(r,v)  writes v to Next register r. Only for registers you know:
 
   B Integer out of range   FN m above 5, FN g above 7
   4 Out of memory          FN g with RAMTOP at 40960 or above
-  J Invalid I/O device     INPUT #4
+  J Invalid I/O device     INPUT #4; the set-up on a machine without the
+                           Next registers (it looks at the memory map, registers
+                           0x52, 0x54 and 0x55, before it writes anything, and
+                           stops there: nothing is changed)
   O Invalid stream         PRINT #4 before the set-up or after the finish
 Other numbers are not checked: a palette entry or a register is taken as the
 lowest 8 bits of the number.
@@ -278,7 +285,7 @@ lowest 8 bits of the number.
 6. The memory
 -------------
 
-The library is at 61440 to 64138 (the UDGs from 65368 on are not touched).
+The library is at 61440 to 64209 (the UDGs from 65368 on are not touched).
 CLEAR 61439 leaves 37591 bytes for BASIC, the same in 48 BASIC and 128 BASIC
 (CLEAR 40959 for FN g leaves 17111).
 
@@ -319,6 +326,24 @@ The same map on every machine:
 The finish (RANDOMIZE USR 61443) copies the pages back and puts the map back
 as it was: then the RAM disk can be used again (what was in it before the
 set-up is gone).
+
+The Next registers: the finish puts back the standard screen (as FN m(0,0)
+does: the Timex modes, LoRes, Radastan, Layer 2 and ULAplus off, no scroll,
+the whole picture in the clip windows) and the registers the set-up changed,
+with the values they had before it: 0x12 (the bank of Layer 2), 0x14 (the
+transparent colour), 0x40, 0x42, 0x43 (the palette control: which palettes
+are shown and written, ULANext) and 0x4A (the fallback colour). The memory
+map is put back too. The values are taken by the set-up that moves the memory
+map; a second set-up without the finish in between keeps them. FN x(r,v) is
+yours: what you write with it stays (unless it is one of these registers).
+The palettes are not put back: the first ULA palette and the first Layer 2
+palette keep the colours of the library (and what FN k and FN j wrote). That
+does not show on the standard screen: after the finish it uses only the
+entries 0 to 15 (ink) and 16 to 31 (paper) of the ULA palette, and the
+library puts there the colours a Next has after a reset; the others (32 to
+255, the ULAplus entries 192 to 255, the Layer 2 palette) are only seen with
+LoRes, ULANext, ULAplus or Layer 2 on, which a program sets up for itself. A
+reset puts them back.
 
 Also:
   - NEW keeps the map, but closes PRINT #4 and takes away the DEF FN lines:
@@ -382,15 +407,22 @@ Next registers (ports 9275 and 9531), with the values a Next needs:
     pages at 0-16383 and 49152-65535, so the map of the middle 32K stays.
 These are what the documents of the Next core (nextreg.txt, ports.txt) say.
 The library was not tried on a real Next. It was tried on ZEsarUX 13.0 in its
-Next mode (TBBlue, started straight into the 48K ROM): the tape loads, the
+Next mode (TBBlue): started straight into the 48K ROM, through the Next
+firmware into its 48K and 128K personalities, and through NextZXOS 2.06 (its
+TAP loader in 48K, 128K and USR 0 mode). In all of them the tape loads, the
 demo runs to its end, the memory map and the registers are as before at the
-end, and the standard screen, hi-res, LoRes, Layer 2 (with scroll, clip window
-and palette changes) and PRINT #4 look as on the emulator. ZEsarUX does not
-show three things in that mode (with or without its Timex and ULAplus
-options): hi-colour (it shows the normal attributes), Radastan (it shows the
-bytes as LoRes) and the ULAplus palette of register 0x68 (it shows the normal
-colours). These are written as the Next documents say, so they should work
-on a Next, but nothing could show it here.
+end (read before the load and after the end: 0x12, 0x14, 0x40, 0x42, 0x43,
+0x4A and the others the library writes), and the standard screen, hi-res,
+LoRes, Layer 2 (with scroll, clip window and palette changes) and PRINT #4
+look as on the emulator. ZEsarUX does not show three things on its screen:
+hi-colour (only with its option --tbblue-legacy-hicolor), Radastan (it shows
+the bytes as LoRes) and the ULAplus palette of register 0x68 (it shows the
+normal colours). The bytes the library writes for them were checked in the
+memory of ZEsarUX and drawn as the Next documents say they are shown: they
+are the same as on the emulator. So they should work on a Next, but nothing
+could show them on a screen here. On the plain 48K and 128K of ZEsarUX the
+loader and the demo stop with "J Invalid I/O device" (part 5) and BASIC goes
+on as before.
 
 Differences on a Next:
   - the Next is faster with FN x(7,3) (28 MHz); the emulator runs as fast as

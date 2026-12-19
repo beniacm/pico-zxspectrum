@@ -74,5 +74,6 @@ As upstream describes, with two additions: CMake needs Python 3 to make the
 built-in tapes (`-DZX_BUILTIN_TAPES=OFF` leaves them out), and the SD card
 fix for the Pimoroni library is in
 [patches/pimoroni-pico-sdcard.patch](../../patches/pimoroni-pico-sdcard.patch).
-The ready-made images in the `uf2-*` folders are upstream's and do not have
-these features.
+Ready-made images for the Pimoroni VGA Demo Base are on the fork's
+[releases page](https://github.com/beniacm/pico-zxspectrum/releases). The
+images in the `uf2-*` folders are upstream's and do not have these features.

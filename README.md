@@ -19,7 +19,9 @@
 >
 > Start at **[docs/next/README.md](docs/next/README.md)**: what is there, the
 > limits, how far it is tested (most of it on a PC only so far), and texts
-> to type in BASIC. The rest of this page is upstream's. The branch `main`
+> to type in BASIC. Ready-made images are on the
+> [releases page](https://github.com/beniacm/pico-zxspectrum/releases).
+> The rest of this page is upstream's. The branch `main`
 > is upstream's code unchanged.
 
 <a href="docs/1280px-ZXSpectrum48k.jpg"><img src="docs/640px-ZXSpectrum48k.png" height="200"/></a><a href="docs/1280px-ZX_Spectrum128K.jpg"><img src="docs/640px-ZX_Spectrum128K.png" height="200"/></a>

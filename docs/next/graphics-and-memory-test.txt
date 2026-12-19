@@ -1,0 +1,475 @@
+ZX Spectrum Next registers, palette, LoRes, Radastan and ULANext: a test to type in Spectrum BASIC
+===============================================================================================
+
+For the images ZxSpectrumPicoVga_*_sdfix_ulaplus_timex_nextgfx.uf2 and
+..._nextgfx_mmu2.uf2 (VGA). Part 6 (the memory) is for the _mmu2 images only.
+The _mmu images before them had a mistake that made some 128K games crash
+(see "Port 8189" in part 6): use _mmu2 in their place.
+Ports in decimal: 9275 = select a Next register, 9531 = its data.
+For 48 BASIC and 128 BASIC. Every part starts from a reset.
+A reset from the emulator menu puts everything back to standard at any time.
+
+The lines are written so that they can be typed on a real Next too, in its
+48K or 128K BASIC. "On a Next:" says where a real Next shows something else.
+
+
+Part 1: the register ports
+--------------------------
+
+One line each, right after a reset:
+
+    PRINT IN 9275
+
+Expect 36: the register that is selected after a reset. (255 means this image
+has no Next registers.)
+On a Next: some other number, NextZXOS has used the registers before you.
+
+    OUT 9275,0: PRINT IN 9531
+
+Expect 8: register 0 is the machine id, and 8 is the id of an emulator.
+On a Next: 10.
+
+    OUT 9275,1: PRINT IN 9531
+
+Expect 50: register 1 is the core version, 50 is 3.02 (3*16+2), the version
+of the Next core that these images follow.
+On a Next: the version of its own core.
+
+    OUT 9275,7: OUT 9531,3: PRINT IN 9531
+
+Expect 0 and no change of speed: register 7 (CPU speed) is not there. Every
+register that is not there reads 0 and ignores what is written. (The memory
+registers 80 to 87 are there in the _mmu2 images, see part 6.)
+On a Next: the machine runs at 28 MHz after this and it prints 51;
+OUT 9275,7: OUT 9531,0 makes it slow again. Leave this line out there.
+
+None of this has changed the picture: the colours stay standard until one of
+the registers that are there is written.
+
+
+Part 2: the palette
+-------------------
+
+Reset first.
+
+    10 BORDER 2: CLS
+    20 FOR b=0 TO 1: FOR p=0 TO 7: PRINT BRIGHT b; PAPER p; INK 9;" AB ";: NEXT p: NEXT b
+    30 LET r=9275: LET d=9531
+    40 PAUSE 0: OUT r,64: OUT d,18: OUT r,65: OUT d,236
+    50 PAUSE 0: OUT d,28
+    60 PRINT AT 4,0;: OUT r,64: PRINT IN d;" ";: OUT d,18: OUT r,65: PRINT IN d;" ";: OUT r,68: PRINT IN d
+    70 PAUSE 0: OUT r,64: OUT d,18: OUT r,68: OUT d,3: OUT d,0
+    80 OUT r,64: OUT d,18: OUT r,65: PRINT IN d;" ";: OUT r,68: PRINT IN d
+    90 PAUSE 0: OUT r,67: OUT d,2
+   100 PAUSE 0: OUT d,0
+   110 PAUSE 0: OUT r,74: OUT d,28: OUT r,20: OUT d,182
+   120 PAUSE 0: OUT d,227
+
+RUN, and press a key to go from each step to the next:
+
+Step 1, nothing written yet. Red border, two rows of eight blocks " AB ":
+  row 1 the normal colours, row 2 the bright ones.
+
+Step 2, palette entry 18 set to orange (line 40: register 64 is the index,
+  register 65 the colour as red*32 + green*4 + blue, red and green 0..7,
+  blue 0..3). Entry 18 is paper 2, which is also border 2: the third block of
+  row 1 and the border turn orange.
+  At the same moment all the normal (not bright) colours get a little
+  stronger. That is the first write to a Next register: from then on the
+  colours are the ones of the Next palette, which has its normal colours at
+  5/7 of full strength. The bright colours do not change.
+  On a Next: nothing but the orange changes, its colours are those already.
+
+Step 3, the next entry set to green without setting the index again (line
+  50). Register 65 moves the index on by one after each write, so this is
+  entry 19, paper 3: the fourth block of row 1 turns from magenta to green.
+  Line 60 then prints   20 236 0
+  (the index after two writes, the colour of entry 18, and its ninth bit).
+
+Step 4, entry 18 set with 9 bits (line 70: register 68 takes two writes, the
+  colour as before and then the lowest blue bit). Blue 3 with lowest bit 0 is
+  6/7 of full blue: the third block and the border turn blue.
+  Line 80 prints   3 0
+  (Written through register 65 the same 3 would give full blue and 3 1.)
+
+Step 5, the second palette shown (line 90, register 67 bit 1). It has not
+  been written, so it has the standard colours: the third block and the
+  border are red again and the fourth block magenta.
+  On a Next: the second palette has whatever was last put there, so anything
+  may show here. A program has to fill it before showing it.
+
+Step 6, the first palette shown again (line 100): blue and green as in step 4.
+
+Step 7, transparency (line 110). Register 20 is the transparent colour and
+  register 74 the fallback colour. A palette colour equal to the transparent
+  colour is not shown, the fallback colour is shown in its place. 182 is the
+  normal white and 28 is green: the white of the screen and the last block
+  of row 1 turn green. The bright white block of row 2 stays white.
+
+Step 8, the transparent colour back at 227 (line 120): white again.
+  Then the report "0 OK, 120:2".
+
+To get back: reset. The changed colours stay until then.
+
+Where the colours are in the palette of 256:
+  entry 0..7     the inks, 8..15 the bright inks
+  entry 16..23   the papers and the border, 24..31 the bright papers
+  entry 192..255 the ULAplus palette (its entry n is 192 + n)
+After a reset every entry n has the standard colour n - 16*INT (n/16).
+
+
+Part 3: LoRes, 128x96 in 256 colours
+------------------------------------
+
+Reset first. One line, nothing has to be typed while the screen is in LoRes:
+
+    FOR a=0 TO 255: POKE 16384+a,a: POKE 24576+a,a: NEXT a: OUT 9275,21: OUT 9531,128: PAUSE 0: OUT 9531,0
+
+After about 6 seconds LoRes is on (register 21 bit 7). Every byte is one
+pixel, two normal pixels wide and two high. The upper 48 lines are the bytes
+from 16384, the lower 48 lines the bytes from 24576, 128 bytes for a line. So:
+
+  At the very top two thin lines of fine vertical stripes: the 16 colours
+  (black, blue, red, magenta, green, cyan, yellow, white, then the same
+  bright) eight times across the screen. These are the bytes 0 to 255 that
+  the line has POKEd, each one shown with palette entry = byte.
+  Exactly the same two lines in the middle of the screen, at the top of the
+  lower half: the bytes from 24576.
+  Below the top two lines coloured dots where the text of the screen is (the
+  screen pixels are the same memory), everything else black.
+  The border does not change.
+
+Press a key: the normal screen is back, report "0 OK, 0:8". CLS removes the
+dots that the POKEs left at the top of the screen.
+
+Scrolling, registers 50 (X) and 51 (Y):
+
+    OUT 9275,21: OUT 9531,128: OUT 9275,50: FOR n=0 TO 255: OUT 9531,n: NEXT n: OUT 9531,0: OUT 9275,21: OUT 9531,0
+
+  The LoRes picture moves to the left, once around in a few seconds, coming
+  back in at the right, and the normal screen returns by itself. A step is
+  half a LoRes pixel. With 51 in place of 50 and 191 in place of 255 it moves
+  up once around. (128 BASIC clears the screen when a line is typed, so the
+  stripes at the very top may be gone, the ones in the middle are still
+  there.)
+
+The palette offset, register 106 bits 0-3, is added to the high half of each
+byte:
+
+    OUT 9275,64: OUT 9531,16: OUT 9275,65: OUT 9531,28: OUT 9275,21: OUT 9531,128: PAUSE 0: OUT 9275,106: OUT 9531,1: PAUSE 0: OUT 9531,0: OUT 9275,21: OUT 9531,0
+
+  First LoRes as before (palette entry 16 is green now, which shows as one
+  green stripe in place of a black one). Press a key: with offset 1 every
+  byte 0 has entry 16, all the black turns green. Press a key: normal screen.
+
+
+Part 4: Radastan mode, 128x96 in 16 colours
+-------------------------------------------
+
+Reset first. One line again:
+
+    FOR a=0 TO 255: POKE 16384+a,a: POKE 24576+a,a: NEXT a: OUT 9275,106: OUT 9531,32: OUT 9275,21: OUT 9531,128: PAUSE 0: OUT 9275,106: OUT 9531,48: PAUSE 0: OUT 9531,0: OUT 9275,21: OUT 9531,0
+
+After about 6 seconds Radastan mode is on (register 106 bit 5, with LoRes
+on). Every byte is two pixels, the left one in the high half. 64 bytes for a
+line, so the 6144 bytes from 16384 fill the screen:
+
+  At the very top four thin lines of fine stripes, every second stripe
+  changing through the 16 colours and the ones between them the same colour
+  for a quarter of the line (black, blue, red, magenta in the first line).
+  Below them coloured dots where the text of the screen is, spread over
+  twice the height that they had in LoRes. The rest black.
+
+Press a key: the same from 24576 (register 106 bit 4): the four lines at the
+top, everything below them black.
+On a Next: the same. OUT 255,1 selects the second screen for Radastan too,
+here and there, but on a Next port 255 can be switched off (see the end).
+
+Press a key: normal screen, "0 OK, 0:15".
+
+In Radastan mode the palette offset is the high half of the palette entry:
+OUT 9275,106: OUT 9531,32+3 shows the pixels with entries 48 to 63.
+
+
+Part 5: ULANext attributes
+--------------------------
+
+Reset first.
+
+    10 BORDER 5: CLS
+    20 FOR b=0 TO 1: FOR p=0 TO 7: PRINT BRIGHT b; PAPER p; INK 9;" AB ";: NEXT p: NEXT b
+    30 PRINT FLASH 1;" FLASH "; FLASH 0;" "; BRIGHT 1;" BRIGHT "
+    40 LET r=9275: LET d=9531
+    50 OUT r,74: OUT d,28: OUT r,66: OUT d,7
+    60 PAUSE 0: OUT r,67: OUT d,1
+    70 PAUSE 0: OUT r,64: OUT d,151: OUT r,65: OUT d,252
+    80 PAUSE 0: OUT r,66: OUT d,15
+    90 PAUSE 0: OUT r,66: OUT d,255
+   100 PAUSE 0: OUT r,67: OUT d,0: OUT r,66: OUT d,7
+
+Line 50 sets the fallback colour to green and the ULANext format to 7. RUN,
+and press a key to go from each step to the next:
+
+Step 1, ULANext off. Cyan border, the two rows of blocks, below them
+  " FLASH " flashing and " BRIGHT " on bright white.
+
+Step 2, ULANext on (line 60, register 67 bit 0) with format 7: the low 3 bits
+  of an attribute are the ink, entry 0..7, and the other 5 bits the paper,
+  entry 128..159. So FLASH and BRIGHT are paper bits now.
+  " FLASH " stops flashing. Nothing else changes, as the palette has the
+  standard colours 16 times over. The border is entry 128 + border colour.
+
+Step 3, entry 151 set to yellow (line 70). 151 is 128 + 16 + 7, the paper of
+  FLASH 1, PAPER 7: " FLASH " gets a yellow background, a paper colour that
+  no other text on the screen has.
+
+Step 4, format 15 (line 80, register 66): 4 bits ink, 4 bits paper. The
+  screen turns magenta with black text. The blocks come in pairs: row 1
+  black, black, blue, blue, red, red, magenta, magenta, and row 2 green,
+  green, cyan, cyan, yellow, yellow, white, white (none of them bright).
+  " FLASH " is on bright magenta, " BRIGHT " on white. The border stays cyan,
+  the bottom two lines of the screen turn red.
+
+Step 5, format 255 (line 90): all 8 bits are the ink, 256 inks. The paper and
+  the border are the fallback colour: the whole screen and the border are
+  green, with the text in black, grey and white on it.
+  On a Next: the same, as line 50 has set the fallback colour. Without that
+  it would be black there (NextZXOS sets it to 0) and pink here (227, the
+  value of the core after a reset).
+
+Step 6, ULANext off (line 100): the picture of step 1, report "0 OK, 100:5".
+
+
+Part 6: the memory, registers 80 to 87 (only the _mmu2 images)
+--------------------------------------------------------------
+
+The 64K that the Z80 sees are eight slots of 8K: slot 0 is 0..8191, slot 1
+8192..16383, and so on, slot 6 is 49152..57343 and slot 7 57344..65535.
+Register 80+n says which page of 8K is in slot n. The 128K of RAM are the
+pages 0 to 15 (the RAM bank b of port 32765 is the pages 2b and 2b+1).
+In the slots 0 and 1 the value 255 is the ROM.
+Port 32765 (0x7FFD) puts the ROM back in the slots 0 and 1 and its bank in
+the slots 6 and 7 every time it is written. It does not change the slots 2
+to 5.
+
+Most of this part is for 48 BASIC: the 48K machine, or "48 BASIC" from the
+128K menu. 128 BASIC writes port 32765 between the statements of a line, so
+in 128 BASIC whatever is put into the slots 6 and 7 is gone at once (see
+step 3). In the 48K machine port 32765 is not there at all, but the
+registers are.
+
+Step 1, reading the registers. After a reset, in 48 BASIC:
+
+    FOR r=80 TO 87: OUT 9275,r: PRINT IN 9531;" ";: NEXT r
+
+Expect   255 255 10 11 4 5 0 1
+(the ROM, then the banks 5, 2 and 0 as the pages 10 11, 4 5 and 0 1).
+The same in 128 BASIC (while it waits for a key the 128 editor has bank 7,
+14 15, in the slots 6 and 7, but a running line has bank 0 there).
+On a Next: the same in 48 BASIC; 128 BASIC of NextZXOS may show other pages.
+
+Step 2, another page at 49152. In 48 BASIC, first make BASIC stay below
+49152, then POKE there with two different pages in slot 6:
+
+    CLEAR 49151
+    POKE 49152,123: OUT 9275,86: OUT 9531,3: PRINT PEEK 49152;" ";: POKE 49152,77: OUT 9531,0: PRINT PEEK 49152
+
+Expect   0 123
+(page 3 is empty after a reset; the POKE of 77 went into page 3, so page 0
+still has the 123.) Then:
+
+    OUT 9531,3: PRINT PEEK 49152;" ";IN 9531: OUT 9531,0
+
+Expect   77 3
+Every line ends with OUT 9531,0, which puts page 0 back. Leave it out and
+BASIC goes on with page 3 at 49152, which is no problem after CLEAR 49151.
+In 128 BASIC the same works at 32768 with register 84 after CLEAR 32767:
+
+    CLEAR 32767
+    POKE 32768,123: OUT 9275,84: OUT 9531,3: PRINT PEEK 32768;" ";: POKE 32768,77: OUT 9531,4: PRINT PEEK 32768
+
+Expect   0 123   (register 84 is 4 after a reset, so OUT 9531,4 puts it back).
+
+Step 3, port 32765 sets the slots 6 and 7 again.
+In 48 BASIC on the 48K machine:
+
+    OUT 9275,86: OUT 9531,9: OUT 32765,0: PRINT IN 9531: OUT 9531,0
+
+Expect 9: the 48K has no port 32765.
+In 128 BASIC (one line):
+
+    OUT 9275,86: OUT 9531,9: PRINT IN 9531;" ";: OUT 32765,PEEK 23388: PRINT IN 9531
+
+Expect   0 0
+Even the first IN shows 0: 128 BASIC has written port 32765 between the
+OUT and the PRINT, which put bank 0 back in slot 6. (OUT 32765,PEEK 23388
+writes the value that 128 BASIC keeps in its system variable BANKM, so it
+changes nothing else.)
+On a Next: the same.
+
+Step 4, a page above 15. In 48 BASIC after CLEAR 49151:
+
+    OUT 9275,86: OUT 9531,16: POKE 49152,1: PRINT PEEK 49152: OUT 9531,0
+
+Expect 255: pages 16 and up have no RAM here, they read 255 and a POKE does
+nothing.
+On a Next: pages 16 to 95 (or 223 with 2 MB) are RAM there, so it prints 1.
+A program that looks for its memory finds 16 pages here.
+
+Step 5, RAM in place of the ROM. Do not try this from BASIC with OUT: the
+ROM is needed by BASIC itself and by the interrupt 50 times a second, so the
+machine crashes as soon as the ROM is gone. A program in machine code does
+it with the interrupt off (DI), uses the RAM at 0 and puts the ROM back
+(255 in register 80) before EI. This one puts page 9 in slot 0, writes 170
+to address 0, reads it back and returns it, all in about 30 bytes at 60000:
+
+    CLEAR 49151
+    10 FOR a=0 TO 30: READ b: POKE 60000+a,b: NEXT a
+    20 DATA 243,1,59,36,62,80,237,121,4,62,9,237,121,62,170,50,0,0,58,0,0,95,62,255,237,121,251,6,0,75,201
+    RUN
+    PRINT USR 60000
+
+Expect 170. Then look at page 9 at 49152, where address 0 was:
+
+    OUT 9275,86: OUT 9531,9: PRINT PEEK 49152: OUT 9531,0
+
+Expect 170 again. The program is
+    DI; LD BC,9275; LD A,80; OUT (C),A; INC B; LD A,9; OUT (C),A
+    LD A,170; LD (0),A; LD A,(0); LD E,A; LD A,255; OUT (C),A; EI
+    LD B,0; LD C,E; RET
+(INC B makes BC 9531, the data port.)
+On a Next: the same, page 9 is a page of bank 4.
+
+Step 6, what it is good for: a second screen that does not collide with
+BASIC. The second screen of the Timex modes and the lower half of LoRes are
+at 24576..30719, in the middle of the memory of BASIC: a longer program or
+its variables go there, and they and the picture destroy each other. With
+register 83 another page (12) is put at 24576..32767 for BASIC, BEFORE the
+program is typed, and the picture stays alone in page 11, the second half of
+RAM bank 5, which is what the screen hardware shows. Register 82 has to stay
+10: the system variables and the normal screen are there.
+The program draws into page 11 by putting it at 49152 (register 86).
+After a reset, in 48 BASIC:
+
+    OUT 9275,83: OUT 9531,12
+    CLEAR 49151
+    10 OUT 9275,86: OUT 9531,11: FOR a=0 TO 1023: POKE 49152+a,INT (a/8): NEXT a: OUT 9531,0
+    20 DIM a$(3000)
+    30 OUT 9275,21: OUT 9531,128: PAUSE 0: OUT 9531,0
+    RUN
+
+After about 15 seconds LoRes is on (as in part 3). In the middle of the
+screen, at the top of the lower half, 16 lines of vertical stripes in the
+16 colours (black, blue, red, ... bright white) side by side across the
+screen. The upper half has the coloured dots of the text. Line 20 has made
+an array of 3000 bytes, from about 24000 up: it is in page 12 and has not
+touched the stripes. Press a key: normal screen, "0 OK, 30:4".
+Now reset and do it again without the first line (OUT 9275,83: OUT 9531,12):
+the stripes are not there, the middle of the screen is black. The array was
+put over them: its 3000 spaces (byte 32) are palette entry 32, black.
+Reset to put everything back.
+128 BASIC: register 86 does not work there (step 3). Register 83 does, and
+register 84 (32768, after CLEAR 32767) can take the place of 86.
+On a Next: the same in 48 BASIC, as long as NextZXOS does not use page 12
+(bank 6) itself, which I could not check.
+
+What is not here, as on a Next: the registers 80 to 87 and 130 are not kept
+in a .z80 snapshot. After loading one the slots are as port 32765 and port
+8189 (0x1FFD, see below) set them.
+
+Port 8189 (0x1FFD, the memory port of the +2A/+3) is off after a reset, as
+on a real 128K: there the addresses 4096 to 8191 (0x1000 to 0x1FFF, with
+the lowest two bits 01) are port 32765, and many 128K games page with
+OUT (253),A, whose address is 4096 to 8191 when A is 16 to 31. In the _mmu
+images port 8189 was always on, so these games switched the wrong memory
+and crashed (Fairlight from a 128K tape is one). Register 130 (0x82) turns
+it on, as on a Next, where its bit 3 is the enable of port 0x1FFD:
+
+    OUT 9275,130: PRINT IN 9531
+
+Expect 247: bit 3 is 0, port 8189 is off. On a Next: 255, the Next has all
+its ports on after a reset. Then OUT 9531,255 turns port 8189 on (the other
+bits are kept and read back, but do nothing here: those ports stay on).
+With it on, OUT 8189,1 puts RAM in all of the 64K (banks 0, 1, 2, 3),
+OUT 8189,3 / 5 / 7 the banks 4 5 6 7 / 4 5 6 3 / 4 7 6 3, OUT 8189,0 the
+ROM back. Only from machine code with DI, as in step 5. With it off, the
+same OUT goes to port 32765. A .z80 snapshot keeps port 8189 when it is on
+and not 0, and turns it on again when it is loaded.
+
+
+Changed in the _mmu and _mmu2 images: the second screen of port 32765
+------------------------------------------------------------
+
+When bit 3 of port 32765 shows the screen of RAM bank 7 (128K only), the
+Timex modes of port 255 are not shown: the picture is the standard screen of
+bank 7, as on a Next, whose Timex modes are for bank 5 only. In the images
+before, hi-colour, hi-res and the second screen were taken from bank 7 then.
+LoRes stays in bank 5, and Radastan mode still takes bit 0 of port 255 for
+its screen. A mode set through the ULAplus mode group (port 48955) has its
+own bank and is not changed. (There is no short test for this in BASIC, as
+128 BASIC writes port 32765 itself all the time; a program in machine code
+or a game that uses the screen of bank 7 together with port 255 shows it.)
+
+
+ULAplus together with the Next palette
+--------------------------------------
+
+The ULAplus ports (48955 and 65339) work as before. Once a Next register has
+been written the ULAplus palette is entries 192..255 of the Next palette, as
+on a Next, and so it starts with the standard colours and not black:
+
+    OUT 9275,64: OUT 9531,0: OUT 48955,64: OUT 65339,1
+
+After a reset this gives black text on bright white with a bright white
+border (ULAplus paper 7 and border 7 are entries 207, bright white). Without
+the first two OUTs it is a black screen as before. OUT 65339,0 switches the
+ULAplus palette off again.
+On a Next: always the first of the two, there is no "before".
+
+In Timex hi-res with ULAplus the ink i is ULAplus entry 24+i now (it was
+16+i in the ..._sdfix_ulaplus_timex images), as on a Next.
+
+
+On a real Next
+--------------
+
+Nothing has to be switched on there for parts 1 to 5: the two register ports
+are always there, and the palette, LoRes, Radastan mode and ULANext have no
+enable bits other than the ones used above.
+
+Two things that the lines above avoid, because a Next can have them off:
+  Port 255 (the Timex screen modes) is switched off by NextZXOS when it
+  starts 48 BASIC, according to its changelog. Radastan mode has its own bit
+  for the second screen (part 4), which always works.
+  The ULAplus ports can be switched off in the NextZXOS settings (they are
+  on by default).
+
+And one that a program must not do: a value with bit 6 set (64 to 127, 192
+to 255) written to port 255 switches the frame interrupt off on a Next, and
+with it the keyboard in BASIC. Here that bit does nothing.
+
+
+Summary of the registers
+------------------------
+
+  OUT 9275,r: OUT 9531,v     write v to register r
+  OUT 9275,r: PRINT IN 9531  read register r
+
+   20  transparent colour (227 after a reset)
+   21  128 = LoRes on, 0 = off
+   50  LoRes scroll X, 0..255        51  LoRes scroll Y, 0..191
+   64  palette index 0..255
+   65  colour of that entry, red*32 + green*4 + blue; the index moves on
+   66  ULANext format: 1, 3, 7, 15, 31, 63, 127 or 255 (7 after a reset)
+   67  1 = ULANext on, + 2 = show the second palette,
+       + 64 = registers 65 and 68 write the second palette,
+       + 128 = the index does not move on
+   68  colour of 9 bits in two writes: as 65, then the lowest blue bit
+   74  fallback colour (227 after a reset)
+  104  8 = ULAplus palette on, 0 = off
+  106  32 = Radastan mode, + 16 = from the second screen,
+       + 0..15 = palette offset
+    0  reads 8 (emulator), 1 reads 50, 14 reads 3 (core 3.02.03)
+  80..87  the page of RAM in each 8K of the memory, see part 6 (_mmu2 images)
+  130  bit 3: port 8189 (0x1FFD) on, 247 after a reset, see part 6
+  Every other register reads 0.

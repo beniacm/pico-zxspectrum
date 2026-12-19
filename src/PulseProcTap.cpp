@@ -14,7 +14,8 @@ PulseProcTap::PulseProcTap(
   _data(data),
   _pause(pause),
   _pauseMillis(1000),
-  _tsPerMs(3555)
+  _tsPerMs(3555),
+  _blockPos(0)
 {
 }
 
@@ -36,6 +37,7 @@ int32_t __not_in_flash_func(PulseProcTap::advance)(
   DBG_PULSE("PulseProcTap: \n");
   const int8_t l[] = {2, 1};
   uint32_t h[2];
+  _blockPos = is->pos();
   int32_t r = is->decodeLsbf(h, l, 2);
   if (r < 0) {
     if (r == -1) {

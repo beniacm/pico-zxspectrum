@@ -190,6 +190,17 @@ void ZxScanlineVgaRenderLoopInit() {
 }
 #endif
 
+// The screen mode that is shown. When port 0x7FFD shows the screen of RAM page 7 the Next shows
+// it as a standard screen, without the Timex modes of port 0xFF, which are for RAM page 5 only.
+// A mode of the mode group of ULAplus has its own RAM page and stays. Radastan mode takes its
+// screen from bit 0 of port 0xFF all the same.
+static inline __attribute__((always_inline)) uint32_t zx_shown_video(ZxSpectrum &zxSpectrum) {
+  const uint32_t video = zxSpectrum.nextReg()->video();
+  if (!zxSpectrum.shadowScreen() || (video & ZX_SPECTRUM_VIDEO_PAGE)) return video;
+  const uint32_t timex = ZX_SPECTRUM_VIDEO_EXT | ZX_SPECTRUM_VIDEO_HIRES | ZX_SPECTRUM_VIDEO_INK;
+  return video & ~(video & ZX_SPECTRUM_VIDEO_LORES ? timex : timex | ZX_SPECTRUM_VIDEO_SCREEN1);
+}
+
 void __not_in_flash_func(ZxScanlineVgaRenderLoop)(
   ZxSpectrum &zxSpectrum, 
   volatile uint &frames,
@@ -202,8 +213,11 @@ void __not_in_flash_func(ZxScanlineVgaRenderLoop)(
   scanvideo_setup(_scanvideo_mode);
   scanvideo_timing_enable(true);
 
-  // This renderer can show the ULAplus palette and the Timex screen modes
-  zxSpectrum.ulaPlus()->colourHandler(zx_scanvideo_ulaplus_colour);
+  // This renderer can show the ULAplus palette, the Timex screen modes
+  // and what there is of the ZX Spectrum Next
+  zxSpectrum.nextReg()->colourHandler(zx_scanvideo_ulaplus_colour);
+  zxSpectrum.nextReg()->nextColourHandler(zx_scanvideo_next_colour);
+  zx_scanvideo_next_layers(zxSpectrum.nextReg(), zxSpectrum.memPtr(0));
 
   unsigned char* screenPtr = zxSpectrum.screenPtr();
   unsigned char* attrPtr = screenPtr + (32 * 24 * 8);
@@ -248,20 +262,53 @@ void __not_in_flash_func(ZxScanlineVgaRenderLoop)(
         y - blankTopLines,
         frame_num);
     }
-    else if (const uint32_t video = zxSpectrum.ulaPlus()->video()) {
+    else if (const uint32_t video = zx_shown_video(zxSpectrum)) {
       unsigned char* p = screenPtr;
       if (video & ZX_SPECTRUM_VIDEO_PAGE) p = zxSpectrum.memPtr(video & ZX_SPECTRUM_VIDEO_PAGE7 ? 7 : 5);
       // The second screen is 0x2000 above the first one
       unsigned char* s = video & ZX_SPECTRUM_VIDEO_SCREEN1 ? p + 0x2000 : p;
-      zx_prepare_scanvideo_scanline_ex(
-        scanline_buffer, 
-        y - blankTopLines, 
-        frame_num,
-        s,
-        video & ZX_SPECTRUM_VIDEO_EXT ? p + 0x2000 : s + (32 * 24 * 8),
-        zxSpectrum.borderColour(y - blankTopLines),
-        video
-      );
+      unsigned char* a = video & ZX_SPECTRUM_VIDEO_EXT ? p + 0x2000 : s + (32 * 24 * 8);
+      if (video & ZX_SPECTRUM_VIDEO_NEXT) {
+        // LoRes is in RAM page 5. The layers are in a function of their own, so that this loop is the
+        // same for the other lines.
+        if (video & ZX_SPECTRUM_VIDEO_LAYERS) {
+          zx_prepare_scanvideo_scanline_next_layers(
+            scanline_buffer, 
+            y - blankTopLines, 
+            frame_num,
+            s,
+            a,
+            zxSpectrum.borderColour(y - blankTopLines),
+            video,
+            zxSpectrum.nextReg()->nextVideo(),
+            zxSpectrum.memPtr(5)
+          );
+        }
+        else {
+          zx_prepare_scanvideo_scanline_next(
+            scanline_buffer, 
+            y - blankTopLines, 
+            frame_num,
+            s,
+            a,
+            zxSpectrum.borderColour(y - blankTopLines),
+            video,
+            zxSpectrum.nextReg()->nextVideo(),
+            zxSpectrum.memPtr(5)
+          );
+        }
+      }
+      else {
+        zx_prepare_scanvideo_scanline_ex(
+          scanline_buffer, 
+          y - blankTopLines, 
+          frame_num,
+          s,
+          a,
+          zxSpectrum.borderColour(y - blankTopLines),
+          video
+        );
+      }
     }
     else { 
       zx_prepare_scanvideo_scanline(

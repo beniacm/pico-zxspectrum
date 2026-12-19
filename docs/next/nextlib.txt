@@ -1,0 +1,410 @@
+nextlib: the screen modes of the ZX Spectrum Next from Spectrum BASIC
+====================================================================
+
+nextlib is a small machine code library (2699 bytes, of which 2606 are code
+and tables) for Spectrum BASIC. With it a BASIC program can use the screen
+modes of the Next: Timex hi-colour, Timex hi-res (512 x 192), LoRes (128 x 96
+in 256 colours), Radastan (128 x 96 in 16 colours) and Layer 2 (256 x 192 in
+256 colours), with plot, line, filled rectangles and PRINT in every mode, the
+Next palettes and the ULAplus palette, the scroll and the clip windows.
+
+It works in 48 BASIC and in 128 BASIC, on the 48K, the 128K and the Didaktik
+machines of the emulator, and it is written for a real ZX Spectrum Next in its
+48K or 128K mode too (same tape, see "On a real Next" at the end).
+
+The emulator has two tapes in its flash, so they work with no SD card:
+  nextlib    the library, with a short BASIC loader
+  nextdemo   a demo program in BASIC that shows all of it, with the library
+The files nextlib.tap and nextdemo.tap are the same tapes, for a Next or for
+another emulator.
+
+
+1. Loading
+----------
+
+Type (48 BASIC: LOAD is the J key)
+  LOAD "nextlib"
+With no tape in the tape player the emulator finds the tape by its name: first
+a file nextlib.tap in /zxspectrum/tapes/saved on the SD card, if it has the
+header that LOAD looks for, otherwise the tape in the flash. The loader then
+runs by itself: it does
+  CLEAR 61439: LOAD "nextlib" CODE: RANDOMIZE USR 61440
+and says "nextlib is ready". The lines 9900 to 9915 of the loader are the
+DEF FN lines of the calls (see part 3). Write your program above them, in the
+lines 1 to 9899, or put the DEF FN lines into your own program with
+  MERGE "nextlib"
+(MERGE does not run the loader: then load the code yourself with the line
+above).
+
+The same in one line, without the loader (then you need the DEF FN lines of
+part 3 in your program):
+  CLEAR 61439: LOAD "nextlib" CODE: RANDOMIZE USR 61440
+
+The demo:
+  LOAD "nextdemo"
+It loads, runs and ends by itself. It sets the fast CPU speed (Next register
+7) while it draws and puts the speed back at the end. In the test on the PC
+the drawing took 35 seconds at the fast speed (4 minutes 35 at the normal
+3.5 MHz), and there is a pause of 5 seconds after every picture (press a key
+to go on at once). LIST it afterwards to see how it is done.
+
+LOAD "" (with no name) and no tape in the player waits for a tape, as before:
+the tapes in the flash are not found by LOAD "". Choose one in the menu: F1,
+Tape player, Built-in tapes (key 5), then nextlib.tap or nextdemo.tap. It is
+then in the tape player as if you had chosen a file, and LOAD "" loads it.
+
+The tapes in the flash are found only with the tape traps on (F1, Tape player,
+"SAVE to SD" says on). With them off, LOAD "nextlib" waits for a tape as
+before; choose the tape in the menu then.
+
+
+2. How to call it
+-----------------
+
+The calls are functions of BASIC: DEF FN lines with USR (part 3). A call that
+draws is written as
+  RANDOMIZE FN p(10,20,2)
+RANDOMIZE takes the result of the function; the library gives back the seed of
+RND (the system variable SEED), so RND goes on as before. LET z=FN p(10,20,2)
+does the same with a variable. Numbers can be expressions: FN p(x*2,y+1,c).
+Numbers are rounded to whole numbers, as in BASIC.
+
+Coordinates have 0,0 at the top left corner of the picture. Points outside of
+the picture are left out, so a line or a rectangle can go over the edge.
+
+Two more calls, without FN:
+  RANDOMIZE USR 61440   set-up (the loader does it). Again any time: it puts
+                        the palettes, the mode and PRINT #4 back as after
+                        the first set-up.
+  RANDOMIZE USR 61443   finish: the standard screen and the memory as before
+                        the set-up (part 6). PRINT #4 is closed. After it only
+                        RANDOMIZE USR 61440 works, the FN calls do not.
+
+
+3. The calls
+------------
+
+These are the DEF FN lines (they are in the loader, lines 9901 to 9915):
+  DEF FN m(n,i)=USR 61446
+  DEF FN c(c)=USR 61449
+  DEF FN p(x,y,c)=USR 61452
+  DEF FN l(a,b,x,y,c)=USR 61455
+  DEF FN r(x,y,w,h,c)=USR 61458
+  DEF FN k(i,c)=USR 61461
+  DEF FN j(i,c)=USR 61464
+  DEF FN q(w,s)=USR 61467
+  DEF FN u(n)=USR 61470
+  DEF FN o(n)=USR 61473
+  DEF FN s(x,y)=USR 61476
+  DEF FN w(a,b,c,d)=USR 61479
+  DEF FN g(n)=USR 61482
+  DEF FN n(r)=USR 61485
+  DEF FN x(r,v)=USR 61488
+(You may give the functions other letters: only the USR number and the order
+of the numbers in the brackets matter.)
+
+FN m(n,i)  the mode
+  n = 0  the standard screen, 256 x 192, 32 x 24 characters
+      1  Timex hi-colour, 256 x 192, a colour for every 8 x 1 pixels, 32 x 24
+      2  Timex hi-res, 512 x 192 in two colours, 64 x 24 characters.
+         i is the ink 0 to 7, the paper is its opposite (7 - i), bright.
+      3  LoRes, 128 x 96 pixels in 256 colours, 16 x 12 characters
+      4  Radastan, 128 x 96 pixels in 16 colours, 16 x 12 characters
+      5  Layer 2, 256 x 192 pixels in 256 colours over the standard screen,
+         32 x 24 characters
+  i is only for mode 2; give 0 for the others.
+  It clears the picture: modes 0 and 1 with the colours of BASIC (the ones
+  of INK and PAPER as statements), mode 2 to paper, modes 3 and 4 to colour 7,
+  mode 5 to colour 227 (see-through) and the standard screen under it with the
+  colours of BASIC. It also puts back the scroll, the clip windows, the order
+  of the layers (Layer 2 in front) and switches ULAplus off.
+  A number above 5 gives "B Integer out of range".
+  Example: RANDOMIZE FN m(2,5)  hi-res, cyan on red
+
+FN c(c)  clear the picture of the mode with colour c (see "Colours" below)
+  Modes 0 and 1: c is an attribute: PAPER * 8 + INK, + 64 for BRIGHT,
+  + 128 for FLASH. Mode 2: c does not matter. PRINT #4 starts at the top left
+  again and takes the colours of c (paper, or ink and paper for an attribute).
+  Example: RANDOMIZE FN c(56)  black on white (7*8+0)
+
+FN p(x,y,c)  plot one pixel in colour c
+  Example: RANDOMIZE FN p(128,96,2)
+
+FN l(a,b,x,y,c)  a line from a,b to x,y in colour c, both ends in it
+  Example: RANDOMIZE FN l(0,0,255,191,4)
+
+FN r(x,y,w,h,c)  a filled rectangle: w pixels wide and h high, from x,y on
+  Example: RANDOMIZE FN r(100,40,56,32,3)
+  In LoRes and Layer 2 it is fast (a line of bytes at a time), in the other
+  modes it goes pixel by pixel.
+
+Colours of FN p, FN l and FN r, by mode:
+  0 standard   0 to 7: sets the pixel and makes it the INK of its 8 x 8 cell;
+               8: sets the pixel and keeps the colours of the cell;
+               255 (or -1): clears the pixel (it takes the PAPER of its cell)
+  1 hi-colour  as 0, but the INK is that of the 8 x 1 cell of the pixel
+  2 hi-res     255 (or -1) clears the pixel, any other number sets it
+  3 LoRes      0 to 255, an entry of the ULA palette: after the set-up 0 to 15
+               are the 16 Spectrum colours (as BRIGHT 0, then BRIGHT 1),
+               16 to 31 the same again, 32 to 255 are the colour RRRGGGBB
+               (red 0-7 * 32 + green 0-7 * 4 + blue 0-3)
+  4 Radastan   0 to 15, the 16 Spectrum colours after the set-up
+  5 Layer 2    0 to 255, after the set-up the colour RRRGGGBB, for example
+               224 red, 28 green, 3 blue, 255 white, 0 black;
+               227 is see-through: the standard screen behind it shows
+
+PRINT #4  text in every mode
+  PRINT #4; AT 10,2; INK 2; PAPER 6; "Hello"
+  It knows AT, TAB, the comma, ', INK, PAPER, BRIGHT, FLASH and INVERSE. They
+  stay until the next one or the next FN m or FN c (in PRINT #4 they are not
+  only for this PRINT as in PRINT to the screen). OVER does nothing.
+  Characters: the letters, digits and signs (32 to 127) of the character set
+  of the ROM (CHARS), the block graphics, the UDGs (graphics A to U); others
+  print as ?. At the end of a line it goes on in the next line, after the
+  last line in the first line: the picture does not scroll.
+  INK and PAPER by mode:
+    0, 1   0 to 7 as in BASIC, with BRIGHT and FLASH (hi-colour: the whole
+           8 x 8 cell of the character gets them)
+    2      only the two colours of the mode: INK and PAPER do nothing,
+           INVERSE 1 swaps them. 64 columns: AT 0,63 is the last one.
+    3, 4   the colours of FN p (0-255 or 0-15), every pixel of a character is
+           drawn in INK or PAPER. 16 x 12 characters of 8 x 8 LoRes pixels.
+    5      0 to 255, PAPER 227 is see-through
+  After FN m: modes 0 and 1 the colours of BASIC, modes 3 and 4 INK 0 PAPER 7,
+  mode 5 INK 0 PAPER 227.
+  INPUT #4 gives "J Invalid I/O device".
+  PRINT and LIST without #4 still go to the standard screen as always (in
+  Layer 2 you see them where Layer 2 is see-through, in the other modes they
+  change the picture: use PRINT #4 there).
+
+FN k(i,c)  palette entry i (0 to 255) gets the colour c, RRRGGGBB (0 to 255)
+  The palette is the one chosen by FN q, after the set-up the first ULA
+  palette. Example: RANDOMIZE FN q(1,0): RANDOMIZE FN k(224,28)
+  makes colour 224 of Layer 2 green.
+
+FN j(i,c)  the same with 9 bits: c is RRRGGGBBB, 0 to 511. Add 512 to give
+  a Layer 2 colour the priority: it is in front of the ULA even when the ULA
+  is in front (FN o(1)).
+
+FN q(w,s)  which palette FN k and FN j write, and which ones are shown
+  w = 0 the first ULA palette (also LoRes, Radastan and ULAplus),
+      1 the first Layer 2 palette,
+      2 the second ULA palette, 3 the second Layer 2 palette
+  s = 0 the first palettes are shown, 1 the second ULA palette is shown,
+      2 the second Layer 2 palette, 3 both second ones
+  Example: RANDOMIZE FN q(3,2) write and show the second Layer 2 palette.
+
+FN u(n)  ULAplus on (1) or off (0)
+  With ULAplus the colours of the standard screen (and of hi-colour) come from
+  64 entries of the ULA palette, 192 to 255: the ink of a cell is entry
+  192 + 16 * g + INK and the paper 192 + 16 * g + 8 + PAPER, where
+  g = FLASH * 2 + BRIGHT (FLASH does not flash then).
+  After the set-up these entries are RRRGGGBB like 32 to 255: set the ones you
+  use with FN k first (with FN q(0,0)). FN m switches ULAplus off.
+  Example: RANDOMIZE FN u(1): RANDOMIZE FN k(200,224)  paper 0 is red
+
+FN o(n)  the order of Layer 2 and the standard screen
+  0  Layer 2 in front (after FN m)
+  1  the standard screen in front: Layer 2 shows where the ULA colour is
+     see-through (colour 227 of the palette, which needs FN k) or where a
+     Layer 2 colour has the priority (FN j with + 512)
+  2  the two added up, 3  added up and 5 less
+  On the Pico 1 use 0: the others take too long for a line (part 7).
+
+FN s(x,y)  scroll the picture of the mode by x and y pixels
+  Layer 2 (0-255, 0-191), LoRes and Radastan (0-255, 0-191 in half pixels),
+  the other modes the ULA (0-255, 0-191). What goes out on one side comes in on
+  the other. FN m puts it back to 0,0.
+  Example: FOR x=0 TO 255: RANDOMIZE FN s(x,0): NEXT x
+
+FN w(a,b,c,d)  the clip window: only x from a to b and y from c to d are shown
+  (in pixels of 256 x 192, both ends in it). Layer 2 in mode 5, the ULA (and
+  LoRes) in the other modes. FN m puts back the whole picture.
+  Example: RANDOMIZE FN w(32,223,24,167)
+
+FN g(n)  a window into the hidden pictures, for LOAD and SAVE ... CODE
+  The 8K from 40960 to 49151 show:
+    n = 1 to 6  a sixth of Layer 2: the lines 32*(n-1) to 32*n-1, 256 bytes
+                for each line, one byte for each pixel
+    n = 7       the second screen (8K at 24576 of a normal Spectrum): the
+                attributes of hi-colour, the odd columns of hi-res, the
+                lower half of LoRes
+    n = 0       BASIC again. Always end with FN g(0).
+  It needs RAMTOP below 40960 (CLEAR 40959, which leaves 17111 bytes for
+  BASIC), otherwise it gives "4 Out of memory". A number above 7 gives "B".
+  Examples:
+    save Layer 2:  FOR n=1 TO 6: RANDOMIZE FN g(n): SAVE "l2"+STR$ n CODE 40960,8192: NEXT n: RANDOMIZE FN g(0)
+    load it back:  FOR n=1 TO 6: RANDOMIZE FN g(n): LOAD "l2"+STR$ n CODE 40960: NEXT n: RANDOMIZE FN g(0)
+  The first screen (pixels at 16384, attributes, LoRes upper half, Radastan,
+  the even columns of hi-res) is where it always was: SAVE "s" CODE 16384,6912
+  (or SCREEN$ in mode 0). For hi-colour, hi-res and LoRes save both:
+  SAVE "a" CODE 16384,6144, then RANDOMIZE FN g(7): SAVE "b" CODE 40960,6144:
+  RANDOMIZE FN g(0).
+  With the SD card on (SAVE to SD) the files go to /zxspectrum/tapes/saved.
+
+FN n(r)  the value of Next register r (0 to 255)
+  Examples: PRINT FN n(0)  machine id: 8 this emulator, 10 a Next
+            PRINT FN n(18) the first 16K bank of Layer 2 (2)
+FN x(r,v)  writes v to Next register r. Only for registers you know:
+  a wrong value can stop the machine.
+  Example: RANDOMIZE FN x(7,3): REM fast; RANDOMIZE FN x(7,0): REM normal
+  (register 7 is the CPU speed: 0 3.5 MHz, 1 7, 2 14, 3 28 MHz on a Next;
+  the emulator runs as fast as it can.)
+
+
+4. A short example
+------------------
+
+  10 CLEAR 61439: LOAD "nextlib" CODE: RANDOMIZE USR 61440
+  20 RANDOMIZE FN m(5,0): RANDOMIZE FN c(2)
+  30 FOR i=0 TO 255: RANDOMIZE FN l(i,0,255-i,191,i): NEXT i
+  40 RANDOMIZE FN r(64,64,128,64,227)
+  50 PRINT #4; AT 12,10; INK 255; PAPER 0;"Layer 2"
+  60 PAUSE 0: RANDOMIZE FN m(0,0)
+  (and the lines 9900 to 9915 of the loader, for example with MERGE "nextlib")
+
+
+5. Errors
+---------
+
+  B Integer out of range   FN m above 5, FN g above 7
+  4 Out of memory          FN g with RAMTOP at 40960 or above
+  J Invalid I/O device     INPUT #4
+  O Invalid stream         PRINT #4 before the set-up or after the finish
+Other numbers are not checked: a palette entry or a register is taken as the
+lowest 8 bits of the number.
+
+
+6. The memory
+-------------
+
+The library is at 61440 to 64138 (the UDGs from 65368 on are not touched).
+CLEAR 61439 leaves 37591 bytes for BASIC, the same in 48 BASIC and 128 BASIC
+(CLEAR 40959 for FN g leaves 17111).
+
+The Spectrum shows its screen from the RAM at 16384, and Layer 2 needs three
+more 16K banks of RAM. The 128K (and the Next) has 8 banks of 16K, numbered 0
+to 7, of two 8K pages each (bank n = pages 2n and 2n+1). The library uses the
+memory map of the Next (registers 0x50 to 0x57: which 8K page is at which 8K
+of the 64K). After the set-up it is:
+
+  address        before            after the set-up
+  0-16383        ROM               ROM
+  16384-24575    page 10 (bank 5)  page 10: the screen, the system variables,
+                                   the start of BASIC, as before
+  24576-32767    page 11 (bank 5)  page 14 (bank 7): BASIC
+  32768-49151    pages 4, 5        pages 12, 13 (bank 6): BASIC
+                 (bank 2)
+  49152-65535    pages 0, 1        pages 0, 1 (bank 0): BASIC up to RAMTOP,
+                 (bank 0)          then the library
+
+The set-up copies what was in pages 11, 4 and 5 into 14, 12 and 13 first, so
+BASIC and its program see the same bytes at the same addresses as before.
+Then:
+  - page 11 is the second screen of the Timex modes and of LoRes;
+  - banks 2, 3 and 4 (pages 4 to 9) are Layer 2 (register 0x12 = 2).
+The library draws with the interrupt off: it puts the page it draws into at
+0-16383 for a moment (where the ROM is) and puts the ROM back before it
+returns.
+
+The same map on every machine:
+  48K, Didaktik   the emulator has the 128K of RAM in every machine, the
+                  48K BASIC does not know about it. Nothing else changes.
+  128K            128 BASIC pages banks into 49152-65535 as before (bank 0,
+                  and bank 7 for its editor). Do not use the RAM disk
+                  (SAVE !, LOAD !, CAT !, ERASE !) after the set-up: it is in
+                  banks 1, 3, 4, 6 and 7, which are now Layer 2 and BASIC.
+                  A program that uses the second screen of the 128K (bank 7,
+                  POKE 23388) writes into BASIC: do not do it.
+The finish (RANDOMIZE USR 61443) copies the pages back and puts the map back
+as it was: then the RAM disk can be used again (what was in it before the
+set-up is gone).
+
+Also:
+  - NEW keeps the map, but closes PRINT #4 and takes away the DEF FN lines:
+    load the library again (LOAD "nextlib"). In 128 BASIC NEW goes back to
+    the menu of the 128K: choose 128 BASIC, then LOAD "nextlib".
+  - A snapshot (.z80) made after the set-up does not keep the map: do not
+    save snapshots while the library is in use, or do the finish first.
+  - A reset of the emulator puts everything back.
+
+
+7. Limits on the Pico 1 (RP2040)
+--------------------------------
+
+The Pico 1 makes the picture line by line while it shows it: a line of the
+Spectrum picture (two lines of the VGA picture) has 64 microseconds, which is
+16000 cycles of the processor at 250 MHz (640x480) or 17280 at 270 MHz
+(720x576). The other core runs the Z80.
+
+The standard screen, the Timex modes, LoRes and Radastan fit with plenty of
+room. Layer 2 needs more: counted on the code of the emulator (the
+instructions of the Cortex-M0+ of the RP2040, in a simulator, 10 lines of a
+busy picture):
+  Layer 2 in front (FN o(0))         about 5900 instructions a line: fits
+  the standard screen in front       11600 to 14100 (before round 4: 16500 to
+  (FN o(1))                          17100), about 16000 to 20000 cycles: on
+                                     the limit or over it
+  added up (FN o(2), FN o(3))        more than that: does not fit
+At about 1.4 cycles an instruction this is an estimate; the menu shows the
+real number: F1, then the line "Longest line of Next layers: N us of 64".
+
+When a line takes too long: the Pico 1 keeps 8 lines ready ahead (in the
+lines of the border it gets ahead). When it falls behind, the VGA output shows
+a line that is not ready as a blue line, from one side of the screen to the
+other, and the next lines it makes are for the lines after it (the blue line is
+not made late, it is left out). Nothing else goes wrong and the Z80 does not
+slow down. So with a picture that is too much, you see blue lines in the lower
+part of the picture, at other places in every frame, so they flicker. With
+Layer 2 in front this does not happen. So the library and the demo use Layer
+2 in front (FN m sets it). The Pico 2 (RP2350) is faster and has room for the
+other orders.
+
+
+8. On a real Next
+-----------------
+
+The tapes nextlib.tap and nextdemo.tap are made to run unchanged on a ZX
+Spectrum Next in its 48K and 128K modes (the Spectrum 48 and 128 of the
+NextZXOS menu, or a .tap loaded there). The library uses only the Z80 and the
+Next registers (ports 9275 and 9531), with the values a Next needs:
+  - the memory map (registers 0x50 to 0x57), with 255 to show the ROM;
+  - Layer 2 in banks 2 to 4 (register 0x12), switched on by register 0x69;
+  - the Timex modes by register 0x69 (bits 0 to 5 are port 255 there), so they
+    work even when port 255 is off;
+  - LoRes (register 0x15), Radastan (0x6A), ULAplus (0x68 bit 3, the top 64
+    entries of the ULA palette as the ULAplus palette), the palettes (0x40 to
+    0x44), the transparent colour (0x14 = 227), the fallback colour (0x4A),
+    the order of the layers (0x15), the scrolls (0x16, 0x17, 0x26, 0x27, 0x32,
+    0x33), the clip windows (0x18, 0x1A, 0x1C), the Layer 2 resolution and
+    offset (0x70, 0x71) and the tilemap off (0x6B);
+  - a write to port 0x7FFD (128 BASIC does it all the time) changes only the
+    pages at 0-16383 and 49152-65535, so the map of the middle 32K stays.
+These are what the documents of the Next core (nextreg.txt, ports.txt) say.
+The library was not tried on a real Next. It was tried on ZEsarUX 13.0 in its
+Next mode (TBBlue, started straight into the 48K ROM): the tape loads, the
+demo runs to its end, the memory map and the registers are as before at the
+end, and the standard screen, hi-res, LoRes, Layer 2 (with scroll, clip window
+and palette changes) and PRINT #4 look as on the emulator. ZEsarUX does not
+show three things in that mode (with or without its Timex and ULAplus
+options): hi-colour (it shows the normal attributes), Radastan (it shows the
+bytes as LoRes) and the ULAplus palette of register 0x68 (it shows the normal
+colours). These are written as the Next documents say, so they should work
+on a Next, but nothing could show it here.
+
+Differences on a Next:
+  - the Next is faster with FN x(7,3) (28 MHz); the emulator runs as fast as
+    it can then;
+  - FN n(0) gives 10 on a Next, 8 on the emulator;
+  - with the NMI button (or Multiface) pressed in the middle of a call, the
+    machine can stop: the ROM is not there for that moment;
+  - NextZXOS has more RAM: nothing here uses it.
+
+
+9. The files
+------------
+
+In the source of the emulator (folder nextlib): nextlib.asm (the library),
+nextfn.bas (the DEF FN lines), nextlib.bas (the loader), nextdemo.bas (the
+demo). The build makes the tapes from them with tools/zxasm.py (an assembler
+for the Z80) and tools/zxtap.py (BASIC to .tap), which need Python 3.

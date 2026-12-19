@@ -1,0 +1,481 @@
+SAVE and LOAD on the SD card, CPU speed, ULA scroll and clip, Layer 2: a test to type in Spectrum BASIC
+=======================================================================================================
+
+For the images ZxSpectrumPicoVga_*_round3b.uf2 (VGA), and the same with
+_round3b_didaktik (with the Didaktik ROMs, local only). Parts 1 to 5 are the
+same in the older _round3a images, part 6 (Layer 2) is new in _round3b.
+These images have everything of the _mmu2 images too (see nextgfx-test.txt).
+Ports in decimal: 9275 = select a Next register, 9531 = its data.
+Every part starts from a reset (F11 for the 48K, F12 for the 128K).
+
+Everything here was tried in a test program on the PC that runs the code of
+the emulator (ROMs, Z80, ports, picture), but not on the Pico. The menu and
+the SD card were not tried at all: the PC test writes its files into a
+folder of the PC. What you see on the Pico may differ in small things.
+
+
+Part 1: SAVE and LOAD on the SD card
+------------------------------------
+
+SAVE, LOAD, VERIFY and MERGE of BASIC go to .tap files on the SD card, at
+once and without the sound of a tape. The files are in the folder
+/zxspectrum/tapes/saved, which is made when the first file is saved.
+
+This is on when "SAVE to SD" in the tape player menu (F1, Tape player) says
+on. It is on after the first start. Set it to off and SAVE and LOAD are as
+before: SAVE makes the sound of a tape and writes no file, and LOAD waits
+for a tape that the tape player plays.
+
+The name of the file comes from the name in SAVE:
+  - the spaces at the start and at the end are left out,
+  - letters, digits, spaces and the signs ! # $ % & ' ( ) + , - ; = @ [ ] ^ _ { } ~
+    stay as they are, every other character becomes _ ,
+  - .tap is put at the end.
+  SAVE "prog" makes prog.tap, SAVE "my game" makes "my game.tap",
+  SAVE "a/b" makes a_b.tap. A name of only spaces makes unnamed.tap.
+A SAVE always makes a new file: a file with the same name is replaced,
+without a question. The blocks that belong to the header (the program, the
+bytes) go into the same file after the header. A block saved without a header
+(from machine code) goes into the file of the last header, or into
+unnamed.tap.
+
+LOAD "name" with no tape in the tape player looks for name.tap in the folder
+saved, and takes it when its first block is the header that LOAD looks for
+(the same type and the same 10 characters of the name). Then it is in the
+tape player as if you had chosen it there, and it loads at once.
+LOAD "" with no tape waits as before: choose a tape in the tape player and it
+loads at once.
+A .tap that you put into the tape player yourself (from any folder) loads at
+once too.
+A .tzx file, and a program with its own loader (a turbo loader, most games
+after the BASIC part) are played by the tape player with the sound, as
+before: only the loader of the ROM is done at once.
+
+This works with the ROM of the 48K, the 48 BASIC ROM of the 128K (which 128
+BASIC uses for the tape) and the ROMs of the Didaktik images (they have the
+same tape routines). It is not done when another ROM is in the memory, so
+SAVE ! and LOAD ! of the RAM disk of 128 BASIC are as before (they do not
+use the tape).
+
+Step 1 (48K):
+
+    10 PRINT "HELLO"
+    20 FOR i=1 TO 3: PRINT i: NEXT i
+    SAVE "prog"
+
+"Start tape, then press any key." Press a key: at once "0 OK, 0:1".
+prog.tap is in /zxspectrum/tapes/saved (look in the tape player menu).
+
+    NEW
+    LOAD "prog"
+
+At once "Program: prog" and "0 OK, 0:1". LIST shows the two lines.
+
+    VERIFY "prog"
+
+"Program: prog" and "0 OK". Change the program (for example 10 PRINT "HELLO!")
+and VERIFY "prog" again: "R Tape loading error".
+
+    NEW
+    30 PRINT "merged"
+    MERGE "prog"
+    LIST
+
+The lines 10, 20 and 30.
+
+Step 2, bytes and the screen:
+
+    FOR i=0 TO 99: POKE 32768+i,i*2: NEXT i
+    SAVE "code" CODE 32768,100
+    CLS: LOAD "code" CODE 40000
+    PRINT PEEK 40000;" ";PEEK 40001;" ";PEEK 40099;" ";PEEK 40100
+
+Expect "0 2 198 0" (40100 was not loaded).
+
+    CLS: PRINT AT 5,5;"screen": SAVE "scr" SCREEN$
+    CLS: LOAD "scr" SCREEN$
+
+The word "screen" is back at 5,5.
+
+Step 3, a program that starts itself:
+
+    10 PRINT "auto"
+    SAVE "auto" LINE 10
+    NEW
+    LOAD "auto"
+
+It prints "auto" at once.
+
+Step 4, a name that is not there:
+
+    LOAD "nothere"
+
+It waits, as for a tape. BREAK (CAPS SHIFT + SPACE) stops it.
+
+Step 5 (128K, 128 BASIC): the same in 128 BASIC. Type for example
+
+    10 PRINT "one two"
+    SAVE "p128"
+
+then NEW (from the menu) and LOAD "p128", VERIFY "p128" as above.
+SAVE !"ram" saves to the RAM disk as before, and CAT ! shows it. No file is
+made on the SD card.
+
+On a real Spectrum Next or Spectrum: SAVE and LOAD use the tape there.
+What is not here: the SPACE key does not stop a SAVE or a LOAD that is done
+at once (it takes no time). A file that cannot be written (SD card full or
+missing) makes the SAVE go out as the sound of a tape instead; a part of the
+file can be left then.
+
+
+Part 2: the speed of the Z80, register 7
+----------------------------------------
+
+Register 7 sets the speed as on a Next: 0 = 3.5 MHz, 1 = 7 MHz, 2 = 14 MHz,
+3 = 28 MHz. It reads back as speed * 17 (the speed that was set and the speed
+that runs, as on a Next). A reset sets 0. The line "CPU Speed" of the menu shows
+it after the speed of the emulator, for example "[ 3.5 Mhz, Next 14 Mhz ]".
+The sound of the AY, the timing of the tape and the 50 interrupts a second
+stay as they are: only the Z80 runs more instructions in the same time.
+
+After a reset, in 48 BASIC:
+
+    10 POKE 23672,0: POKE 23673,0: FOR i=1 TO 500: NEXT i: PRINT PEEK 23672+256*PEEK 23673;" ";
+    RUN
+
+Expect about 117: the loop takes 117 frames (2.3 seconds).
+
+    OUT 9275,7: OUT 9531,1: RUN
+
+Expect about 58 (7 MHz). Then
+
+    PRINT IN 9531
+
+Expect 17 (register 7 is still selected). The same with 2 (about 29, then
+34) and 3 (about 14, then 51).
+OUT 9275,7: OUT 9531,0 is the normal speed again.
+
+The number of frames is counted in the time of the Spectrum. When the Pico
+cannot run the Z80 so fast, the frames come later: then the loop takes
+longer than frames/50 seconds on a watch, and the sound may stutter.
+For a watch, a longer loop:
+
+    10 POKE 23672,0: POKE 23673,0: FOR i=1 TO 5000: NEXT i: PRINT PEEK 23672+256*PEEK 23673
+
+Expected on a watch (and the number that it prints):
+
+    speed      frames   on a Next   Pico 1 (rp2040), estimated
+    0          ~1170    23 s        23 s
+    1          ~585     12 s        12 to 14 s
+    2          ~292     6 s         10 to 11 s
+    3          ~146     3 s         8.5 to 10 s
+
+The Pico 1 numbers are an estimate, not measured on a Pico: the code of the
+emulator was run in an ARM simulator (qemu) and its instructions counted.
+For 20 ms of Spectrum time it needs about 2.4 million instructions at
+3.5 MHz, 3.9 million at 7 MHz, 6.4 million at 14 MHz and 11 million at
+28 MHz. The Pico 1 has 5 million clock cycles in 20 ms at 250 MHz (the
+640x480 images; 5.4 million at 270 MHz, the 720x576 images), and an
+instruction takes about 1.3 to 1.5 cycles. So 7 MHz is about real time, and
+14 and 28 MHz run the Z80 at about 7.5 to 9.5 MHz in real time. The sound of
+the AY gets slower and lower with it when the Pico falls behind.
+The Pico 2 (rp2350) is faster per clock; it was not measured.
+
+BEEP is higher at a higher speed (BEEP counts its time in Z80 instructions).
+On a Next it should be the same; that was not tried.
+
+
+Part 3: port 32765 unlocked, register 8
+---------------------------------------
+
+Bit 5 of port 32765 (0x7FFD) locks the memory of the 128K until a reset:
+48 BASIC on the 128K sets it. Register 8 bit 7 = 1 unlocks it, as on a Next.
+Reading register 8 gives bit 7 = 1 when the port is not locked; the bits 0 to
+6 read back what was written (16 after a reset), they do nothing here.
+
+On the 128K, "48 BASIC" from its menu:
+
+    CLEAR 32767
+    OUT 9275,8: PRINT IN 9531;" ";: OUT 32765,17: POKE 49152,77: OUT 32765,16: PRINT PEEK 49152;" ";: OUT 32765,17: PRINT PEEK 49152
+
+Expect "16 77 77": the port is locked, OUT 32765 does nothing, all the POKEs
+and PEEKs are in bank 0.
+
+    OUT 9275,8: OUT 9531,144: PRINT IN 9531;" ";: OUT 32765,17: POKE 49152,99: OUT 32765,16: PRINT PEEK 49152;" ";: OUT 32765,17: PRINT PEEK 49152;" ";: OUT 32765,48: PRINT IN 9531;" ";: OUT 32765,17: PRINT PEEK 49152
+
+Expect "144 77 99 16 77": unlocked (144 = 128 + 16), bank 1 gets 99 and
+bank 0 keeps 77; OUT 32765,48 locks it again (16), and then OUT 32765,17 does
+nothing, bank 0 stays (77).
+(CLEAR 32767 is needed: in 48 BASIC the stack is at the top of bank 0, and
+the machine crashes when another bank takes its place.)
+
+On the 48K: OUT 9275,8: PRINT IN 9531 gives 144: there is no lock (as on a
+Next in its 48K mode).
+
+
+Part 4: scroll and clip of the ULA screen, registers 38, 39, 104, 26, 28
+------------------------------------------------------------------------
+
+Register 38 (0x26) scrolls the screen to the left by 0..255 pixels,
+register 39 (0x27) up by 0..191 lines (192..255 count as 0..63), bit 2 of
+register 104 (0x68) moves it half a pixel more to the left. What leaves on
+one side comes back on the other; the attributes go with their pixels, the
+border does not move. The Timex modes (hi-colour, hi-res) scroll the same way.
+Register 28 (0x1C) with bit 2 starts the four writes of register 26 (0x1A):
+x1, x2, y1, y2, the part of the screen that is shown (0..255, 0..191,
+both ends shown). The rest is the fallback colour (register 74, 227 = magenta
+after a reset). The border is not clipped. Reading register 26 gives the
+value at the index, reading register 28 gives the index in bits 4 and 5.
+LoRes is clipped, but not scrolled by these registers.
+As with the other registers of the Next, the first write turns on the colours
+of the Next palette (see nextgfx-test.txt part 2). The scroll and the clip
+are only done while one of them is not at its reset value.
+
+After a reset, in 48 BASIC:
+
+    CLS: POKE 16384,255: POKE 16415,1
+
+Top left a short black line of 8 pixels, top right a black pixel.
+
+    OUT 9275,38: OUT 9531,3
+
+The line moves 3 pixels to the left: 5 of it on the left edge, the other 3
+at the right edge, behind the pixel (which is now 3 pixels from the edge).
+
+    OUT 9275,104: OUT 9531,4
+
+Half a pixel more.
+
+    OUT 9275,38: OUT 9531,0: OUT 9275,104: OUT 9531,0: OUT 9275,39: OUT 9531,1
+
+The line is now at the bottom of the screen, below the text (line 191).
+
+    OUT 9531,200
+
+200 is 8 lines up (200 - 192): the line is at line 184.
+
+    OUT 9275,39: OUT 9531,0
+    OUT 9275,28: OUT 9531,4: OUT 9275,26: OUT 9531,8: OUT 9531,15: OUT 9531,0: OUT 9531,100
+
+Only a column of 8 pixels (x 8 to 15) from the top to line 100 is the
+screen, the rest of the paper is magenta. The border stays white.
+
+    OUT 9275,28: OUT 9531,4: OUT 9275,26: OUT 9531,0: OUT 9531,255: OUT 9531,0: OUT 9531,191
+
+The whole screen again.
+
+    OUT 9275,38: PRINT IN 9531;" ";: OUT 9275,26: PRINT IN 9531;" ";: OUT 9275,28: PRINT IN 9531
+
+After a reset: "0 0 0".
+
+On a Next: the same. The 48 BASIC of the Next may already have written some
+of the registers.
+
+What is not here: register 104 bits other than 2 and 3 (ULA off, blending,
+stencil), and the clip windows and scroll of sprites and the tilemap. Layer 2
+has its own, see part 6.
+
+
+Part 5: port 8189 and register 130
+----------------------------------
+
+As in the _mmu2 images: port 8189 (0x1FFD) is off after a reset, as on a
+128K, and register 130 bit 3 turns it on (see nextgfx-test.txt part 6).
+
+
+Part 6: Layer 2, port 4667 and the registers 18 to 24, 21, 64 to 68, 105, 112, 113
+-----------------------------------------------------------------------------------
+
+Layer 2 is a picture of 256x192 pixels over the ULA screen (not over the
+border), one byte for each pixel: the byte is the colour, a number of the
+Layer 2 palette. After a reset the palette has colour n as RRRGGGBB n: 224 is
+red, 28 green, 3 blue, 255 white, 0 black. 227 (0xE3) is the transparent
+colour (register 20): there the ULA screen is seen.
+
+Layer 2 is in three banks of 16K from the bank of register 18 (0x12) on: the
+first 64 lines in the first bank, line y at (y AND 63) * 256 in its bank. The
+emulator has the 8 banks of a 128K, 0 to 7. Register 18 is 8 after a reset,
+as on a Next, and bank 8 is not there: Layer 2 shows nothing then. So set
+register 18 first, to 0 for example, and keep BASIC out of the way with
+CLEAR 32767 (in the 48K bank 0 is at 49152 and bank 2 at 32768; on the 128K
+bank 0 is at 49152 too).
+
+Port 4667 (0x123B):
+    bit 1      Layer 2 on (the same as bit 7 of register 105)
+    bit 0      writes to 0 .. 16383 go to Layer 2 (the ROM is still read)
+    bit 2      reads of 0 .. 16383 come from Layer 2 (do not do this from BASIC:
+               the ROM is gone then)
+    bits 6, 7  which 16K of Layer 2: 0, 1, 2, or 3 for all 48K over 0 .. 49151
+    bit 3      the banks of register 19 (0x13) in place of register 18
+    a write with bit 4 = 1 sets only bits 0 to 2: that many banks more
+Reading it gives the bits 0 to 3, 6 and 7 that were written.
+
+Step 1 (48K), Layer 2 with port 4667:
+
+    CLEAR 32767
+    OUT 9275,18: OUT 9531,0
+    OUT 4667,3: FOR y=0 TO 16383 STEP 256: FOR x=0 TO 255: POKE y+x,x: NEXT x: NEXT y: OUT 4667,2
+
+This takes about two minutes. The top third of the screen fills with
+vertical stripes of all 256 colours, from black on the left over blue, green
+and red to white on the right. At x = 227 a white line (the paper of the ULA
+screen through the transparent colour). The rest is black (bank 1 and 2 are
+0, and 0 is black).
+OUT 4667,2 at the end turns the writes off again: the 48K ROM itself writes
+five bytes at 0 to 4 when it reads a number in a line (its code at 13281 to
+13300, 0x33E1 to 0x33F4). On a Spectrum they are lost in the ROM; with bit 0
+of port 4667 on they go into the first 5 pixels of Layer 2. On a Next that
+should be the same; it was not tried.
+
+    PRINT IN 4667
+
+Expect 2.
+
+Step 2, Layer 2 with the MMU: bank 1 (pages 2 and 3) in place of bank 0 at
+49152, 8 lines of green, then bank 0 back:
+
+    OUT 9275,86: OUT 9531,2: OUT 9275,87: OUT 9531,3: FOR i=49152 TO 49152+2047: POKE i,28: NEXT i: OUT 9275,86: OUT 9531,0: OUT 9275,87: OUT 9531,1
+
+A green band at the lines 64 to 71. And bank 2, which is at 32768 in the 48K:
+
+    FOR i=32768 TO 32768+255: POKE i,3: NEXT i
+
+A blue line at line 128.
+
+Step 3, scroll, register 22 (x) and 23 (y):
+
+    OUT 9275,22: OUT 9531,1: OUT 9275,23: OUT 9531,64
+
+The picture moves one pixel left and 64 lines up: the green band is at the
+top, the stripes at the bottom (the lines 128 to 191), the transparent line
+one pixel more to the left. Register 113 bit 0 is the ninth bit of x: it does
+nothing at 256 pixels.
+
+    OUT 9275,22: OUT 9531,0: OUT 9275,23: OUT 9531,0
+
+Step 4, the clip window of Layer 2, register 24 (four writes as register 26)
+and bit 0 of register 28:
+
+    OUT 9275,28: OUT 9531,1: OUT 9275,24: OUT 9531,10: OUT 9531,20: OUT 9531,0: OUT 9531,63
+
+Only x 10 to 20 of the lines 0 to 63 is Layer 2, everywhere else the white
+paper of the ULA. Back:
+
+    OUT 9275,28: OUT 9531,1: OUT 9275,24: OUT 9531,0: OUT 9531,255: OUT 9531,0: OUT 9531,191
+
+Step 5, the order of the layers, register 21 bits 2 to 4:
+
+    OUT 9275,21: OUT 9531,8
+
+010: the ULA is in front. All white paper, the text is still black, Layer 2 is
+only seen where the ULA is transparent. A colour of Layer 2 with its priority
+bit (bit 7 of the second write to register 68) is in front of the ULA all the
+same.
+
+    OUT 9275,21: OUT 9531,24
+
+110: the two are added up, red, green and blue on their own, up to 7. Red
+and the white paper (5, 5, 5) give pink (7, 5, 5); black gives the white
+paper; the transparent colour of Layer 2 gives magenta (the fallback colour,
+register 74). The border is magenta too: with 110 and 111 the ULA is not seen
+on its own, as on a Next.
+
+    OUT 9275,21: OUT 9531,28
+
+111: the same, 5 less: red and white give red, black and white give black.
+
+    OUT 9275,21: OUT 9531,0
+
+Step 6, the palette offset, register 112 (0x70) bits 0 to 3, which is added to
+the high 4 bits of a pixel:
+
+    OUT 9275,112: OUT 9531,1
+
+Every stripe has the colour 16 more: the stripes move 16 to the left, and the
+white line of the transparent colour is now at x = 211.
+
+    OUT 9275,112: OUT 9531,0
+
+Step 7, on and off:
+
+    OUT 9275,105: OUT 9531,0
+
+Layer 2 is gone (register 105 bit 7 = 0, and IN 4667 gives 0).
+
+    OUT 4667,2
+
+It is back.
+
+Step 8, the palettes. Register 67 (0x43) bits 4 to 6 = 001 selects the first
+Layer 2 palette for 64, 65 and 68, 101 the second one; bit 2 shows the second
+one:
+
+    OUT 9275,67: OUT 9531,16: OUT 9275,64: OUT 9531,224: OUT 9275,65: OUT 9531,3: OUT 9275,67: OUT 9531,0
+
+The red stripe (x = 224) is blue now.
+
+Step 9, the 128K, 128 BASIC: register 18 is 8 after a reset, so
+
+    OUT 4667,3: POKE 0,224: OUT 9275,18: PRINT IN 9531;" ";IN 4667
+
+prints "8 3" and nothing is seen (bank 8 is not there, the POKE is lost).
+
+    CLEAR 32767: OUT 9275,18: OUT 9531,0: OUT 4667,3: POKE 0,224: OUT 4667,2
+
+A red pixel at the top left.
+
+A .z80 snapshot does not keep Layer 2: after loading one, Layer 2 is off and
+port 4667 is 0. The banks are kept in a 128K snapshot as RAM.
+
+On a Next: the same, as far as the emulator follows it (from the description
+of the Next core, not tried on a Next). There Layer 2 is in the 16K banks of
+its 1 or 2 MB of RAM; with register 18 = 0 it is in bank 0 as here.
+
+What is not here: the sizes 320x256 and 640x256 of register 112 (bits 4
+and 5 other than 0: Layer 2 is not shown then), sprites, the tilemap, the
+blend modes of register 104 (only "the ULA", the one after a reset), banks
+from 8 on, Layer 2 in a .z80 snapshot.
+
+Time: a line with Layer 2 takes longer to make than a line without. The menu
+(F1, the first page) shows the longest line of the last frame with the
+layers, for example "Longest line of Next layers: 40 us of 64". Up to 64 us
+the picture is fine. Above 64 us lines come too late: the picture can lose
+lines or flicker. From the code of the Pico 1, estimated (not measured):
+    without Layer 2, with the ULA scroll or clip      up to about 13500 cycles, 54 us
+    Layer 2 in front of the ULA (000, 001, 011)       about 10000 cycles, 40 us, where Layer 2
+                                                        is not transparent; up to about 17500
+                                                        cycles, 70 us, where all of it is
+    the ULA in front of Layer 2 (010, 100, 101)       up to about 33000 cycles, 130 us
+    added up (110, 111)                               up to about 35000 cycles, 140 us, with
+                                                        hi-res up to about 61000 cycles, 240 us
+The Pico 1 has about 16000 cycles in 64 us at 252 MHz (the 640x480 images),
+about 17300 at 270 MHz (720x576). So on the Pico 1 only "Layer 2 in front"
+can keep up, and only just; the others are too slow on the Pico 1 for a full
+screen. The Pico 2 is faster; it was not measured.
+
+
+Which registers are new here
+----------------------------
+
+    7    speed, 0..3, reads speed * 17
+    8    bit 7 = 1 unlocks port 32765; reads bit 7 = not locked, bits 0-6 as written
+   26    ULA clip x1, x2, y1, y2
+   28    bit 2 = start the ULA clip writes again; reads the index * 16
+   38    ULA scroll x, 0..255
+   39    ULA scroll y, 0..191
+  104    bit 2 = half a pixel more scroll (bit 3 = ULAplus, as before)
+  130    bit 3 = port 8189 on (_mmu2)
+and with Layer 2 (_round3b):
+   18    Layer 2 bank, 8 after a reset
+   19    Layer 2 shadow bank, 11 after a reset (port 4667 bit 3)
+   20    the transparent colour, now for Layer 2 too
+   21    bits 2-4 the order of the layers (bit 7 LoRes, as before)
+   22    Layer 2 scroll x, 23 scroll y, 113 bit 0 the ninth bit of x
+   24    Layer 2 clip x1, x2, y1, y2; register 28 bit 0 starts them again,
+         reading register 28 gives their index in bits 0 and 1
+   67    bits 4-6 = 001 and 101 the Layer 2 palettes, bit 2 shows the second
+   68    bit 7 of the second write: priority of a Layer 2 colour; reads bits 7, 6, 0
+  105    bit 7 Layer 2 on, bit 6 port 32765 bit 3, bits 0-5 port 255
+  112    bits 0-3 Layer 2 palette offset, bits 4-5 its size (only 0)
+ 4667    port 0x123B
+None of them is kept in a .z80 snapshot (as on a Next).

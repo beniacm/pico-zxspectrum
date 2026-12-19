@@ -6,6 +6,7 @@
 #include <sys/types.h>
 
 #define __not_in_flash_func(f) f
+#define __noinline __attribute__((noinline))
 #define __mul_instruction(a, b) ((a) * (b))
 #ifndef MAX
 #define MAX(a, b) ((a)>(b)?(a):(b))

@@ -28,6 +28,7 @@ private:
   int32_t _stateP;
   uint32_t _acc;
   uint32_t _idle;
+  bool _tap; // The tape is a .tap file
   
   PulseProcTone _ppTone1;
   PulseProcStdByte _ppStdByte;
@@ -61,6 +62,17 @@ public:
   );
   
   void pause(bool pause);
+
+  // For loading a block of a .tap file at once (see ZxSpectrumTape.h):
+  // The tape is a .tap file that plays, it is not paused and not at its end
+  inline bool tapPlaying() { return _tap && _state >= 0; }
+  // Where the block under the head starts in the stream, at its length: the block that plays,
+  // or in the pause after a block the next one
+  uint32_t tapBlock();
+  inline InputStream* stream() { return _is; }
+  // The block was loaded: the tape goes on with the pause after it, and then the next block,
+  // which starts in the stream where it is now
+  void tapSkipBlock();
   
   inline bool paused() { return _state == PP_PAUSE; }
 

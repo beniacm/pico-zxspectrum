@@ -20,10 +20,14 @@
 #include "PicoSlider.h"
 #include "PicoOnScreenKeyboard.h"
 #include "ZxSpectrumSettings.h"
+#include "ZxSpectrumTapeFiles.h"
+#include "ZxSpectrumTape.h"
+
+class FatFsSpiInputStream;
 
 class ZxSpectrum;
 
-class ZxSpectrumMenu : public PicoWin {
+class ZxSpectrumMenu : public PicoWin, public ZxSpectrumTapeFiles {
 private:
   int32_t _wizCol1Width;
   int32_t _wizCol2Width;
@@ -38,10 +42,13 @@ private:
   FatFsFilePath _pathSnaps;
   FatFsFilePath _pathTapes;
   FatFsFilePath _pathQuickSaves;
+  FatFsFilePath _pathSavedTapes;
   SdCardFatFsSpi *_sdCard;
   ZxSpectrum *_zxSpectrum;
   ZxSpectrumSettings *_zxSpectrumSettings;
   InputStream* _tis;
+  FatFsSpiInputStream* _saveStream; // The file that SAVE writes a block to
+  char _saveName[ZX_SPECTRUM_TAPE_FILE_NAME]; // The file of the last header that SAVE wrote
 
   PicoQuickKeyAscii _k1;
   PicoQuickKeyAscii _k2;
@@ -79,6 +86,9 @@ private:
   PicoOptionText _chooseTapeOp;
   PicoOptionText _ejectTapeOp;
   PicoOption _pauseTapeOp;
+  PicoOption _tapeTrapsOp;
+  PicoOptionText _builtinTapesOp;
+  PicoSelect _builtinTapes; // The tapes in the flash, see ZxSpectrumBuiltinTapes.h
 
   PicoWizExplorer _chooseTape;
   PicoWizExplorer _chooseSnap;
@@ -158,6 +168,15 @@ public:
   void initialise();
   void saveSettings();
   void loadSettings();
+
+  // SAVE and LOAD with .tap files in /zxspectrum/tapes/saved (see ZxSpectrumTapeFiles.h)
+  virtual bool saveOpen(const char* name);
+  virtual bool saveWrite(uint8_t* buffer, uint32_t length);
+  virtual void saveClose();
+  virtual InputStream* openTape(const char* name);
+  virtual void closeTape(InputStream* is);
+  virtual bool insertTape(const char* name);
+  virtual bool insertBuiltinTape(const ZxSpectrumBuiltinTape* tape);
   
   ZxSpectrumMenu(
     SdCardFatFsSpi* sdCard,

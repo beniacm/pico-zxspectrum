@@ -41,7 +41,8 @@ While it has not been written since reset, the mode group of ULAplus
 are in the page that is displayed (5, or 7 with the shadow screen).
 
 With the palette on, hi-colour uses it like the standard screen; hi-res
-takes ink i from entry 16+i and paper and border from entry 31-i.
+takes ink i from entry 24+i and paper and border from entry 31-i, as a
+ZX Spectrum Next does.
 
 ## Limits
 
@@ -54,3 +55,8 @@ takes ink i from entry 16+i and paper and border from entry 31-i.
 - ULAplus, the second screen and hi-colour have run on a Pico with the
   Pimoroni VGA Demo Base. Hi-res has been checked on the host only
   (`test/host/test_ulaplus.cpp`).
+
+More that was added since (Next registers, LoRes, Radastan, memory paging,
+Layer 2, a library for BASIC) is in [next/README.md](next/README.md). With
+the shadow screen of the 128K selected the Timex modes are not shown, as on
+a Next.

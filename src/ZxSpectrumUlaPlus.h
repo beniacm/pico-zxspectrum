@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 pico-zxspectrum contributors
+// Copyright (c) 2026 fruit-bat
 #pragma once
 
 #include <pico/stdlib.h>
@@ -28,9 +28,13 @@
 // The palette is 4 CLUTs of 8 ink colours followed by 8 paper colours.
 // An attribute selects its CLUT with FLASH * 2 + BRIGHT, so nothing flashes.
 // The border is the paper colour of the first CLUT.
-// Hi-res has the ink and paper colours of the second CLUT (BRIGHT 1), the border is its paper.
+// Hi-res has both its colours from the paper colours of the second CLUT (BRIGHT 1), as the
+// ZX Spectrum Next has it: ink i is entry 24 + i, the paper and the border are entry 31 - i.
 //
 // The second screen is 0x2000 above the first one, in the same RAM page.
+// The modes of port 0xFF are for RAM page 5. When bit 3 of port 0x7FFD selects the screen of
+// RAM page 7 the picture is the standard screen of RAM page 7, as the Next has it. The modes
+// of the mode group of ULAplus have their own RAM page and are not changed by port 0x7FFD.
 // Hi-colour takes the pixels from the first screen and has an attribute for every 8x1 pixels,
 // which are in the second screen and laid out like the pixels.
 // Hi-res is 512 pixels wide, a byte of the first screen is followed by the one of the second screen.
@@ -48,6 +52,7 @@
 #define ZX_SPECTRUM_VIDEO_PAGE     0x040 // The screen is in the RAM page below, not the one of port 0x7FFD
 #define ZX_SPECTRUM_VIDEO_PAGE7    0x080 // RAM page 7, otherwise 5
 #define ZX_SPECTRUM_VIDEO_ULAPLUS  0x100 // Colours from the ULAplus palette
+#define ZX_SPECTRUM_VIDEO_MODE     0x0ff // All of the screen mode
 
 #define ZX_SPECTRUM_VIDEO_HICOLOUR ZX_SPECTRUM_VIDEO_EXT
 #define ZX_SPECTRUM_VIDEO_HIRES_INK(video) (((video) >> 3) & 7)
@@ -57,6 +62,7 @@ typedef void (*zx_spectrum_ulaplus_colour_t)(uint32_t index, uint8_t grb);
 
 class ZxSpectrumUlaPlus {
 
+protected:
   uint8_t _reg;            // Last write to the register port
   uint8_t _timex;          // Last write to port 0xFF
   bool _timexUsed;         // Port 0xFF was written, it has the screen mode from then on
@@ -72,7 +78,7 @@ class ZxSpectrumUlaPlus {
   // The screen mode and the hi-res ink are where they are in port 0xFF
   inline void screenMode(uint32_t mode) {
     if (!(mode & ZX_SPECTRUM_VIDEO_HIRES)) mode &= ~ZX_SPECTRUM_VIDEO_INK;
-    _video = (_video & ZX_SPECTRUM_VIDEO_ULAPLUS) | mode;
+    _video = (_video & ~ZX_SPECTRUM_VIDEO_MODE) | mode;
   }
 
 public:
@@ -148,6 +154,9 @@ public:
   inline uint8_t readTimex() {
     return _timexUsed ? _timex : 0xFF;
   }
+
+  // The last write to port 0xFF, 0 before the first one
+  inline uint8_t timex() { return _timex; }
 
   inline uint32_t video() { return _video; }
   inline bool on() { return (_video & ZX_SPECTRUM_VIDEO_ULAPLUS) != 0; }

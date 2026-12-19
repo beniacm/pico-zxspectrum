@@ -6,6 +6,9 @@
 #include "ZxSpectrumPrepareScanvideoScanline.h"
 #include "ZxSpectrumDisplay.h"
 
+// The scanline code sets it for the menu, which has it in ZxSpectrum.cpp
+volatile uint32_t zxSpectrumLayersLineCycles = 0;
+
 void setUp(void) {}
 void tearDown(void) {}
 
@@ -443,8 +446,8 @@ void test_hi_colour_of_the_second_screen(void) {
 // Check line y of the 192 in hi-res against the bytes of the left and right half of each character
 static void checkHiResLine(uint32_t y, uint32_t frame, uint8_t border, uint32_t video, const uint8_t *s, const uint8_t *a) {
   const uint32_t i = ZX_SPECTRUM_VIDEO_HIRES_INK(video);
-  // Bright ink on its complement, with ULAplus they are ink and paper of CLUT 1
-  const uint16_t ink = video & ZX_SPECTRUM_VIDEO_ULAPLUS ? testPixel(16 + i) : STD[8 + i];
+  // Bright ink on its complement, with ULAplus they are both from the paper colours of CLUT 1
+  const uint16_t ink = video & ZX_SPECTRUM_VIDEO_ULAPLUS ? testPixel(16 + 8 + i) : STD[8 + i];
   const uint16_t paper = video & ZX_SPECTRUM_VIDEO_ULAPLUS ? testPixel(16 + 8 + (7 - i)) : STD[8 + (7 - i)];
   const std::vector<uint16_t> px = scanline(y, frame, border, video);
   for (uint32_t x = 0; x < 32; ++x) {
@@ -547,6 +550,7 @@ void test_ports_to_pixels(void) {
   out(u, 42, 0x03); // Blue
   out(u, 17, 0xfc); // Yellow
   out(u, 30, 0x1f); // Magenta
+  out(u, 25, 0xe3); // Cyan
   out(u, 8 + 1, 0x1c); // Border 1 is red
   // Nothing to see until it is switched on
   TEST_ASSERT_EQUAL_HEX16(0, u.video());
@@ -580,11 +584,11 @@ void test_ports_to_pixels(void) {
     TEST_ASSERT_EQUAL_HEX16(STD[8 + (0xa005 & (0x8000 >> x) ? 1 : 6)], px[left + x]);
   }
   TEST_ASSERT_EQUAL_HEX16(STD[8 + 6], px[left - 1]);
-  // and with the palette: ink is entry 16 + 1, paper and border are entry 24 + 6
+  // and with the palette: ink is entry 24 + 1, paper and border are entry 24 + 6
   out(u, 64, 1);
   px = scanline(0, 0, 1, u.video());
   for (uint32_t x = 0; x < 16; ++x) {
-    TEST_ASSERT_EQUAL_HEX16(0xa005 & (0x8000 >> x) ? RGB_555(31, 31, 0) : RGB_555(31, 0, 31), px[left + x]);
+    TEST_ASSERT_EQUAL_HEX16(0xa005 & (0x8000 >> x) ? RGB_555(0, 31, 31) : RGB_555(31, 0, 31), px[left + x]);
   }
   TEST_ASSERT_EQUAL_HEX16(RGB_555(31, 0, 31), px[left - 1]);
   // After a reset the standard screen is back and the palette is black

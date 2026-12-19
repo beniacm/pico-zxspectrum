@@ -90,6 +90,7 @@ void ZxSpectrumMenu::setWizLayout(int32_t margin, int32_t cols1, int32_t cols2, 
    _wiz.move(_wizLeftMargin, _wiz.wy(), _wizCols, _wiz.wh());
    _main.move(0, 0, _wizCols, _main.wh());
    _tapePlayer.move(0, 0, _wizCols, _tapePlayer.wh());
+   _builtinTapes.move(0, 0, _wizCols, _builtinTapes.wh());
    _chooseTape.move(0, 0, _wizCols, _chooseTape.wh());
    _chooseSnap.move(0, 0, _wizCols, _chooseSnap.wh());
    _reset.move(0, 0, _wizCols, _reset.wh());
@@ -119,10 +120,13 @@ ZxSpectrumMenu::ZxSpectrumMenu(
    _pathSnaps(&_pathZxSpectrum, "snapshots"),
    _pathTapes(&_pathZxSpectrum, "tapes"),
    _pathQuickSaves(&_pathSnaps, "quicksaves"),
+   _pathSavedTapes(&_pathTapes, "saved"),
   _sdCard(sdCard),
   _zxSpectrum(zxSpectrum),
   _zxSpectrumSettings(settings),
   _tis(0),
+  _saveStream(0),
+  _saveName{0},
 
   _k1('1'), _k2('2'), _k3('3'), _k4('4'), _k5('5'), _k6('6'), _k7('7'), _k8('8'), _k9('9'), 
   _kV('v'), _kK('k'), _kS('s'), _kQ('q'),
@@ -131,10 +135,12 @@ ZxSpectrumMenu::ZxSpectrumMenu(
   _wizUtils(&_wiz, _explorerRowsPerFile, &_k1, &_k2),
   _main(0, 0, _wizCols, 13, _menuRowsPerItem),
   _audioOp("Audio"),
-  _tapePlayer(0, 0, _wizCols, 6, _menuRowsPerItem),
+  _tapePlayer(0, 0, _wizCols, 8, _menuRowsPerItem),
 
   _chooseTapeOp("Tapes"),
   _ejectTapeOp("Eject tape"),
+  _builtinTapesOp("Built-in tapes"),
+  _builtinTapes(0, 0, _wizCols, 6, _menuRowsPerItem),
   _chooseTape(&_wizUtils, sdCard, &_pathTapes, 0, 0, _wizCols, _explorerRows, _explorerRowsPerFile),
   _chooseSnap(&_wizUtils, sdCard, &_pathSnaps, 0, 0, _wizCols, _explorerRows, _explorerRowsPerFile),
   
@@ -178,10 +184,12 @@ ZxSpectrumMenu::ZxSpectrumMenu(
   _volume(0, 0, 16, 16),
   _keyboard(((SZ_FRAME_COLS-44)/2)-2 , 0, 52, 10),
 
-  _devices(0, 2, _wizCols, 2),
+  _devices(0, 2, _wizCols, 3),
  
   _tzxSelect(0, 0, _wizCols, 6, _menuRowsPerItem)
 { 
+  _zxSpectrum->tapeFiles(this);
+
   _tzxSelect.onToggle(
     [=](PicoOption *option, int32_t i) {
       _wiz.pop(true);
@@ -214,6 +222,18 @@ ZxSpectrumMenu::ZxSpectrumMenu(
        (k1 ? "1" : ""), (!k1 && !k2 ? "0" : (k1 & k2 ? "&" : "")), (k2 ? "2" : ""),
        (m ? "1" : "0")
        );
+
+    // The longest line of the layers of the Next, against the time that it is shown for: each
+    // line of the picture is two lines of the VGA display, 64 us in both modes. Only the VGA
+    // renderer sets it.
+    const uint32_t lc = zxSpectrumLayersLineCycles;
+    if (lc) {
+      pen->printAtF(0, 2, false, "Longest line of Next layers: %ld us of 64 (%ld cycles)",
+        (long)(lc / (clock_get_hz(clk_sys) / 1000000)), (long)lc);
+    }
+    else {
+      pen->printAtF(0, 2, false, "%-*s", SZ_FRAME_COLS - 2, "");
+    }
     _devices.repaint();
   });
   
@@ -276,7 +296,11 @@ ZxSpectrumMenu::ZxSpectrumMenu(
       case 0: m = "Unmoderated" ; break;
       default: m = "Unknown" ; break;
     }
-    pen->printAtF(0, 0, false,"%-*s[ %-*s]", _wizCol1Width, "CPU Speed", _wizCol2Width, m);
+    // A program can set a faster speed with Next register 0x07
+    static const char* next[] = {"", ", Next 7 Mhz", ", Next 14 Mhz", ", Next 28 Mhz"};
+    char t[40];
+    snprintf(t, sizeof(t), "%s%s", m, next[_zxSpectrum->speed() & 3]);
+    pen->printAtF(0, 0, false,"%-*s[ %-*s]", _wizCol1Width, "CPU Speed", _wizCol2Width, t);
   });
   _intSourceOp.toggle([=]() {
     _zxSpectrum->toggleIntSource();
@@ -306,6 +330,9 @@ ZxSpectrumMenu::ZxSpectrumMenu(
     switch(_zxSpectrum->type()) {
       case ZxSpectrum48k: m = "48k ZX Spectrum" ; break;
       case ZxSpectrum128k: m = "128k ZX Spectrum" ; break;
+      // A snapshot of a ROM that is not built in has the ROM of the 48K
+      case ZxSpectrumRom48k:
+      case ZxSpectrumRom128k: m = _zxSpectrum->extraRom() ? _zxSpectrum->extraRom()->name : _zxSpectrum->type() == ZxSpectrumRom128k ? "128k RAM, 48k ROM" : "48k ZX Spectrum" ; break;
       default: m = "" ; break;
     }
     pen->printAtF(0, 0, false,"%-*s[ %-*s]", _wizCol1Width, "Reset", _wizCol2Width, m);
@@ -497,6 +524,19 @@ ZxSpectrumMenu::ZxSpectrumMenu(
 
   _reset.addOption(_reset48kOp.addQuickKey(&_k1));
   _reset.addOption(_reset128kOp.addQuickKey(&_k2));
+  // The ROMs of ZX_EXTRA_ROMS after the two machines, with the quick keys 3 to 9
+  for (uint32_t i = 0; i < ZxSpectrum::extraRoms(); ++i) {
+    std::string text("Reset ");
+    text.append(ZxSpectrum::extraRom(i)->name);
+    PicoOptionText* op = new PicoOptionText(text.c_str());
+    if (i + 2 < 9) op->addQuickKey(getQuickKey(i + 2));
+    op->toggle([=]() {
+      _snapName.clear();
+      _zxSpectrum->resetExtraRom(i);
+      _wiz.pop(true);
+    });
+    _reset.addOption(op);
+  }
   _reset.enableQuickKeys();
 
   _reset48kOp.toggle([=]() {
@@ -635,6 +675,28 @@ _audioOutOptions.addOption(_audioHdmiOp.addQuickKey(getQuickKey(audioOutQuickKey
   _tapePlayer.addOption(_chooseTapeOp.addQuickKey(&_k1));
   _tapePlayer.addOption(_ejectTapeOp.addQuickKey(&_k2));
   _tapePlayer.addOption(_pauseTapeOp.addQuickKey(&_k3));
+  _tapePlayer.addOption(_tapeTrapsOp.addQuickKey(&_k4));
+  // The tapes in the flash of the firmware, as a list to put one of them into the tape player
+  if (zx_spectrum_builtin_tapes()) {
+    _tapePlayer.addOption(_builtinTapesOp.addQuickKey(&_k5));
+    for (uint32_t i = 0; i < zx_spectrum_builtin_tapes(); ++i) {
+      const ZxSpectrumBuiltinTape* t = zx_spectrum_builtin_tape(i);
+      PicoOptionText* op = new PicoOptionText(t->name);
+      if (i < 9) op->addQuickKey(getQuickKey(i));
+      op->toggle([=]() {
+        insertBuiltinTape(t);
+        _wiz.pop(true);
+      });
+      _builtinTapes.addOption(op);
+    }
+    _builtinTapes.enableQuickKeys();
+    _builtinTapesOp.toggle([=]() {
+      _wiz.push(
+        &_builtinTapes,
+        [](PicoPen *pen){ pen->printAt(0, 0, false, "Built-in tapes"); },
+        true);
+    });
+  }
   
   _tapePlayer.enableQuickKeys();
 
@@ -660,6 +722,15 @@ _audioOutOptions.addOption(_audioHdmiOp.addQuickKey(getQuickKey(audioOutQuickKey
   });
   _pauseTapeOp.toggle([=]() {
     _zxSpectrum->togglePauseTape();
+  });
+
+  // SAVE and LOAD of the ROM go to .tap files at once, LOAD "name" finds name.tap in tapes/saved
+  _tapeTrapsOp.onPaint([=](PicoPen *pen){
+    pen->clear();
+    pen->printAtF(0, 0, false,"%-*s[ %-*s]", _wizCol1Width, "SAVE to SD", _wizCol2Width, _zxSpectrum->tapeTraps() ? "on" : "off");
+  });
+  _tapeTrapsOp.toggle([=]() {
+    _zxSpectrum->tapeTraps(!_zxSpectrum->tapeTraps());
   });
   
   _chooseTape.onToggle = [=](FILINFO *finfo, int32_t i, const char* path) {
@@ -703,6 +774,90 @@ void ZxSpectrumMenu::ejectTape() {
     delete _tis;
     _tis = 0;
   }
+}
+
+// The tape files for SAVE and LOAD of the ROM. A header starts a new file with its name, the
+// blocks after it go to the end of that file.
+bool ZxSpectrumMenu::saveOpen(const char* name) {
+  if (!_pathSavedTapes.createFolders(_sdCard)) return false;
+  uint32_t mode = FA_WRITE | FA_OPEN_APPEND;
+  if (name) {
+    strncpy(_saveName, name, sizeof(_saveName) - 1);
+    mode = FA_WRITE | FA_CREATE_ALWAYS;
+  }
+  else if (!_saveName[0]) {
+    strcpy(_saveName, "unnamed.tap");
+  }
+  FatFsFilePath fname(&_pathSavedTapes, _saveName);
+  std::string path;
+  fname.appendTo(path);
+  _saveStream = new FatFsSpiInputStream(_sdCard, path.c_str(), mode);
+  if (_saveStream->closed()) {
+    saveClose();
+    return false;
+  }
+  if (name) {
+    // The explorer shows the new file
+    std::string folder;
+    _pathSavedTapes.appendTo(folder);
+    _chooseTape.folderModified(folder.c_str());
+    folder.clear();
+    _pathTapes.appendTo(folder);
+    _chooseTape.folderModified(folder.c_str());
+  }
+  return true;
+}
+
+bool ZxSpectrumMenu::saveWrite(uint8_t* buffer, uint32_t length) {
+  return _saveStream && _saveStream->write(buffer, length) == (int32_t)length;
+}
+
+void ZxSpectrumMenu::saveClose() {
+  if (_saveStream) {
+    delete _saveStream;
+    _saveStream = 0;
+  }
+}
+
+InputStream* ZxSpectrumMenu::openTape(const char* name) {
+  FatFsFilePath fname(&_pathSavedTapes, name);
+  std::string path;
+  fname.appendTo(path);
+  FatFsSpiInputStream* is = new FatFsSpiInputStream(_sdCard, path.c_str());
+  if (is->closed()) {
+    delete is;
+    return 0;
+  }
+  return is;
+}
+
+void ZxSpectrumMenu::closeTape(InputStream* is) {
+  delete is;
+}
+
+bool ZxSpectrumMenu::insertTape(const char* name) {
+  FatFsFilePath fname(&_pathSavedTapes, name);
+  std::string path;
+  fname.appendTo(path);
+  ejectTape();
+  FatFsSpiInputStream* is = new FatFsSpiInputStream(_sdCard, path.c_str());
+  if (is->closed()) {
+    delete is;
+    return false;
+  }
+  _tapeName = name;
+  _tis = is;
+  _zxSpectrum->loadTap(_tis);
+  return true;
+}
+
+// A tape of the flash: in the tape player as if it had been chosen there
+bool ZxSpectrumMenu::insertBuiltinTape(const ZxSpectrumBuiltinTape* tape) {
+  ejectTape();
+  _tapeName = tape->name;
+  _tis = new ZxSpectrumMemInputStream(tape->data, tape->length);
+  _zxSpectrum->loadTap(_tis);
+  return true;
 }
 
 void ZxSpectrumMenu::showMessage(std::function<void(PicoPen *pen)> message) {
@@ -816,6 +971,7 @@ void ZxSpectrumMenu::saveSettings() {
   settings.mouseMode = _zxSpectrum->mouse()->mouseMode();
   settings.mouseJoystickMode = _zxSpectrum->mouse()->mode();
   settings.videoDriverDefault = _videoDriverIndex;
+  settings.tapeTraps = _zxSpectrum->tapeTraps() ? 1 : 0;
   settings.audioDriverDefault[_videoDriverIndex] = 
     zx_spectrum_audio_driver_index(_zxSpectrum->getAudioDriver());
 
@@ -838,5 +994,6 @@ void ZxSpectrumMenu::loadSettings() {
   _zxSpectrum->mouse()->mouseMode(settings.mouseMode);
   _zxSpectrum->mouse()->mode(settings.mouseJoystickMode);
   _videoDriverIndex = settings.videoDriverDefault;
+  _zxSpectrum->tapeTraps(settings.tapeTraps != 0);
   _zxSpectrum->setAudioDriver(&_zx_spectrum_audio_drivers[settings.audioDriverDefault[_videoDriverIndex]]);
 }

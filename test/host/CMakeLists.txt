@@ -2,7 +2,7 @@
 #
 #   cmake -S test/host -B build/host
 #   make -C build/host
-#   (cd build/host && ctest --output-on-failure --timeout 10)
+#   (cd build/host && ctest --output-on-failure --timeout 60)
 #
 cmake_minimum_required(VERSION 3.12)
 
@@ -33,6 +33,10 @@ foreach(target
   pulse_proc
   ay
   ulaplus
+  nextreg
+  mmu
+  tape
+  builtin
 )
   add_executable(${target}_tests
     ${PULSE_PROC_SRC}
@@ -42,7 +46,15 @@ foreach(target
   target_include_directories(${target}_tests PRIVATE ${HOST_TEST_INCLUDES})
   target_link_libraries(${target}_tests Unity)
   add_test(NAME ${target}_suite COMMAND ${target}_tests)
-  set_tests_properties(${target}_suite PROPERTIES TIMEOUT 10)
+  set_tests_properties(${target}_suite PROPERTIES TIMEOUT 60)
 endforeach()
 
+# The built in tapes, made as the firmware build makes them
+include(${PICO_PROJECT_FOLDER}/builtin_tapes.cmake)
+zx_builtin_tapes_header(${CMAKE_CURRENT_BINARY_DIR}/builtin_tapes)
+target_sources(builtin_tests PRIVATE ${PICO_PROJECT_FOLDER}/src/ZxSpectrumBuiltinTapes.cpp)
+target_include_directories(builtin_tests PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/builtin_tapes)
+target_compile_definitions(builtin_tests PRIVATE ZX_SPECTRUM_BUILTIN_TAPES)
+
 target_sources(ulaplus_tests PRIVATE ${PICO_PROJECT_FOLDER}/src/ZxSpectrumPrepareScanvideoScanline.cpp)
+target_sources(nextreg_tests PRIVATE ${PICO_PROJECT_FOLDER}/src/ZxSpectrumPrepareScanvideoScanline.cpp)

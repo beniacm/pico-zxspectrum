@@ -2,6 +2,13 @@
 // Copyright (c) 2026 fruit-bat
 #include "ZxSpectrum.h"
 #include "basic.h"
+#ifdef ZX_SPECTRUM_EXTRA_ROMS
+// Made in the build folder by zx_extra_roms.cmake from the list in ZX_EXTRA_ROMS
+#include "zx_extra_roms.h"
+#else
+#define ZX_SPECTRUM_EXTRA_ROM_COUNT 0
+static const ZxSpectrumExtraRom* const zx_spectrum_extra_roms = 0;
+#endif
 
 #include <string.h>
 #include <pico/printf.h>
@@ -25,6 +32,10 @@ ZxSpectrum::ZxSpectrum(
   _mouse(mouse),
   _borderColour(7),
   _port254(0),
+  _portMem(0),
+  _portEnable(ZX_SPECTRUM_PORT_ENABLE_RESET),
+  _romFixed(0),
+  _extraRom(-1),
   _ear(false),
   _earInvert(0),
   _earDc(0),
@@ -34,7 +45,14 @@ ZxSpectrum::ZxSpectrum(
   _buzzerl(0),
   _bzf(0),
   _sl(0),
-  _slc(0)
+  _slc(0),
+  _tapeFiles(0),
+  _tapeTraps(true),
+  _tapeInTrap(false),
+  _tapeWaitSp(0),
+  _speed(0),
+  _speedFrac(0),
+  _nextReg08(0x10)
 { 
   // Initialise to the null audio driver
   setAudioDriver(&_zx_spectrum_audio_drivers[zx_spectrum_audio_driver_null_index]);
@@ -64,24 +82,67 @@ void ZxSpectrum::setAudioDriver(zx_spectrum_audio_driver_t* audio_driver) {
   u32pes = ((1000000 << 5) / 1000000);
 }
 
+volatile uint32_t zxSpectrumLayersLineCycles = 0;
+
+// The machine as it is after a reset: the ROM, port 0x7FFD and all of the memory map
 void ZxSpectrum::transmute(ZxSpectrumType type) {
   _type = type;
+  _portEnable = ZX_SPECTRUM_PORT_ENABLE_RESET;
   switch (type) {
     case ZxSpectrum48k:
-      setPageaddr(0, (uint8_t*)basic);
+      _romFixed = basic;
       _portMem = 0x20;
+      break;
+    // Without its ROM the ROM of the 48K
+    case ZxSpectrumRom48k:
+      _romFixed = _extraRom < 0 ? basic : zx_spectrum_extra_roms[_extraRom].rom;
+      _portMem = 0x20;
+      break;
+    case ZxSpectrumRom128k:
+      _romFixed = _extraRom < 0 ? basic : zx_spectrum_extra_roms[_extraRom].rom;
+      _portMem = 0;
       break;
     case ZxSpectrum128k:
     default:
-      setPageaddr(0, (uint8_t*)zx_128k_rom_1);
+      _romFixed = 0;
       _portMem = 0;
       break;
   }
+  _mmu.reset((uint8_t*)_RAM, rom(_portMem), _portMem);
+  // Port 0x123B is 0, as the memory map is: Layer 2 is off
+  _nextReg.layer2On(false);
+  tapeTrapUpdate();
 }
 
-void ZxSpectrum::reset(ZxSpectrumType type)
+uint32_t ZxSpectrum::extraRoms() {
+  return ZX_SPECTRUM_EXTRA_ROM_COUNT;
+}
+
+const ZxSpectrumExtraRom* ZxSpectrum::extraRom(uint32_t i) {
+  return i < extraRoms() ? &zx_spectrum_extra_roms[i] : 0;
+}
+
+// The ROM of ZX_EXTRA_ROMS with a name of up to ZX_SPECTRUM_EXTRA_ROM_NAME characters, or -1
+int32_t ZxSpectrum::findExtraRom(const uint8_t* name) {
+  for (uint32_t i = 0; i < extraRoms(); ++i) {
+    if (!strncmp((const char*)name, extraRom(i)->name, ZX_SPECTRUM_EXTRA_ROM_NAME)) return i;
+  }
+  return -1;
+}
+
+void ZxSpectrum::resetExtraRom(uint32_t i) {
+  const ZxSpectrumExtraRom* r = extraRom(i);
+  if (r) reset(r->type, i);
+}
+
+void ZxSpectrum::reset(ZxSpectrumType type) {
+  reset(type, -1);
+}
+
+void ZxSpectrum::reset(ZxSpectrumType type, int32_t extraRom)
 {
   _type = type;
+  _extraRom = extraRom;
   z80Reset();
   _ta32 = 0;
   _te32 = 0;
@@ -91,15 +152,12 @@ void ZxSpectrum::reset(ZxSpectrumType type)
   _earDc = 0;
   moderate(9);
   transmute(type);
-  setPageaddr(1, (uint8_t*)&_RAM[5]);
-  setPageaddr(2, (uint8_t*)&_RAM[2]);
-  setPageaddr(3, (uint8_t*)&_RAM[0]);
   _ear = false;
   _pulseChain.reset();
   memset(_RAM, 0, sizeof(_RAM));
   _port254 = 0x20;  //0x30;
   _ay.reset();
-  _ulaPlus.reset();
+  _nextReg.reset();
   if (_keyboard1) _keyboard1->reset();
   if (_keyboard2) _keyboard2->reset();
   if (_mouse) _mouse->reset();
@@ -110,6 +168,11 @@ void ZxSpectrum::reset(ZxSpectrumType type)
   _fcf = 0;
   _bzf = 0;
   _buzzer = 0;
+  _tapeWaitSp = 0;
+  _speed = 0;
+  _speedFrac = 0;
+  // As after a hard reset of the Next: the internal speaker on
+  _nextReg08 = 0x10;
 }
 
 // 0 - Z80 unmoderated
@@ -460,13 +523,20 @@ int32_t ZxSpectrum::writeZ80HeaderV3(OutputStream *os) {
   buf[33 - 30] = Z80_PCH(_Z80);
   Z80_MEMPTR(_Z80) = Z80_PC(_Z80);
   switch(_type) {
-    case ZxSpectrum48k: {
+    case ZxSpectrum48k:
+    case ZxSpectrumRom48k: {
       buf[34 - 30] = 0;
       buf[35 - 30] = 255;
       break;
     }
     case ZxSpectrum128k: {
       buf[34 - 30] = 4;
+      buf[35 - 30] = _portMem;
+      break;
+    }
+    // The Didaktik Kompakt, which has a 48K ROM
+    case ZxSpectrumRom128k: {
+      buf[34 - 30] = 11;
       buf[35 - 30] = _portMem;
       break;
     }
@@ -488,9 +558,19 @@ int32_t ZxSpectrum::writeZ80HeaderV3(OutputStream *os) {
   buf[62 - 30] = 0;
   for (uint8_t i = 0; i < 10; ++i) buf[63 - 30 + i] = 0;
   for (uint8_t i = 0; i < 10; ++i) buf[73 - 30 + i] = 0;
+  // The keys of a joystick that is defined by the user are only used with that joystick in byte 29,
+  // which is never written here. With a ROM of ZX_EXTRA_ROMS they are "XR" and its name.
+  if (const ZxSpectrumExtraRom* r = extraRom()) {
+    buf[63 - 30] = 'X';
+    buf[64 - 30] = 'R';
+    for (uint32_t i = 0; i < ZX_SPECTRUM_EXTRA_ROM_NAME && r->name[i]; ++i) buf[65 - 30 + i] = r->name[i];
+  }
+  buf[83 - 30] = 0;
   buf[84 - 30] = 0;
   buf[85 - 30] = 0;
-  buf[86 - 30] = 255;
+  // Port 0x1FFD when it is switched on (see ZX_SPECTRUM_PORT_ENABLE_RESET). Only bits 0 to 2 are
+  // kept, so it is never 255. 255 is what a machine without the port has here.
+  buf[86 - 30] = has7ffd() && (_portEnable & ZX_SPECTRUM_PORT_ENABLE_1FFD) && _nextReg.nextPresent() ? _mmu.port1ffd() : 255;
   return os->write(buf, sizeof(buf));
 }
 
@@ -554,16 +634,28 @@ int32_t ZxSpectrum::loadZ80HeaderV2(InputStream *is, ZxSpectrumType *type) {
         4             128k + If.1             128k
         5             -                       128k + If.1
         6             -                       128k + M.G.T.
+       11             -                       Didaktik Kompakt
 */ 
   const int32_t hm = buf[34-32];
-  *type = (hm == 0) || (hm == 1) || ((hm == 3) && (v == 3)) ? ZxSpectrum48k : ZxSpectrum128k;
+  *type = (hm == 0) || (hm == 1) || ((hm == 3) && (v == 3)) ? ZxSpectrum48k : (hm == 11) ? ZxSpectrumRom128k : ZxSpectrum128k;
+  // A ROM of ZX_EXTRA_ROMS by its name, see writeZ80HeaderV3. Without it the ROM of the 48K.
+  if (hl > 82-32 && buf[63-32] == 'X' && buf[64-32] == 'R' && *type != ZxSpectrum128k) {
+    _extraRom = findExtraRom(&buf[65-32]);
+    if (_extraRom >= 0 && *type == ZxSpectrum48k) *type = ZxSpectrumRom48k;
+  }
   DBG_SPEC("Found header for V%ld and hardware mode %ld is48k %s\n", v, hm, (*type == ZxSpectrum48k ? "yes" : "no"));
   transmute(*type);
   _port254 = 0x20;  //0x30;
-  if (*type == ZxSpectrum128k) {
+  if (has7ffd()) {
     _portMem = buf[35-32];
-    setPageaddr(3, (uint8_t*)&_RAM[_portMem & 7]);
-    setPageaddr(0, (uint8_t*)((_portMem & 0x10) ? zx_128k_rom_2 : zx_128k_rom_1));
+    _mmu.write7ffd(_portMem, rom(_portMem));
+    // Port 0x1FFD after port 0x7FFD, as it needs the RAM bank of port 0x7FFD.
+    // 255 is a file without it, see writeZ80HeaderV3. A value with bits 0 to 2 at 0 is left out too:
+    // other programs write 0 here for a 128K. Otherwise the port is switched on, as it was in use.
+    if (hl > 86-32 && buf[86-32] != 255 && (buf[86-32] & 7) && _nextReg.nextPresent()) {
+      _portEnable |= ZX_SPECTRUM_PORT_ENABLE_1FFD;
+      _mmu.write1ffd(buf[86-32], _portMem);
+    }
   }
   for (int32_t i = 0; i < 16; ++i) {
     _ay.writeCtrl(i);
@@ -588,16 +680,24 @@ int32_t ZxSpectrum::loadZ80HeaderV2(InputStream *is, ZxSpectrumType *type) {
          9      -               page 6          -
         10      -               page 7          -
         11      Multiface rom   Multiface rom   -
+
+        A ROM of 48K on the 128K is saved as a Didaktik Kompakt (hardware mode 11), which is a 48K
+        machine with such a ROM. Here it has the 128K of RAM: the blocks 4, 5 and 8 are where they
+        are for the 48K, the other pages are in the blocks that are left: 3 is page 1, 6 page 3,
+        7 page 4, 9 page 6 and 10 page 7. A ROM of 48K on the 48K is saved as a 48K.
 */
 int32_t ZxSpectrum::z80BlockToPage(const uint8_t b, const ZxSpectrumType type) {
   //                                 0   1   2   3   4   5   6   7   8   9  10  11
   const static int8_t z80p48k[]  = {-1, -1, -1, -1,  2,  0, -1, -1,  5, -1, -1, -1};
   const static int8_t z80p128k[] = {-1, -1, -1,  0,  1,  2,  3,  4,  5,  6,  7, -1};
+  const static int8_t z80pkompakt[] = {-1, -1, -1,  1,  2,  0,  3,  4,  5,  6,  7, -1};
 
   int32_t p = -1;
   switch(type) {
-    case ZxSpectrum48k:  p = z80p48k[b];  break;
+    case ZxSpectrum48k:
+    case ZxSpectrumRom48k: p = z80p48k[b]; break;
     case ZxSpectrum128k: p = z80p128k[b]; break;
+    case ZxSpectrumRom128k: p = z80pkompakt[b]; break;
     default: break;
   }  
   return p;
@@ -735,6 +835,7 @@ void ZxSpectrum::loadZ80(InputStream *is) {
     }
   }
   is->close();
+  tapeTrapUpdate();
 }
 
 bool ZxSpectrum::saveZ80(OutputStream *os) {
@@ -750,14 +851,256 @@ void ZxSpectrum::loadTap(InputStream *inputStream) {
     inputStream,
     tStatesPerMilliSecond()
   );
+  // A LD-BYTES that waits for a tape loads from it at once
+  if (inputStream && !_tapeInTrap) loadTrapResume();
 }
 
 void ZxSpectrum::loadTzx(InputStream *inputStream) {
   _pulseChain.loadTzx(
     inputStream,
     tStatesPerMilliSecond(),
-    _type == ZxSpectrum48k
+    // A tape stops at the TZX block "stop the tape if in 48K mode". A ROM of ZX_EXTRA_ROMS on the
+    // 128K counts as a 48K here, as such a ROM is a 48K BASIC: so a program that loads its next
+    // part later does not miss it, and for a program that wanted it all at once play is pressed again.
+    _type != ZxSpectrum128k
   ); 
+}
+
+// ---- The tape routines of the ROM, done at once (see ZxSpectrumTape.h)
+
+void ZxSpectrum::tapeTrapUpdate() {
+  // The ROM that has the tape routines: the one of a machine with one ROM, the 48 BASIC ROM of the 128K
+  const uint8_t* tapeRom = _romFixed ? _romFixed : zx_128k_rom_2;
+  if (_tapeTraps && _mmu.slot0Rom() == tapeRom) {
+    _Z80.fetch_opcode = fetchTrap;
+    _Z80.hook = hookTrap;
+  }
+  else {
+    _Z80.fetch_opcode = readByte;
+    _Z80.hook = 0;
+  }
+}
+
+void ZxSpectrum::tapeTraps(bool on) {
+  _tapeTraps = on;
+  tapeTrapUpdate();
+}
+
+ZxSpectrumTapeRegs ZxSpectrum::tapeRegs() {
+  ZxSpectrumTapeRegs r;
+  r.a = Z80_A(_Z80);
+  r.f = Z80_F(_Z80);
+  r.b = Z80_B(_Z80);
+  r.c = Z80_C(_Z80);
+  r.d = Z80_D(_Z80);
+  r.e = Z80_E(_Z80);
+  r.h = Z80_H(_Z80);
+  r.l = Z80_L(_Z80);
+  r.a_ = Z80_A_(_Z80);
+  r.f_ = Z80_F_(_Z80);
+  r.ix = Z80_IX(_Z80);
+  return r;
+}
+
+void ZxSpectrum::tapeRegs(const ZxSpectrumTapeRegs& r) {
+  Z80_A(_Z80) = r.a;
+  Z80_F(_Z80) = r.f;
+  Z80_B(_Z80) = r.b;
+  Z80_C(_Z80) = r.c;
+  Z80_D(_Z80) = r.d;
+  Z80_E(_Z80) = r.e;
+  Z80_H(_Z80) = r.h;
+  Z80_L(_Z80) = r.l;
+  Z80_A_(_Z80) = r.a_;
+  Z80_F_(_Z80) = r.f_;
+  Z80_IX(_Z80) = r.ix;
+}
+
+// The routine is done: what SA/LD-RET does but the test of the BREAK key, and on to its RET
+void ZxSpectrum::tapeReturn(const ZxSpectrumTapeRegs& r) {
+  tapeRegs(r);
+  // The border colour of BORDCR
+  writeIO(0xFE, (readByte(0x5C48) >> 3) & 7);
+  _Z80.iff1 = 1;
+  _Z80.iff2 = 1;
+  Z80_PC(_Z80) = ZX_SPECTRUM_TAPE_SA_LD_RET_RET;
+}
+
+// The trap opcode was fetched: at the start of a tape routine (from fetchTrap), or LD H,H from memory
+uint8_t ZxSpectrum::hookTrap(void * context, uint16_t address) {
+  ZxSpectrum* z = (ZxSpectrum*)context;
+  if (!z->_tapeInTrap) {
+    z->_tapeInTrap = true;
+    const bool done = address == ZX_SPECTRUM_TAPE_SA_BYTES ? z->saveTrap() : address == ZX_SPECTRUM_TAPE_LD_BYTES ? z->loadTrap() : false;
+    z->_tapeInTrap = false;
+    // On from the PC that the routine has set
+    if (done) return Z80_HOOK;
+  }
+  // The instruction that is there. LD H,H is LD B,B, which does the same.
+  const uint8_t op = z->readByte(address);
+  return op == Z80_HOOK ? 0x40 : op;
+}
+
+// SA-BYTES: the block goes to a file, a header starts a new one
+bool ZxSpectrum::saveTrap() {
+  if (!_tapeFiles) return false;
+  const ZxSpectrumTapeRegs r = tapeRegs();
+  const uint16_t de = (r.d << 8) | r.e;
+  const uint32_t n = zx_spectrum_tape_save_length(de);
+  // A .tap file cannot have a longer block
+  if (n > 0xFFFF) return false;
+  char name[ZX_SPECTRUM_TAPE_FILE_NAME];
+  const bool header = r.a == 0 && de == 17;
+  if (header) {
+    uint8_t h[10];
+    for (uint32_t i = 0; i < 10; ++i) h[i] = readByte(r.ix + 1 + i);
+    zx_spectrum_tape_file_name(h, name);
+  }
+  if (!_tapeFiles->saveOpen(header ? name : 0)) return false;
+  uint8_t buf[64];
+  buf[0] = n & 0xff;
+  buf[1] = n >> 8;
+  buf[2] = r.a;
+  uint32_t k = 3;
+  uint8_t parity = r.a;
+  uint16_t a = r.ix;
+  bool ok = true;
+  for (uint32_t i = 1; ok && i < n; ++i) {
+    uint8_t b;
+    if (i < n - 1) {
+      b = readByte(a++);
+      parity ^= b;
+    }
+    else {
+      b = parity;
+    }
+    buf[k++] = b;
+    if (k == sizeof(buf)) {
+      ok = _tapeFiles->saveWrite(buf, k);
+      k = 0;
+    }
+  }
+  if (ok && k) ok = _tapeFiles->saveWrite(buf, k);
+  _tapeFiles->saveClose();
+  // The routine of the ROM saves it to the tape then
+  if (!ok) return false;
+  tapeReturn(zx_spectrum_tape_save_registers(r));
+  return true;
+}
+
+// LOAD, VERIFY or MERGE look for a header with a name and nothing plays: the file of that name
+// goes into the tape deck when it has the header that they look for. Then they find it, and do
+// not come back here for it again and again.
+bool ZxSpectrum::tapeAutoInsert(const ZxSpectrumTapeRegs& r) {
+  if (!_tapeFiles) return false;
+  if (readWord(Z80_SP(_Z80)) != ZX_SPECTRUM_TAPE_LD_LOOK_H) return false;
+  if (r.a != 0 || !(r.f & ZX_SPECTRUM_TAPE_FC) || r.d != 0 || r.e != 17) return false;
+  // The type and the name that they look for
+  uint8_t want[11];
+  for (uint32_t i = 0; i < 11; ++i) want[i] = readByte(r.ix - 17 + i);
+  // LOAD "" has 0xFF in place of the name
+  if (want[1] == 0xFF) return false;
+  char name[ZX_SPECTRUM_TAPE_FILE_NAME];
+  zx_spectrum_tape_file_name(want + 1, name);
+  // The file on the SD card first, then a tape that is built in (see ZxSpectrumBuiltinTapes.h)
+  InputStream* is = _tapeFiles->openTape(name);
+  if (is) {
+    const bool found = zx_spectrum_tape_has_header(is, want);
+    _tapeFiles->closeTape(is);
+    if (found) return _tapeFiles->insertTape(name);
+  }
+  const ZxSpectrumBuiltinTape* t = zx_spectrum_builtin_tape(name);
+  if (!t) return false;
+  ZxSpectrumMemInputStream ms(t->data, t->length);
+  return zx_spectrum_tape_has_header(&ms, want) && _tapeFiles->insertBuiltinTape(t);
+}
+
+// The block under the head of the .tap: 1 when it was loaded, 0 when the routine of the ROM
+// has to do it, -1 when the tape has no more blocks
+int32_t ZxSpectrum::loadTrapBlock(const ZxSpectrumTapeRegs& r) {
+  InputStream* is = _pulseChain.stream();
+  const uint32_t pos = _pulseChain.tapBlock();
+  if (!is || is->seek(pos) < 0) return 0;
+  uint32_t len = 0;
+  const int32_t lr = is->decodeLsbf(&len, 2);
+  if (lr < 0 || len == 0) {
+    // Without a block the pulses go on as they were
+    is->seek(pos);
+    return lr < 0 ? -1 : 0;
+  }
+  ZxSpectrumTapeLoad ld;
+  ld.begin(r);
+  auto rd = [this](uint16_t a) { return readByte(a); };
+  auto wr = [this](uint16_t a, uint8_t v) { writeByte(a, v); };
+  uint8_t buf[64];
+  bool more = true;
+  for (uint32_t i = 0; more && i < len;) {
+    const uint32_t m = len - i < sizeof(buf) ? len - i : sizeof(buf);
+    const int32_t got = is->read(buf, m);
+    // The file ends before the block: no more bytes come
+    if (got <= 0) break;
+    for (int32_t j = 0; more && j < got; ++j) more = ld.byte(buf[j], rd, wr);
+    i += got;
+  }
+  ld.end();
+  is->seek(pos + 2 + len);
+  _pulseChain.tapSkipBlock();
+  tapeReturn(ld.registers());
+  return 1;
+}
+
+// LD-BYTES
+bool ZxSpectrum::loadTrap() {
+  const ZxSpectrumTapeRegs r = tapeRegs();
+  for (int i = 0; i < 2; ++i) {
+    if (_pulseChain.tapPlaying()) {
+      const int32_t b = loadTrapBlock(r);
+      if (b > 0) {
+        _tapeWaitSp = 0;
+        return true;
+      }
+      if (b == 0) break;
+    }
+    // A .tzx, a paused tape or no tape: as before, unless a tape is put in for LOAD "name"
+    else if (_pulseChain.paused() || !_pulseChain.end()) break;
+    if (i || !tapeAutoInsert(r)) break;
+  }
+  // The routine of the ROM waits for the pulses; when a .tap goes in it is loaded from at once
+  _tapeWaitSp = Z80_SP(_Z80);
+  return false;
+}
+
+// A tape went in or was started: is LD-BYTES of the ROM waiting for the first pulse? Then its
+// block is loaded at once, as if the tape had been there when LD-BYTES started.
+bool ZxSpectrum::loadTrapResume() {
+  const uint16_t sp0 = _tapeWaitSp;
+  if (!sp0 || _Z80.fetch_opcode != fetchTrap) return false;
+  const uint16_t pc = Z80_PC(_Z80);
+  const uint16_t sp = Z80_SP(_Z80);
+  // LD-BYTES has put SA/LD-RET on the stack and is in LD-START (0x056B to 0x0570), or in
+  // LD-EDGE-1 (0x05E7 to 0x0604) called from LD-START
+  const bool waiting = readWord(sp0 - 2) == ZX_SPECTRUM_TAPE_SA_LD_RET && (
+    (pc >= 0x056B && pc <= 0x0570 && sp == (uint16_t)(sp0 - 2)) ||
+    (pc >= 0x05E7 && pc <= 0x0604 && sp == (uint16_t)(sp0 - 4) && readWord(sp) == 0x056F));
+  if (!waiting) {
+    _tapeWaitSp = 0;
+    return false;
+  }
+  // The start of LD-BYTES again: the flag and the carry are in A' and F' now
+  const uint16_t af = Z80_AF(_Z80);
+  Z80_SP(_Z80) = sp0;
+  Z80_A(_Z80) = Z80_A_(_Z80);
+  Z80_F(_Z80) = Z80_F_(_Z80);
+  _tapeInTrap = true;
+  const bool done = loadTrap();
+  _tapeInTrap = false;
+  if (!done) {
+    // It goes on waiting
+    Z80_SP(_Z80) = sp;
+    Z80_AF(_Z80) = af;
+    _tapeWaitSp = sp0;
+  }
+  return done;
 }
 
 void ZxSpectrum::ejectTape() {
@@ -766,10 +1109,11 @@ void ZxSpectrum::ejectTape() {
 
 void ZxSpectrum::pauseTape(bool pause) {
   _pulseChain.pause(pause);
+  if (!pause) loadTrapResume();
 }
 
 void ZxSpectrum::togglePauseTape() {
-  _pulseChain.pause(!_pulseChain.paused());
+  pauseTape(!_pulseChain.paused());
 }
 
 bool ZxSpectrum::tapePaused() {
@@ -807,9 +1151,10 @@ void __not_in_flash_func(ZxSpectrum::stepScanline)(const uint32_t c) {
 
 #ifdef EAR_PIN
 // audio in and out
-uint32_t __not_in_flash_func(ZxSpectrum::step)()
+template<bool turbo> inline __attribute__((always_inline)) uint32_t ZxSpectrum::stepBody()
 {
-  const uint32_t c = z80Step(16);
+  // c is in T-states at 3.5 MHz, which the time of the sound, the tape and the frame is counted in
+  const uint32_t c = turbo ? speedTime(z80StepTurbo(16 << _speed)) : z80Step(16);
   uint32_t vA, vB, vC;
   if (_moderate) {
     const uint32_t t32 = MUL32(c, _moderate);
@@ -861,9 +1206,10 @@ uint32_t __not_in_flash_func(ZxSpectrum::step)()
 }
 #else
 // audio output
-uint32_t __not_in_flash_func(ZxSpectrum::step)()
+template<bool turbo> inline __attribute__((always_inline)) uint32_t ZxSpectrum::stepBody()
 {
-  const uint32_t c = z80Step(32);
+  // c is in T-states at 3.5 MHz, which the time of the sound, the tape and the frame is counted in
+  const uint32_t c = turbo ? speedTime(z80StepTurbo(32 << _speed)) : z80Step(32);
   uint32_t vA, vB, vC;
   if (_moderate) {
     const uint32_t t32 = MUL32(c, _moderate);
@@ -892,3 +1238,14 @@ uint32_t __not_in_flash_func(ZxSpectrum::step)()
   return c;
 }
 #endif
+
+// The Z80 faster than 3.5 MHz (Next register 0x07) has its own copy of the code, so that the
+// loop at 3.5 MHz is as it was
+uint32_t __not_in_flash_func(ZxSpectrum::stepTurbo)() {
+  return stepBody<true>();
+}
+
+uint32_t __not_in_flash_func(ZxSpectrum::step)() {
+  if (__builtin_expect(_speed != 0, 0)) return stepTurbo();
+  return stepBody<false>();
+}

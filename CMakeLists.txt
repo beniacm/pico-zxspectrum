@@ -69,6 +69,34 @@ add_subdirectory(${PICO_FOLDER}/pimoroni-pico/drivers/sdcard "${CMAKE_CURRENT_BI
 include_directories(${PICO_FOLDER}/pimoroni-pico/drivers/fatfs)
 include_directories(${PICO_FOLDER}/pimoroni-pico/drivers/sdcard)
 
+# More ROMs for the reset menu from files outside of this project, see zx_extra_roms.cmake
+set(ZX_EXTRA_ROMS "" CACHE STRING "More ROMs for the menu: a list of file|name|48 or 128")
+if (ZX_EXTRA_ROMS)
+  include(${CMAKE_CURRENT_LIST_DIR}/zx_extra_roms.cmake)
+  set(zx_extra_roms_dir "${CMAKE_CURRENT_BINARY_DIR}/extra_roms")
+  file(MAKE_DIRECTORY "${zx_extra_roms_dir}")
+  zx_extra_roms_header("${ZX_EXTRA_ROMS}" "${zx_extra_roms_dir}")
+  # A changed ROM file makes CMake run again
+  foreach(entry IN LISTS ZX_EXTRA_ROMS)
+    string(REPLACE "|" ";" fields "${entry}")
+    list(GET fields 0 file)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${file}")
+  endforeach()
+  include_directories("${zx_extra_roms_dir}")
+  add_compile_definitions(ZX_SPECTRUM_EXTRA_ROMS)
+endif()
+
+# The tapes in the flash: nextlib, its demo and more, see builtin_tapes.cmake
+option(ZX_BUILTIN_TAPES "Build the tapes nextlib and nextdemo into the firmware" ON)
+set(ZX_BUILTIN_TAPES_EXTRA "" CACHE STRING "More .tap files to build into the firmware")
+if (ZX_BUILTIN_TAPES)
+  include(${CMAKE_CURRENT_LIST_DIR}/builtin_tapes.cmake)
+  set(zx_builtin_tapes_dir "${CMAKE_CURRENT_BINARY_DIR}/builtin_tapes")
+  zx_builtin_tapes_header("${zx_builtin_tapes_dir}")
+  include_directories("${zx_builtin_tapes_dir}")
+  add_compile_definitions(ZX_SPECTRUM_BUILTIN_TAPES)
+endif()
+
 add_subdirectory(src  "${CMAKE_CURRENT_BINARY_DIR}/bin")
 
 add_subdirectory(${PICO_FOLDER}/Zeta "${CMAKE_CURRENT_BINARY_DIR}/Zeta")

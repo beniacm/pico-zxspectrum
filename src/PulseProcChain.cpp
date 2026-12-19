@@ -9,6 +9,7 @@ PulseProcChain::PulseProcChain() :
   _stateP(PP_CONTINUE),
   _acc(0),
   _idle(0),
+  _tap(false),
   _ppTone1(),
   _ppStdByte(&_ppTone1),
   _ppStdByteStream(&_ppStdByte),
@@ -27,12 +28,28 @@ void PulseProcChain::reset() {
   _state = PP_COMPLETE;
   _acc = 0;
   _idle = 0;
+  _tap = false;
 }
 
 void PulseProcChain::init(InputStream *is, PulseProc* top) {
   DBG_PULSE("PulseProcChain: init \n");
   _is = is;
   _top = top;
+  _state = PP_CONTINUE;
+  _acc = 0;
+  _idle = 0;
+  _tap = false;
+}
+
+uint32_t PulseProcChain::tapBlock() {
+  // Between two blocks the stream is at the next one
+  if (_top == &_ppPause || _top == &_ppTap) return _is->pos();
+  return _ppTap.blockPos();
+}
+
+void PulseProcChain::tapSkipBlock() {
+  _ppPause.init(&_ppTap, _ppTap.pauseMillis(), _ppTap.tsPerMs());
+  _top = &_ppPause;
   _state = PP_CONTINUE;
   _acc = 0;
   _idle = 0;
@@ -95,6 +112,7 @@ void PulseProcChain::loadTap(
   if (is) {
     _ppTap.init(&_ppTap, 1000, tsPerMs);
     init(is, &_ppTap);
+    _tap = true;
   }
   else {
     reset();

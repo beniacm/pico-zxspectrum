@@ -1,6 +1,27 @@
 # pico-zxspectrum
 48k/128k ZX Spectrum for Raspberry Pico Pi RP2040
 
+> **This is a fork** of [fruit-bat/pico-zxspectrum](https://github.com/fruit-bat/pico-zxspectrum),
+> and this branch (`next-light`) is its own line of work: it adds a part of
+> the ZX Spectrum Next to the emulator, for a Pico on the Pimoroni VGA Demo
+> Base. What is added behaves as on a real Next, so a program written for it
+> runs on a Next too.
+>
+> * ULAplus and the Timex screen modes (hi-colour, hi-res 512x192)
+> * Next registers: palettes with 9 bit colour, LoRes and Radastan, the
+>   memory slots, CPU speed, ULA scroll and clip, Layer 2 at 256x192
+> * SAVE and LOAD of BASIC straight to `.tap` files on the SD card
+> * A library for Spectrum BASIC and a demo, built into the firmware:
+>   `LOAD "nextlib"`, `LOAD "nextdemo"`
+> * More ROMs in the reset menu, built in from your own files
+> * A fix for the 128K paging of programs that use `OUT (0xFD),A`, and an
+>   SD card patch for the Pimoroni library
+>
+> Start at **[docs/next/README.md](docs/next/README.md)**: what is there, the
+> limits, how far it is tested (most of it on a PC only so far), and texts
+> to type in BASIC. The rest of this page is upstream's. The branch `main`
+> is upstream's code unchanged.
+
 <a href="docs/1280px-ZXSpectrum48k.jpg"><img src="docs/640px-ZXSpectrum48k.png" height="200"/></a><a href="docs/1280px-ZX_Spectrum128K.jpg"><img src="docs/640px-ZX_Spectrum128K.png" height="200"/></a>
 
 This project is intended to be relatively easy to breadboard or prototype in some other way. It's just for fun and not a highly accurate emulation; hopefully it is good enough to be enjoyable.
@@ -20,7 +41,7 @@ This project is intended to be relatively easy to breadboard or prototype in som
 * On screen menu system
 * Kempston and Sinclair joystick emulation
 * Kempston mouse emulation
-* ULAplus 64 colour palette and the Timex screen modes (second screen, hi-colour, hi-res) on the scanline VGA builds: see [docs/ulaplus-timex.md](docs/ulaplus-timex.md)
+* ULAplus, the Timex screen modes and a part of the ZX Spectrum Next (palettes, LoRes, Radastan, memory slots, Layer 2 256x192) on the scanline VGA builds: see [docs/next/README.md](docs/next/README.md)
 
 ## Updates
 05/10/25

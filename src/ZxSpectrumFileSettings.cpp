@@ -25,5 +25,7 @@ bool ZxSpectrumFileSettings::onLoad(ZxSpectrumSettingValues *values) {
   _path.appendTo(name);
   FatFsSpiInputStream is(_sdCard, name.c_str());
   if (is.closed()) return false;
-  return is.read((uint8_t*)values, sizeof(ZxSpectrumSettingValues)) == sizeof(ZxSpectrumSettingValues);
+  // A file saved before tapeTraps was added is shorter, the rest keeps the defaults
+  const int32_t n = is.read((uint8_t*)values, sizeof(ZxSpectrumSettingValues));
+  return n == (int32_t)sizeof(ZxSpectrumSettingValues) || n == (int32_t)ZX_SPECTRUM_SETTINGS_SIZE_1;
 }

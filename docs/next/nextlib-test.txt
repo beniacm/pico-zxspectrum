@@ -1,0 +1,155 @@
+nextlib and nextdemo on the Pico: a test
+========================================
+
+For the images ZxSpectrumPicoVga_*_round4.uf2 (VGA), and the same with
+_round4_didaktik (with the Didaktik ROMs, local only). They have everything
+of the _round3b images too (see round3-test.txt), and:
+  - two tapes in the flash: nextlib (a library for BASIC, see nextlib.txt)
+    and nextdemo (a demo of it). They need no SD card.
+  - in the menu: F1, Tape player, "Built-in tapes" (key 5).
+  - the picture of Layer 2 with the standard screen in front is faster.
+
+Everything here was tried in a test program on the PC that runs the code of
+the emulator (ROMs, Z80, ports, picture), but not on the Pico. The menu was
+not tried at all. What you see on the Pico may differ in small things.
+Every part starts from a reset (F11 for the 48K, F12 for the 128K).
+
+
+Part 1: the demo (48K)
+----------------------
+
+Take the SD card out if you like: this works without it.
+
+Step 1: F11 (48K). Type LOAD "nextdemo" (J, then "nextdemo" with symbol
+  shift P for the quotes) and ENTER.
+  You see: "Program: nextdemo" and the demo starts by itself; the tape is
+  read at once (no sound). If there is a file nextdemo.tap in
+  /zxspectrum/tapes/saved on the SD card, that file is loaded in its place.
+
+Step 2: watch it. After each picture it waits 5 seconds (a key goes on at
+  once). The pictures, in this order:
+  1. The standard screen: black, with blue lines from the left and red lines
+     from the right, a yellow title "n e x t d e m o", and 7 colour bars at
+     the bottom.
+  2. Hi-colour: thin horizontal stripes in 7 colours over the whole screen
+     (a new colour every pixel line), a black box with "Hi-colour" and
+     "8x1 colour cells", and a red box with "no attribute clash here!".
+  3. Hi-res: red, with a cyan fan of thin lines from the bottom middle to
+     the top, and a line of small text at the top (64 columns).
+  4. LoRes: a grid of 14 x 8 big blocks of colour (blue to pink at the top,
+     green to yellow at the bottom), a grey strip on the left, "LoRes" and
+     "256 colours".
+  5. Radastan: squares in squares in 16 colours. The colours change for a
+     few seconds (the palette), then it goes on.
+  6. Layer 2: a sky in bands of blue, a yellow sun, green hills, brown
+     ground with lines, the text "Layer 2: 256 colours, scroll" at the
+     bottom. The whole picture moves left once round. Then the sky turns
+     to a sunset (only the palette changes), then for 2 seconds only a box
+     in the middle is shown ("a clip window"), the rest is the grey of the
+     standard screen behind.
+  7. ULAplus: dark blue, "ULAplus: 32 papers here" and 4 rows of 8
+     coloured boxes each (32 colours, from the 64 of ULAplus).
+  8. A white page "What this machine has": machine id 8 (an emulator),
+     core 3.2.3, BASIC 48, free memory, speed 0, the modes, Layer 2 in the
+     banks 2 to 4.
+  At the end: "nextdemo has ended. The memory is as it was..." and
+  "9 STOP statement, 950:6". The border is white.
+  On the PC the drawing took 35 seconds with the fast speed; if the Pico
+  takes much longer (several minutes), the fast speed does not work on it.
+
+Step 3: LIST. You see the program (lines 1 to 9020, then 9900 to 9915).
+
+Step 4: look for blue lines. If in picture 6 (Layer 2) there were blue
+  lines that flicker in the lower part of the picture, the Pico was too
+  slow for a line of Layer 2. Note in which pictures, and the number in the
+  menu: F1, the line "Longest line of Next layers: N us of 64". Then F1
+  again to close the menu.
+
+
+Part 2: the demo (128K)
+-----------------------
+
+Step 1: F12 (128K), choose 128 BASIC, type LOAD "nextdemo" and ENTER.
+  You see the same as in part 1, but the last page says BASIC 128.
+
+Step 2 (Didaktik images only): reset into Didaktik Gama 89 (F1, reset menu)
+  and do the same with LOAD "nextdemo". The letters look a little different
+  (the Didaktik character set), the rest is the same.
+
+
+Part 3: the library by hand (48K)
+---------------------------------
+
+Step 1: F11. LOAD "nextlib" and ENTER.
+  You see: "Program: nextlib", "Bytes: nextlib", then
+    nextlib is ready: PRINT #4 and
+    FN m to FN x (lines 9900 on).
+    MERGE "nextlib" puts the lines
+    into your program.
+    9 STOP statement, 9992:1
+
+Step 2: type these (each one ENTER; FN is symbol shift 2 in E mode):
+  RANDOMIZE FN m(5,0): RANDOMIZE FN c(3)
+    -> the picture turns dark blue (Layer 2 colour 3)
+  RANDOMIZE FN r(16,140,64,40,224)
+    -> a red box at the bottom left
+  FOR i=0 TO 255: RANDOMIZE FN l(i,64,i,127,i): NEXT i
+    -> a band of all 256 colours across the middle
+  PRINT #4; AT 1,1; INK 255; PAPER 0;"Hello"
+    -> "Hello" in white on black at the top left
+  RANDOMIZE FN s(32,16)
+    -> the picture moves 32 pixels left and 16 up (what goes out comes in on
+       the other side)
+  RANDOMIZE FN s(0,0): RANDOMIZE FN w(16,239,8,183)
+    -> back, with a grey frame round it (the clip window)
+  RANDOMIZE FN q(1,0): RANDOMIZE FN k(224,28)
+    -> the red box turns green
+  RANDOMIZE FN m(2,4): RANDOMIZE FN l(0,0,511,191,1)
+    -> hi-res, magenta, with a green line from the top left to the bottom
+       right
+  RANDOMIZE FN m(0,0)
+    -> the standard screen again, white
+  RANDOMIZE USR 61443
+    -> nothing to see: the memory is as before the set-up
+
+Step 3 (Layer 2 with the standard screen in front, Pico 1 limit):
+  RANDOMIZE USR 61440: RANDOMIZE FN m(5,0): FOR i=0 TO 191: RANDOMIZE FN r(0,i,256,1,i): NEXT i
+  RANDOMIZE FN o(1)
+    -> the white standard screen covers Layer 2 (this is right: it is in
+       front and not see-through).
+  F1 and look at "Longest line of Next layers": write down the number.
+  F1 again. RANDOMIZE FN o(0): F1, the number again.
+  On the PC the line with o(1) was counted at about twice the work of o(0).
+  With o(1) there may be blue lines on the Pico 1.
+
+
+Part 4: where the tapes are found
+---------------------------------
+
+Step 1: no tape in the player, F11, LOAD "" and ENTER.
+  -> it waits for a tape (nothing loads). F1, Tape player, Built-in tapes,
+     nextlib.tap: it loads at once.
+
+Step 2: F1, Tape player, "SAVE to SD" off. F11. LOAD "nextlib".
+  -> it waits for a tape. F1, Tape player, Built-in tapes, nextlib.tap:
+     it loads (with the sound of a tape now: the traps are off).
+  Set "SAVE to SD" on again.
+
+Step 3 (needs the SD card): F11, then
+  10 PRINT "from the SD card"
+  SAVE "nextlib"   (then a key)
+  NEW
+  LOAD "nextlib"
+  -> "from the SD card" is not shown yet; RUN shows it: the file on the SD
+     card (nextlib.tap in tapes/saved) comes before the tape in the flash.
+  Delete that file afterwards (F1, Tape player, the file browser, or on a
+  PC), or LOAD "nextlib" keeps loading it.
+
+
+Part 5: on a real Next (if you have one)
+----------------------------------------
+
+Copy nextlib.tap and nextdemo.tap to the SD card of the Next. In the
+NextZXOS browser choose nextdemo.tap (it starts in 48K or 128K mode, as the
+browser does it). The demo should look as in part 1; the last page says
+machine id 10 and the core of your Next.

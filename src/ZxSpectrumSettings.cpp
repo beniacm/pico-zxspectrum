@@ -58,6 +58,9 @@ void ZxSpectrumSettings::sanitise(ZxSpectrumSettingValues *values) {
       values->videoDriverDefault = (uint8_t)videoDriverIndex();
     }
 
+    // SAVE and LOAD with .tap files, on unless it was turned off
+    if (values->tapeTraps > 1) values->tapeTraps = 1;
+
     // Audio output
     for(uint8_t i = 0; i <  ZX_SPECTRUM_VIDEO_DRIVER_COUNT; ++i) {
       if (values->audioDriverDefault[i] >= ZX_SPECTRUM_AUDIO_DRIVER_COUNT) {
@@ -99,6 +102,7 @@ void ZxSpectrumSettings::defaults(ZxSpectrumSettingValues *values) {
   values->joystickMode = ZxSpectrumJoystickModeKempston;
   values->mouseMode = ZxSpectrumMouseModeKempstonMouse;
   values->videoDriverDefault = (uint8_t)videoDriverIndex();
+  values->tapeTraps = 1;
   for(uint32_t i = 0; i < (uint32_t)ZX_SPECTRUM_VIDEO_DRIVER_COUNT; ++i) {
     zx_spectrum_video_driver_t* videoDriver = getZxSpectrumVideoDriver((zx_spectrum_video_driver_enum_t)i);
     values->audioDriverDefault[i] = videoDriver->audio_default != NULL

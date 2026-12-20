@@ -1,0 +1,415 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 pico-zxspectrum contributors
+#include "FruitJamInput.h"
+#include "hid_host_joy.h"
+#include "pico/stdlib.h"
+#include "hardware/sync.h"
+#include <string.h>
+#include <stdio.h>
+#include <ctype.h>
+
+// ---- The keys of the Spectrum
+//   line 0: CAPS Z X C V   line 1: A S D F G   line 2: Q W E R T   line 3: 1 2 3 4 5
+//   line 4: 0 9 8 7 6      line 5: P O I U Y   line 6: ENTER L K J H   line 7: SPACE SYM M N B
+
+static const char* const fj_zx_rows[8][5] = {
+  {"caps", "z", "x", "c", "v"},
+  {"a", "s", "d", "f", "g"},
+  {"q", "w", "e", "r", "t"},
+  {"1", "2", "3", "4", "5"},
+  {"0", "9", "8", "7", "6"},
+  {"p", "o", "i", "u", "y"},
+  {"enter", "l", "k", "j", "h"},
+  {"space", "sym", "m", "n", "b"}
+};
+
+bool fj_zx_key(const char* name, uint8_t* line, uint8_t* mask) {
+  char n[8];
+  uint32_t i = 0;
+  for (; name[i] && i < sizeof(n) - 1; ++i) n[i] = tolower(name[i]);
+  n[i] = 0;
+  if (!strcmp(n, "shift")) strcpy(n, "caps");
+  if (!strcmp(n, "symbol") || !strcmp(n, "ss")) strcpy(n, "sym");
+  if (!strcmp(n, "cs")) strcpy(n, "caps");
+  if (!strcmp(n, "ent")) strcpy(n, "enter");
+  if (!strcmp(n, "spc")) strcpy(n, "space");
+  for (uint32_t l = 0; l < 8; ++l) {
+    for (uint32_t b = 0; b < 5; ++b) {
+      if (!strcmp(n, fj_zx_rows[l][b])) {
+        *line = l;
+        *mask = 1 << b;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+#define K(l, b) (((l) << 3) | (b) | 0x80)
+#define CS K(0, 0)
+#define SS K(7, 1)
+
+// A character as up to two keys (a shift and a key); 0 for none
+struct FjChar { uint8_t a, b; };
+
+static bool fj_char_keys(uint32_t c, FjChar* k) {
+  k->a = k->b = 0;
+  uint8_t line, mask;
+  char s[2] = { (char)tolower(c), 0 };
+  if (isalnum(c)) {
+    fj_zx_key(s, &line, &mask);
+    k->b = K(line, __builtin_ctz(mask));
+    if (isupper(c)) k->a = CS;
+    return true;
+  }
+  static const struct { char c; uint8_t a, b; } t[] = {
+    {' ', 0, K(7, 0)}, {'\n', 0, K(6, 0)},
+    {'!', SS, K(3, 0)}, {'@', SS, K(3, 1)}, {'#', SS, K(3, 2)}, {'$', SS, K(3, 3)}, {'%', SS, K(3, 4)},
+    {'&', SS, K(4, 4)}, {'\'', SS, K(4, 3)}, {'(', SS, K(4, 2)}, {')', SS, K(4, 1)}, {'_', SS, K(4, 0)},
+    {'<', SS, K(2, 3)}, {'>', SS, K(2, 4)}, {';', SS, K(5, 1)}, {'"', SS, K(5, 0)},
+    {'^', SS, K(6, 4)}, {'-', SS, K(6, 3)}, {'+', SS, K(6, 2)}, {'=', SS, K(6, 1)},
+    {':', SS, K(0, 1)}, {'?', SS, K(0, 3)}, {'/', SS, K(0, 4)},
+    {'*', SS, K(7, 4)}, {',', SS, K(7, 3)}, {'.', SS, K(7, 2)},
+    {'[', SS, K(5, 4)}, {']', SS, K(5, 3)}, {'{', SS, K(1, 3)}, {'}', SS, K(1, 4)},
+    {'~', SS, K(1, 0)}, {'|', SS, K(1, 1)}, {'\\', SS, K(1, 2)}, {'`', SS, K(0, 2)}, // ` is the pound sign
+    // Escapes, see fj_input_type
+    {'\b', CS, K(4, 0)},  // DELETE
+    {'\x01', CS, K(3, 0)}, // EDIT
+    {'\x02', CS, K(4, 1)}, // GRAPHICS
+    {'\x03', CS, SS},      // EXTEND MODE
+    {'\x04', CS, K(7, 0)}, // BREAK
+    {'\x05', CS, K(3, 1)}, // CAPS LOCK
+    {'\x06', CS, K(3, 4)}, // cursor left
+    {'\x07', CS, K(4, 4)}, // cursor down
+    {'\x0e', CS, K(4, 3)}, // cursor up
+    {'\x0f', CS, K(4, 2)}, // cursor right
+  };
+  for (uint32_t i = 0; i < sizeof(t) / sizeof(t[0]); ++i) {
+    if (t[i].c == (char)c) {
+      k->a = t[i].a;
+      k->b = t[i].b;
+      return true;
+    }
+  }
+  return false;
+}
+
+// ---- State
+
+static FruitJamKeys* fj_keys;
+static fj_kbd_handler_t fj_kbd_handler;
+
+// The keys of the Spectrum pressed by the control port, by typing and by the pad, 0 bits are pressed
+static uint8_t fj_zx_sim[8] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+static uint8_t fj_zx_type[8] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+static uint8_t fj_zx_pad[8] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+
+static void fj_keys_apply() {
+  if (!fj_keys) return;
+  fj_keys->reset();
+  for (uint32_t l = 0; l < 8; ++l) {
+    const uint8_t m = fj_zx_sim[l] & fj_zx_type[l] & fj_zx_pad[l];
+    if (m != 0xff) fj_keys->press(l, ~m & 0xff);
+  }
+}
+
+// The keyboards
+static hid_keyboard_report_t fj_kbd_real;
+static hid_keyboard_report_t fj_kbd_sim;
+static hid_keyboard_report_t fj_kbd_prev;
+
+static void fj_kbd_update() {
+  hid_keyboard_report_t r;
+  memset(&r, 0, sizeof(r));
+  r.modifier = fj_kbd_real.modifier | fj_kbd_sim.modifier;
+  uint32_t n = 0;
+  const hid_keyboard_report_t* src[2] = { &fj_kbd_real, &fj_kbd_sim };
+  for (uint32_t s = 0; s < 2; ++s) {
+    for (uint32_t i = 0; i < 6; ++i) {
+      const uint8_t k = src[s]->keycode[i];
+      if (!k) continue;
+      bool there = false;
+      for (uint32_t j = 0; j < n; ++j) there |= r.keycode[j] == k;
+      if (!there && n < 6) r.keycode[n++] = k;
+    }
+  }
+  if (memcmp(&r, &fj_kbd_prev, sizeof(r)) == 0) return;
+  if (fj_kbd_handler) fj_kbd_handler(&r, &fj_kbd_prev);
+  fj_kbd_prev = r;
+}
+
+void fj_input_init(FruitJamKeys* keys, fj_kbd_handler_t handler) {
+  fj_keys = keys;
+  fj_kbd_handler = handler;
+}
+
+void fj_input_real_kbd_report(const hid_keyboard_report_t* report) {
+  fj_kbd_real = *report;
+  fj_kbd_update();
+}
+
+void fj_input_sim_kbd_report(const uint8_t* r) {
+  memcpy(&fj_kbd_sim, r, sizeof(fj_kbd_sim));
+  fj_kbd_update();
+}
+
+void fj_input_sim_key(uint8_t usage, bool down) {
+  int32_t at = -1, free = -1;
+  for (int32_t i = 0; i < 6; ++i) {
+    if (fj_kbd_sim.keycode[i] == usage) at = i;
+    if (!fj_kbd_sim.keycode[i] && free < 0) free = i;
+  }
+  if (down && at < 0 && free >= 0) fj_kbd_sim.keycode[free] = usage;
+  if (!down && at >= 0) fj_kbd_sim.keycode[at] = 0;
+  fj_kbd_update();
+}
+
+void fj_input_sim_modifier(uint8_t bits, bool down) {
+  if (down) fj_kbd_sim.modifier |= bits;
+  else fj_kbd_sim.modifier &= ~bits;
+  fj_kbd_update();
+}
+
+void fj_input_zx_key(uint8_t line, uint8_t mask, bool down) {
+  if (line > 7) return;
+  if (down) fj_zx_sim[line] &= ~mask;
+  else fj_zx_sim[line] |= mask;
+  fj_keys_apply();
+}
+
+// ---- Typing
+
+#define FJ_TYPE_SIZE 4096
+static char fj_type_buf[FJ_TYPE_SIZE];
+static volatile uint32_t fj_type_head, fj_type_tail;
+static uint32_t fj_type_hold = 3, fj_type_gap = 3;
+static uint32_t fj_type_count;   // Frames left of the key or the gap
+static bool fj_type_down;
+static uint8_t fj_type_last;       // The key of the last character
+#define FJ_TYPE_SAME_KEY_GAP 6
+
+bool fj_input_type(const char* text) {
+  for (const char* p = text; *p; ++p) {
+    char c = *p;
+    if (c == '\\' && p[1]) {
+      ++p;
+      switch (*p) {
+        case 'n': c = '\n'; break;
+        case 'b': c = '\b'; break;
+        case 'e': c = '\x01'; break;
+        case 'g': c = '\x02'; break;
+        case 'x': c = '\x03'; break;
+        case 'k': c = '\x04'; break;
+        case 'c': c = '\x05'; break;
+        case 'L': c = '\x06'; break;
+        case 'D': c = '\x07'; break;
+        case 'U': c = '\x0e'; break;
+        case 'R': c = '\x0f'; break;
+        case 'w': c = '\x10'; break; // A pause of a gap
+        default: c = *p; break;
+      }
+    }
+    const uint32_t h = fj_type_head;
+    const uint32_t n = (h + 1) % FJ_TYPE_SIZE;
+    if (n == fj_type_tail) return false;
+    fj_type_buf[h] = c;
+    fj_type_head = n;
+  }
+  return true;
+}
+
+uint32_t fj_input_type_pending() {
+  return (fj_type_head + FJ_TYPE_SIZE - fj_type_tail) % FJ_TYPE_SIZE + (fj_type_down ? 1 : 0);
+}
+
+void fj_input_type_timing(uint32_t hold, uint32_t gap) {
+  fj_type_hold = hold ? hold : 1;
+  fj_type_gap = gap ? gap : 1;
+}
+
+static void fj_type_frame() {
+  if (fj_type_count) {
+    if (--fj_type_count) return;
+  }
+  if (fj_type_down) {
+    // Up after the hold, then the gap
+    for (uint32_t l = 0; l < 8; ++l) fj_zx_type[l] = 0xff;
+    fj_keys_apply();
+    fj_type_down = false;
+    fj_type_count = fj_type_gap;
+    return;
+  }
+  while (fj_type_tail != fj_type_head) {
+    const char c = fj_type_buf[fj_type_tail];
+    if (c == '\x10') {
+      fj_type_tail = (fj_type_tail + 1) % FJ_TYPE_SIZE;
+      fj_type_count = fj_type_gap * 4;
+      fj_type_last = 0;
+      return;
+    }
+    FjChar k;
+    if (!fj_char_keys((uint8_t)c, &k)) {
+      fj_type_tail = (fj_type_tail + 1) % FJ_TYPE_SIZE;
+      continue;
+    }
+    // The ROM takes the same key again only after it has been up for 5 frames
+    if (k.b == fj_type_last && fj_type_gap < FJ_TYPE_SAME_KEY_GAP) {
+      fj_type_last = 0;
+      fj_type_count = FJ_TYPE_SAME_KEY_GAP - fj_type_gap;
+      return;
+    }
+    fj_type_tail = (fj_type_tail + 1) % FJ_TYPE_SIZE;
+    fj_type_last = k.b;
+    if (k.a) fj_zx_type[(k.a >> 3) & 7] &= ~(1 << (k.a & 7));
+    if (k.b) fj_zx_type[(k.b >> 3) & 7] &= ~(1 << (k.b & 7));
+    fj_keys_apply();
+    fj_type_down = true;
+    fj_type_count = fj_type_hold;
+    return;
+  }
+}
+
+// ---- Pads
+
+struct FjPad {
+  uint8_t dev;          // Address of the device on USB, 0 if none
+  fj_pad_state_t s;
+};
+static FjPad fj_pads[FJ_PADS];
+
+// Simulated
+static fj_pad_state_t fj_sim_report[FJ_PADS];
+static uint8_t fj_sim_joy[FJ_PADS];
+static uint32_t fj_sim_joy_until[FJ_PADS];
+
+// The last report of any device
+static uint8_t fj_last_dev, fj_last_inst;
+static uint16_t fj_last_len;
+static uint8_t fj_last[16];
+static uint32_t fj_last_count;
+
+extern "C" void __not_in_flash_func(hid_app_report_hook)(uint8_t dev_addr, uint8_t instance, uint8_t const* report, uint16_t len) {
+  fj_last_dev = dev_addr;
+  fj_last_inst = instance;
+  fj_last_len = len;
+  memcpy(fj_last, report, len < sizeof(fj_last) ? len : sizeof(fj_last));
+  fj_last_count++;
+  uint16_t vid = 0, pid = 0;
+  tuh_vid_pid_get(dev_addr, &vid, &pid);
+  if (!fj_is_dragonrise(vid, pid)) return;
+  // The pad of this device, or a free one
+  int32_t p = -1;
+  for (int32_t i = 0; i < FJ_PADS; ++i) if (fj_pads[i].dev == dev_addr) p = i;
+  for (int32_t i = 0; i < FJ_PADS && p < 0; ++i) if (!fj_pads[i].dev || !tuh_mounted(fj_pads[i].dev)) p = i;
+  if (p < 0) return;
+  fj_pads[p].dev = dev_addr;
+  fj_dragonrise_decode(report, len, &fj_pads[p].s);
+}
+
+static bool fj_dev_is_dragonrise(uint8_t dev) {
+  uint16_t vid = 0, pid = 0;
+  return tuh_vid_pid_get(dev, &vid, &pid) && fj_is_dragonrise(vid, pid);
+}
+
+uint8_t FruitJamJoystick::joy(uint32_t pad) {
+  uint8_t j = 0;
+  if (pad < FJ_PADS) {
+    if (fj_pads[pad].dev && tuh_mounted(fj_pads[pad].dev)) j |= fj_pads[pad].s.joy;
+    j |= fj_sim_report[pad].joy;
+    j |= fj_sim_joy[pad];
+  }
+  // Other pads, through the generic code: the first one that is not a DragonRise is pad 0, and so on
+  tusb_hid_simple_joystick_t* js[4];
+  const uint32_t n = tuh_hid_get_simple_joysticks(js, 4);
+  uint32_t k = 0;
+  for (uint32_t i = 0; i < n; ++i) {
+    if (fj_dev_is_dragonrise(js[i]->key.elements.dev_addr) || !js[i]->has_values) continue;
+    if (k++ == pad) j |= _hid.getjoystate(js[i]);
+  }
+  return j;
+}
+
+uint8_t FruitJamJoystick::extra() {
+  uint8_t e = 0;
+  for (uint32_t p = 0; p < FJ_PADS; ++p) {
+    if (fj_pads[p].dev && tuh_mounted(fj_pads[p].dev)) e |= fj_pads[p].s.extra;
+    e |= fj_sim_report[p].extra;
+  }
+  return e;
+}
+
+uint8_t FruitJamJoystick::sinclairL() {
+  // Keys 1 to 5: pad 0, or pad 1 when the menu has the ports the other way round
+  return fj_joy_sinclair(joy(mode() == ZxSpectrumJoystickModeSinclairRL ? 1 : 0), true);
+}
+
+uint8_t FruitJamJoystick::sinclairR() {
+  return fj_joy_sinclair(joy(mode() == ZxSpectrumJoystickModeSinclairRL ? 0 : 1), false);
+}
+
+bool FruitJamJoystick::isConnectedL() { return true; }
+bool FruitJamJoystick::isConnectedR() { return true; }
+
+void fj_input_sim_joy(uint32_t pad, uint8_t joy, uint32_t ms) {
+  if (pad >= FJ_PADS) return;
+  fj_sim_joy[pad] = joy;
+  fj_sim_joy_until[pad] = ms ? to_ms_since_boot(get_absolute_time()) + ms : 0;
+  if (ms && !fj_sim_joy_until[pad]) fj_sim_joy_until[pad] = 1;
+}
+
+bool fj_input_sim_pad_report(uint32_t pad, const uint8_t* r, uint32_t len) {
+  if (pad >= FJ_PADS) return false;
+  return fj_dragonrise_decode(r, len, &fj_sim_report[pad]);
+}
+
+// ---- Once a frame
+
+void fj_input_frame() {
+  fj_type_frame();
+  const uint32_t now = to_ms_since_boot(get_absolute_time());
+  for (uint32_t p = 0; p < FJ_PADS; ++p) {
+    if (fj_sim_joy_until[p] && (int32_t)(now - fj_sim_joy_until[p]) >= 0) {
+      fj_sim_joy[p] = 0;
+      fj_sim_joy_until[p] = 0;
+    }
+  }
+}
+
+// ---- What there is to see
+
+int fj_input_usb_list(char* buf, int n) {
+  int o = 0;
+  for (uint8_t d = 1; d <= CFG_TUH_DEVICE_MAX + CFG_TUH_HUB; ++d) {
+    if (!tuh_mounted(d)) continue;
+    uint16_t vid = 0, pid = 0;
+    tuh_vid_pid_get(d, &vid, &pid);
+    const char* what = fj_is_dragonrise(vid, pid) ? "DragonRise pad" : "";
+    o += snprintf(buf + o, n - o, "dev %u %04x:%04x %s\n", d, vid, pid, what);
+    if (o >= n) return n - 1;
+  }
+  return o;
+}
+
+int fj_input_usb_report(char* buf, int n) {
+  int o = snprintf(buf, n, "last dev %u inst %u len %u count %lu:", fj_last_dev, fj_last_inst, fj_last_len, (unsigned long)fj_last_count);
+  for (uint32_t i = 0; i < fj_last_len && i < sizeof(fj_last) && o < n; ++i) o += snprintf(buf + o, n - o, " %02x", fj_last[i]);
+  if (o < n) o += snprintf(buf + o, n - o, "\n");
+  for (uint32_t p = 0; p < FJ_PADS && o < n; ++p) {
+    o += snprintf(buf + o, n - o, "pad %lu dev %u joy %02x extra %02x sim %02x simreport %02x/%02x\n",
+      (unsigned long)p, fj_pads[p].dev, fj_pads[p].s.joy, fj_pads[p].s.extra, fj_sim_joy[p], fj_sim_report[p].joy, fj_sim_report[p].extra);
+  }
+  if (o < n) o += snprintf(buf + o, n - o, "keyboard real %02x %02x %02x sim %02x %02x %02x\n",
+    fj_kbd_real.modifier, fj_kbd_real.keycode[0], fj_kbd_real.keycode[1],
+    fj_kbd_sim.modifier, fj_kbd_sim.keycode[0], fj_kbd_sim.keycode[1]);
+  return o < n ? o : n - 1;
+}
+
+// The pad's own keys of the Spectrum: Select is ENTER, L is SPACE (see README-fruitjam.txt)
+void fj_input_pad_keys(uint8_t extra, bool menu) {
+  for (uint32_t l = 0; l < 8; ++l) fj_zx_pad[l] = 0xff;
+  if (!menu) {
+    if (extra & FJ_PAD_SELECT) fj_zx_pad[6] &= ~0x01;
+    if (extra & FJ_PAD_L) fj_zx_pad[7] &= ~0x01;
+  }
+  fj_keys_apply();
+}

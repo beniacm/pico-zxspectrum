@@ -164,6 +164,9 @@ add_subdirectory(hdmi)
 add_subdirectory(picomputer)
 add_subdirectory(vga)
 add_subdirectory(picovga)
+if (PICO_PLATFORM MATCHES "rp2350")
+  add_subdirectory(fruitjam)
+endif()
 
 add_custom_target (relevant)
 

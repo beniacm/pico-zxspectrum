@@ -1,0 +1,51 @@
+Fruit Jam change to Pico-PIO-USB (https://github.com/sekigon-gonnoc/Pico-PIO-USB),
+version 0.7.2 (library.properties), needed by the Fruit Jam images only.
+
+1. The wait for the end of a sent packet also stops when the TX state machine stalls
+   on its empty FIFO. Before, an interrupt at the wrong moment could leave the loop
+   waiting for ever.
+2. initialize_host_programs runs from flash, not RAM. That saves about 1.4K of RAM;
+   it runs only once, when the bus is set up.
+
+Apply in the Pico-PIO-USB folder:
+    patch -p1 < ../pico-zxspectrum/patches/Pico-PIO-USB-fruitjam.patch
+
+diff -ruN a/src/pio_usb.c b/src/pio_usb.c
+--- a/src/pio_usb.c	2026-04-15 14:49:45.000000000 +0200
++++ b/src/pio_usb.c	2026-12-20 04:36:31.000000000 +0100
+@@ -98,15 +98,22 @@
+   }
+   pp->pio_usb_tx->irq = IRQ_TX_ALL_MASK; // clear complete flag
+ 
++  // Fruit Jam change: after the last codes the state machine waits at address 1 for more data.
++  // If an interrupt delays this code for longer than the few cycles the state machine is at
++  // address 2 or 3, the loops below never end. A stall on the empty TX FIFO after the EOP
++  // flag also means that the packet has been sent.
++  const uint32_t stall = 1u << (PIO_FDEBUG_TXSTALL_LSB + pp->sm_tx);
++  pp->pio_usb_tx->fdebug = stall;
++
+   if (pp->low_speed) {
+     // For Low speed host, wait until EOP is fully sent. Otherwise, we can send another packet
+     // before inter-packet delay timeout, which is 2-bit time by USB specs.
+     // For Full speed, our overhead is probably enough without this additional wait.
+-    while (*pc <= PIO_USB_TX_ENCODED_DATA_COMP) {
++    while (*pc <= PIO_USB_TX_ENCODED_DATA_COMP && !(pp->pio_usb_tx->fdebug & stall)) {
+       continue;
+     }
+   } else {
+-    while (*pc < PIO_USB_TX_ENCODED_DATA_COMP) {
++    while (*pc < PIO_USB_TX_ENCODED_DATA_COMP && !(pp->pio_usb_tx->fdebug & stall)) {
+       continue;
+     }
+   }
+@@ -270,7 +277,9 @@
+   }
+ }
+ 
+-static void __no_inline_not_in_flash_func(initialize_host_programs)(
++// Fruit Jam: in flash, not in RAM (about 1.4K of RAM): it runs once at the set-up of the bus,
++// called from pio_usb_bus_init, which is in flash itself
++static void __attribute__((noinline)) initialize_host_programs(
+     pio_port_t *pp, const pio_usb_configuration_t *c, root_port_t *port) {
+   // TX program should be placed at address 0
+   pio_add_program_at_offset(pp->pio_usb_tx, pp->fs_tx_program, 0);

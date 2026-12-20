@@ -58,6 +58,10 @@ void fj_input_zx_key(uint8_t line, uint8_t mask, bool down);
 // Text to type, with \n for ENTER and the escapes of fj_input_type(); false if there is no room
 bool fj_input_type(const char* text);
 uint32_t fj_input_type_pending();
+#if FJ_HDMI_AUDIO
+// Keys pressed on a keyboard (or by the control port) since the start
+uint32_t fj_input_key_presses();
+#endif
 // Frames that a key is held and frames between keys when typing
 void fj_input_type_timing(uint32_t hold, uint32_t gap);
 

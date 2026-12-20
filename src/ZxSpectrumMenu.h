@@ -102,6 +102,10 @@ private:
   // Boards with a speaker and a headphone socket: which of them sound
   PicoOption _soundOutOp;
 #endif
+#ifdef ZX_MENU_HDMI_AUDIO
+  // The sound in the HDMI signal, on or off
+  PicoOption _hdmiAudioOp;
+#endif
 
   PicoSelect _reset;
   PicoOptionText _reset48kOp;

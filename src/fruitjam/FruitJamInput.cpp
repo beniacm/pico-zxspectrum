@@ -118,6 +118,11 @@ static hid_keyboard_report_t fj_kbd_real;
 static hid_keyboard_report_t fj_kbd_sim;
 static hid_keyboard_report_t fj_kbd_prev;
 
+#if FJ_HDMI_AUDIO
+static volatile uint32_t fj_key_presses;
+uint32_t fj_input_key_presses() { return fj_key_presses; }
+#endif
+
 static void fj_kbd_update() {
   hid_keyboard_report_t r;
   memset(&r, 0, sizeof(r));
@@ -134,6 +139,16 @@ static void fj_kbd_update() {
     }
   }
   if (memcmp(&r, &fj_kbd_prev, sizeof(r)) == 0) return;
+#if FJ_HDMI_AUDIO
+  // A key that was not down before (for the menu's question after HDMI sound is turned on)
+  for (uint32_t i = 0; i < 6; ++i) {
+    const uint8_t k = r.keycode[i];
+    if (!k) continue;
+    bool was = false;
+    for (uint32_t j = 0; j < 6; ++j) was |= fj_kbd_prev.keycode[j] == k;
+    if (!was) fj_key_presses++;
+  }
+#endif
   if (fj_kbd_handler) fj_kbd_handler(&r, &fj_kbd_prev);
   fj_kbd_prev = r;
 }

@@ -23,6 +23,9 @@
 #include "ZxSpectrumAudioVol.h"
 #include "ZxSpectrumAudio16BitStereo.h"
 #include "audio_i2s.pio.h"
+#if ZX_SPECTRUM_NEXT
+#include "audio_i2s128.pio.h"
+#endif
 #include "pico/stdlib.h"
 #include "hardware/pio.h"
 #include "hardware/dma.h"
@@ -53,6 +56,10 @@
 #define FJ_BLOCK 256
 #define FJ_PIO_DIV 30      // 192 PIO cycles for a sample (at 270 MHz; see fj_pio_div)
 static uint32_t fj_pio_div = FJ_PIO_DIV;
+#if ZX_SPECTRUM_NEXT
+// The divider in 1/256 (the Next image: 128 PIO cycles a sample, see audio_i2s128.pio)
+static uint32_t fj_pio_div256 = FJ_PIO_DIV * 256;
+#endif
 
 // The emulator is told this rate: (1000000 << 5) / 47600 = 672 thirty-seconds of a microsecond for a
 // sample, which with 9 of them for a T-state (ZxSpectrum::moderate) is 74 2/3 T-states for a sample.
@@ -103,11 +110,23 @@ static uint32_t fj_in_count;  // Samples given by the emulator
 #if ZX_SPECTRUM_NEXT
 // The Next image: the Z80 keeps step with the display (FruitJamNext.cpp), whose frame is not the
 // frame of the Z80 (20 ms against 20.26 ms for the 128K timing, 16.7 ms at 60 Hz), so the samples
-// come a little faster or slower than they are sent. Each sample of the emulator gives 0, 1 or 2
-// samples out, at the rate fj_rs_step (1.0 = 65536), which follows how full the ring is: half
-// full is the aim. Limits 0.8 to 1.25 (beyond that the ring runs dry or full as before).
+// come a little faster or slower than they are sent. The samples out are made at the rate
+// fj_rs_step (samples out for each sample in, 1.0 = 65536), which follows how full the ring is:
+// half full is the aim. Limits 0.8 to 1.25 (beyond that the ring runs dry or full as before).
+// Each sample in is sent 0, 1 or 2 times. FJ_RS_LINEAR=1 puts each sample out between two samples
+// of the emulator, weighted by where it falls (linear interpolation). It was tried on 20 December
+// against the PC harness and is off: 1 dB closer in Fantasy World Dizzy, but in Deathchase the
+// delay jumped by up to 0.8 ms and the difference rose from 12 to 4 dB under the signal (cause not
+// found), and it loses more of the highs (sinc squared against sinc).
+#ifndef FJ_RS_LINEAR
+#define FJ_RS_LINEAR 0
+#endif
 static volatile uint32_t fj_rs_step = 65536;
 static uint32_t fj_rs_phase;
+#if FJ_RS_LINEAR
+static volatile uint32_t fj_rs_dt = 65536;  // The distance between samples out, in samples in (16.16)
+static int32_t fj_rs_pl, fj_rs_pr;          // The sample in before
+#endif
 static int32_t fj_rs_base = 65536 << 8;   // The slow part (8 more bits)
 static volatile bool fj_rs_on;
 static void __not_in_flash_func(fj_rs_follow)() {
@@ -116,6 +135,9 @@ static void __not_in_flash_func(fj_rs_follow)() {
     // The sound sets the pace of the Z80 as in the other images
     fj_rs_base = 65536 << 8;
     fj_rs_step = 65536;
+#if FJ_RS_LINEAR
+    fj_rs_dt = 65536;
+#endif
     return;
   }
   const int32_t blocks = (int32_t)((fj_wb - fj_done) & (FJ_BLOCKS - 1));
@@ -125,6 +147,9 @@ static void __not_in_flash_func(fj_rs_follow)() {
   if (fj_rs_base > (81920 << 8)) fj_rs_base = 81920 << 8;
   int32_t s = (fj_rs_base >> 8) - err * 8;
   fj_rs_step = s < 52429 ? 52429 : s > 81920 ? 81920 : s;
+#if FJ_RS_LINEAR
+  fj_rs_dt = (uint32_t)(0x100000000ull / fj_rs_step);
+#endif
 }
 uint32_t fruitJamAudioRateStep() { return fj_rs_step; }
 void fruitJamAudioFollow(bool on) { fj_rs_on = on; }
@@ -324,15 +349,28 @@ void i2s_audio_init() {
   gpio_set_function(FJ_I2S_DATA, GPIO_FUNC_PIO2);
   gpio_set_function(FJ_I2S_BCLK, GPIO_FUNC_PIO2);
   gpio_set_function(FJ_I2S_BCLK + 1, GPIO_FUNC_PIO2);
+#if ZX_SPECTRUM_NEXT
+  // The Next image: exactly 48,000 samples a second, the rate of the HDMI sound (FruitJamHdmiAudio.h):
+  // 128 PIO cycles a sample and the divider in 1/256, 54 + 176/256 at 336 MHz (7,000 system clocks
+  // a sample). The fraction makes the bit clock alternate between 54 and 55 cycles; the codec's
+  // PLL runs from the bit clock (1.536 MHz, PLL 98.3 MHz)
+  const uint offset = pio_add_program(FJ_I2S_PIO, &audio_i2s128_program);
+  pio_sm_claim(FJ_I2S_PIO, FJ_I2S_SM);
+  audio_i2s128_program_init(FJ_I2S_PIO, FJ_I2S_SM, offset, FJ_I2S_DATA, FJ_I2S_BCLK);
+  fj_pio_div256 = (uint32_t)(((uint64_t)clock_get_hz(clk_sys) * 256 + 128 * 48000 / 2) / (128 * 48000));
+  fj_pio_div = fj_pio_div256 >> 8;
+  pio_sm_set_clkdiv_int_frac(FJ_I2S_PIO, FJ_I2S_SM, fj_pio_div256 >> 8, fj_pio_div256 & 255);
+  fj_rate = (uint32_t)((uint64_t)clock_get_hz(clk_sys) * 256 / (128 * fj_pio_div256));
+#else
   const uint offset = pio_add_program(FJ_I2S_PIO, &audio_i2s_program);
   pio_sm_claim(FJ_I2S_PIO, FJ_I2S_SM);
   audio_i2s_program_init(FJ_I2S_PIO, FJ_I2S_SM, offset, FJ_I2S_DATA, FJ_I2S_BCLK);
   // A whole divider (a part of one would make the bit clock uneven): 30 at 270 MHz, 32 at 288;
-  // at the other clocks the nearest, the rate is then up to 1 % off 46,875 (the Next image
-  // follows the display with its rate step, the others take a pitch that much off)
+  // at the other clocks the nearest, the rate is then up to 1 % off 46,875
   fj_pio_div = (clock_get_hz(clk_sys) + 192 * 46875 / 2) / (192 * 46875);
   pio_sm_set_clkdiv_int_frac(FJ_I2S_PIO, FJ_I2S_SM, fj_pio_div, 0);
   fj_rate = clock_get_hz(clk_sys) / (192 * fj_pio_div);
+#endif
 
   // The DMA sends the ring round and round, a block at a time, with an interrupt after each block
   fj_dma = dma_claim_unused_channel(true);
@@ -355,6 +393,15 @@ void i2s_audio_init() {
   sleep_ms(5);
   fj_codec_ok = codec_init();
 }
+
+#if FJ_HDMI_AUDIO
+// For the HDMI sound (FruitJamHstx.c): the ring the I2S DMA sends, its words, and the channel
+extern "C" const uint32_t *fruitJamAudioRing(uint32_t *words, int *dma) {
+  *words = FJ_BLOCKS * FJ_BLOCK;
+  *dma = fj_dma;
+  return fj_ring;
+}
+#endif
 
 uint32_t i2s_audio_freq() {
   return FJ_EMULATOR_RATE;
@@ -389,16 +436,42 @@ void __not_in_flash_func(i2s_audio_handler)(uint32_t vA, uint32_t vB, uint32_t v
   const int32_t l = fj_dc(0, ml, mute, vol);
   const int32_t r = fj_dc(1, mr, mute, vol);
   fj_dc_started = true;
+#if !(ZX_SPECTRUM_NEXT && FJ_RS_LINEAR)
   const uint32_t w = ((uint32_t)l << 16) | ((uint32_t)r & 0xffff);
+#endif
   const uint32_t irq = save_and_disable_interrupts();
-#if ZX_SPECTRUM_NEXT
+#if ZX_SPECTRUM_NEXT && FJ_RS_LINEAR
+  // The samples out between the sample before (place 0) and this one (place 65536): at
+  // fj_rs_phase, then every fj_rs_dt (1 or 2 of them, 0 when the ring is much too full)
+  uint32_t wo[3];
+  uint32_t k = 0;
+  {
+    const uint32_t dt = fj_rs_dt;
+    uint32_t ph = fj_rs_phase;
+    const int32_t pl = fj_rs_pl, pr = fj_rs_pr;
+    while (ph < 65536 && k < 3) {
+      // (15 bits of the place: the difference of two samples times it stays in 32 bits)
+      const int32_t f = (int32_t)(ph >> 1);
+      const int32_t ol = pl + (((l - pl) * f) >> 15);
+      const int32_t orr = pr + (((r - pr) * f) >> 15);
+      wo[k++] = ((uint32_t)ol << 16) | ((uint32_t)orr & 0xffff);
+      ph += dt;
+    }
+    fj_rs_phase = ph >= 65536 ? ph - 65536 : 0;
+    fj_rs_pl = l; fj_rs_pr = r;
+  }
+  for (uint32_t q = 0; q < k; ++q) {
+  const uint32_t w = wo[q];
+  const int32_t l = (int16_t)(w >> 16);
+#elif ZX_SPECTRUM_NEXT
   fj_rs_phase += fj_rs_step;
   uint32_t k = fj_rs_phase >> 16;
   fj_rs_phase &= 0xffff;
+  for (; k; --k) {
 #else
   uint32_t k = 1;
-#endif
   for (; k; --k) {
+#endif
   const uint32_t b = fj_wb;
   if (!fj_filled[b]) {
     const uint32_t i = fj_wi;
@@ -454,7 +527,11 @@ FruitJamAudioFrequency fruitJamAudioFrequency() {
   fj_fm_samples = fj_fm_cross = fj_fm_first = fj_fm_last = 0;
   restore_interrupts(irq);
   // 270 MHz / 30 / 192: the rate of the I2S output
+#if ZX_SPECTRUM_NEXT
+  f.rateHz = fj_rate;
+#else
   f.rateHz = clock_get_hz(clk_sys) / (fj_pio_div * 192);
+#endif
   // Whole periods between the first and the last rising crossing
   f.milliHz = f.crossings > 1 && f.last > f.first ? (uint32_t)((uint64_t)(f.crossings - 1) * f.rateHz * 1000 / (f.last - f.first)) : 0;
   return f;

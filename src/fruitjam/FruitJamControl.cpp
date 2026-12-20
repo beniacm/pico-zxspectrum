@@ -18,6 +18,9 @@
 #include "ZxSpectrumAudioVol.h"
 #include "QuickSave.h"
 #include "ZxHstxRenderLoop.h"
+#if FJ_HDMI_AUDIO
+#include "FruitJamHstx.h"
+#endif
 #include "hardware/structs/hstx_ctrl.h"
 extern "C" uint32_t hstx_check(uint32_t *fifoStat);
 #if ZX_SPECTRUM_NEXT
@@ -718,6 +721,11 @@ static void fj_cmd_codecdump() {
 static const char* const fj_sound_names[4] = { "off", "speaker", "phones", "both" };
 static uint32_t fj_cfg_video = 0;
 static uint32_t fj_cfg_sound = 2;
+#if FJ_HDMI_AUDIO
+// The sound in the HDMI signal (line hdmi=on|off), off by default: a monitor with DVI only loses
+// the picture with it
+static uint32_t fj_cfg_hdmi = 0;
+#endif
 
 static void fj_cfg_read() {
   FIL f;
@@ -727,6 +735,9 @@ static void fj_cfg_read() {
   f_read(&f, b, sizeof(b) - 1, &r);
   f_close(&f);
   fj_cfg_video = strstr(b, "video=480") ? 1 : 0;
+#if FJ_HDMI_AUDIO
+  fj_cfg_hdmi = strstr(b, "hdmi=on") ? 1 : 0;
+#endif
   const char* s = strstr(b, "sound=");
   if (s) {
     for (uint32_t i = 0; i < 4; ++i) {
@@ -736,11 +747,22 @@ static void fj_cfg_read() {
   }
 }
 
+#if FJ_HDMI_AUDIO
+static int fj_cfg_write_result = -1;   // The last f_open of the cfg (0 FR_OK), shown by "hdmiaudio"
+#endif
 static void fj_cfg_write() {
   FIL f;
-  if (f_open(&f, "/zxspectrum/fruitjam.cfg", FA_CREATE_ALWAYS | FA_WRITE) == FR_OK) {
+  const FRESULT fr = f_open(&f, "/zxspectrum/fruitjam.cfg", FA_CREATE_ALWAYS | FA_WRITE);
+#if FJ_HDMI_AUDIO
+  fj_cfg_write_result = (int)fr;
+#endif
+  if (fr == FR_OK) {
     char b[80];
+#if FJ_HDMI_AUDIO
+    int n = snprintf(b, sizeof(b), "video=%s\nsound=%s\nhdmi=%s\n", fj_cfg_video ? "480" : "576", fj_sound_names[fj_cfg_sound], fj_cfg_hdmi ? "on" : "off");
+#else
     int n = snprintf(b, sizeof(b), "video=%s\nsound=%s\n", fj_cfg_video ? "480" : "576", fj_sound_names[fj_cfg_sound]);
+#endif
     UINT w;
     f_write(&f, b, n, &w);
     f_close(&f);
@@ -768,7 +790,88 @@ uint32_t fj_control_sound_out_get() { return fj_cfg_sound; }
 void fj_control_sound_load() {
   fj_cfg_read();
   fj_control_sound_out(fj_cfg_sound, false);
+#if FJ_HDMI_AUDIO
+  if (fj_cfg_hdmi) hstx_hdmi_audio_set(1);
+#endif
 }
+
+#if FJ_HDMI_AUDIO
+// The menu's choice "HDMI sound": turned on, it asks for a key within 10 s (the picture may be gone
+// on a monitor with DVI only); without one it goes back to off. Off, or kept, it is saved.
+static bool fj_hdmi_trial;
+static absolute_time_t fj_hdmi_trial_until;
+static uint32_t fj_hdmi_trial_keys;
+// The cfg is written from the main loop (fj_control_poll), again each second until it works
+// ("hdmiaudio" shows the last result as cfg_write)
+static bool fj_hdmi_save_pending;
+static absolute_time_t fj_hdmi_save_next;
+static void fj_hdmi_save(uint32_t on) {
+  fj_cfg_hdmi = on;
+  fj_hdmi_save_pending = true;
+  fj_hdmi_save_next = get_absolute_time();
+}
+static void fj_hdmi_save_poll() {
+  if (!fj_hdmi_save_pending || !time_reached(fj_hdmi_save_next)) return;
+  fj_hdmi_save_next = make_timeout_time_ms(1000);
+  if (!fj_ctx || !fj_ctx->sdMounted) return;
+  fj_cfg_write();
+  if (fj_cfg_write_result == 0) fj_hdmi_save_pending = false;
+}
+const char* zx_menu_hdmi_audio_name() {
+  if (fj_hdmi_trial) return "On - press a key to keep";
+  static const char* const names[6] = { "Off", "On", "Silence (test)", "Tone (test)", "AVI only (test)", "Null (test)" };
+  return names[hstx_hdmi_audio_get() % 6];
+}
+void zx_menu_hdmi_audio_next() {
+  if (hstx_hdmi_audio_get() == 0) {
+    hstx_hdmi_audio_set(1);
+    fj_hdmi_trial = true;
+    fj_hdmi_trial_until = make_timeout_time_ms(10000);
+    fj_hdmi_trial_keys = fj_input_key_presses();
+  }
+  else {
+    fj_hdmi_trial = false;
+    hstx_hdmi_audio_set(0);
+    fj_hdmi_save(0);
+  }
+}
+static void fj_hdmi_trial_poll() {
+  if (!fj_hdmi_trial) return;
+  if (fj_input_key_presses() != fj_hdmi_trial_keys) {
+    fj_hdmi_trial = false;
+    fj_hdmi_save(1);
+    if (fj_ctx && fj_ctx->menu) fj_ctx->menu->repaint();
+  }
+  else if (time_reached(fj_hdmi_trial_until)) {
+    fj_hdmi_trial = false;
+    hstx_hdmi_audio_set(0);
+    if (fj_ctx && fj_ctx->menu) fj_ctx->menu->repaint();
+  }
+}
+
+// "hdmiaudio [off|on|silence|tone|avi|null] [save]": the sound in the HDMI signal
+static void fj_cmd_hdmiaudio(char* args) {
+  static const char* const names[6] = { "off", "on", "silence", "tone", "avi", "null" };
+  char* w = fj_next(&args);
+  if (w) {
+    uint32_t m = 6;
+    for (uint32_t i = 0; i < 6; ++i) if (!strcmp(w, names[i])) m = i;
+    if (m > 5) { fj_err("hdmiaudio off|on|silence|tone [kHz]|avi|null [save]"); return; }
+    fj_hdmi_trial = false;
+    char* v = fj_next(&args);
+    // "hdmiaudio tone 8": the tone at 8 kHz (1 to 23)
+    if (m == 3 && v && isdigit((unsigned char)*v)) { hstx_hdmi_audio_tone((uint32_t)atoi(v)); v = fj_next(&args); }
+    hstx_hdmi_audio_set(m);
+    if (v && !strcmp(v, "save") && m <= 1) fj_hdmi_save(m);
+  }
+  uint32_t run, lines, late, resets;
+  hstx_hdmi_audio_stats(&run, &lines, &late, &resets);
+  fj_printf("hdmiaudio want %s running %s saved %s lines %lu late %lu resets %lu cfg_write %d%s\n", names[hstx_hdmi_audio_get() % 6], names[run % 6],
+    fj_cfg_hdmi ? "on" : "off", (unsigned long)lines, (unsigned long)late, (unsigned long)resets, fj_cfg_write_result,
+    fj_hdmi_save_pending ? " pending" : "");
+  fj_ok();
+}
+#endif
 
 // For the menu (ZX_MENU_SOUND_OUT): the name of the choice, and the next choice (kept on the card)
 const char* zx_menu_sound_out_name() {
@@ -1182,6 +1285,9 @@ static void fj_command(char* s) {
   else if (!strcmp(cmd, "codec")) fj_cmd_codec(s);
   else if (!strcmp(cmd, "codecdump")) fj_cmd_codecdump();
   else if (!strcmp(cmd, "video")) fj_cmd_video(s);
+#if FJ_HDMI_AUDIO
+  else if (!strcmp(cmd, "hdmiaudio")) fj_cmd_hdmiaudio(s);
+#endif
   else if (!strcmp(cmd, "psram")) fj_cmd_psram();
   else if (!strcmp(cmd, "psramfull")) fj_cmd_psramfull(s);
   else if (!strcmp(cmd, "flashsum")) fj_cmd_flashsum();
@@ -1466,6 +1572,10 @@ void fj_control_init(FruitJamControlContext* ctx) {
 }
 
 bool fj_control_poll() {
+#if FJ_HDMI_AUDIO
+  fj_hdmi_trial_poll();
+  fj_hdmi_save_poll();
+#endif
   // Keys to let go of
   if (fj_tap_usage && time_reached(fj_tap_until)) {
     fj_input_sim_key(fj_tap_usage, false);

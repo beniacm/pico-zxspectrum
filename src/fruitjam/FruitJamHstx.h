@@ -84,6 +84,18 @@ void hstx_restart();
 
 hstx_stats_t hstx_stats();
 
+#if FJ_HDMI_AUDIO
+// The sound in the HDMI signal (576p50 only): 0 off (plain DVI), 1 on; 2 silence, 3 a 1 kHz tone,
+// 4 the AVI InfoFrame only, 5 null packets only (the steps of the bring-up). Taken at the end of
+// the frame (the output is started again).
+void hstx_hdmi_audio_set(uint32_t mode);
+uint32_t hstx_hdmi_audio_get(void);
+// The test tone's frequency, 1 to 23 kHz (1 by default), taken at the next start
+void hstx_hdmi_audio_tone(uint32_t khz);
+// What runs, blocks made, lines not made in time, resets of the sample reader
+void hstx_hdmi_audio_stats(uint32_t *running, uint32_t *lines, uint32_t *late, uint32_t *resets);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

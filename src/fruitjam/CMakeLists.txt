@@ -153,6 +153,12 @@ endif()
 # The card: writes only inside /zxspectrum, and the .dcache of the menu's lists made again when the
 # folder changed (FruitJamFsGuard.c, by wrapping the FatFs calls that write)
 target_sources(ZxSpectrumFruitJam_720x576x50Hz_next PRIVATE FruitJamFsGuard.c)
+# The sound in the HDMI signal (FruitJamHdmiAudio.c, MIT, from the core job; switched on and off in
+# the menu, off by default): data islands in the blanking of each line (FruitJamHstx.c), and the
+# I2S at exactly 48,000 samples a second (audio_i2s128.pio)
+target_sources(ZxSpectrumFruitJam_720x576x50Hz_next PRIVATE FruitJamHdmiAudio.c)
+pico_generate_pio_header(ZxSpectrumFruitJam_720x576x50Hz_next ${CMAKE_CURRENT_LIST_DIR}/audio_i2s128.pio)
+target_compile_definitions(ZxSpectrumFruitJam_720x576x50Hz_next PRIVATE FJ_HDMI_AUDIO=1 ZX_MENU_HDMI_AUDIO=1)
 target_link_options(ZxSpectrumFruitJam_720x576x50Hz_next PRIVATE
   -Wl,--wrap=f_open -Wl,--wrap=f_unlink -Wl,--wrap=f_rename -Wl,--wrap=f_mkdir)
 

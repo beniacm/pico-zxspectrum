@@ -1,3 +1,7 @@
+# The date in the images (__DATE__, shown in the menu) comes from SOURCE_DATE_EPOCH: by default
+# the time of the last commit, so an image can be built again byte for byte from a tag
+export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}
+
 mkdir build
 cd build
 

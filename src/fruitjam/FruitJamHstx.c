@@ -23,6 +23,11 @@
 #include "hardware/structs/hstx_ctrl.h"
 #include "hardware/structs/hstx_fifo.h"
 #include "hardware/structs/systick.h"
+#if FJ_HDMI_AUDIO
+#include "FruitJamHdmiAudio.h"
+// The ring of the I2S and its DMA channel (FruitJamAudio.cpp)
+const uint32_t *fruitJamAudioRing(uint32_t *words, int *dma);
+#endif
 
 typedef struct {
   uint16_t hFront, hSync, hBack, hActive;
@@ -116,6 +121,61 @@ static uint32_t hstx_last_e;         // The entries of the ring started at the l
 static uint32_t hstx_pass;           // The times round the ring in this frame
 static uint32_t hstx_list_start;     // The address of the list, for the DMA to read at the end of a frame
 
+#if FJ_HDMI_AUDIO
+// The sound in the HDMI signal (FruitJamHdmiAudio.h; the design: core-ws NOTES-hdmi-audio.md).
+// With it on, every line of the frame (625 at 576p) sends a block of the builder in place of the
+// sync words: its blanking with a data island of one packet (samples, clock regeneration or an
+// InfoFrame), and on a line with pixels the video preamble and guard band before them. Line L
+// of the frame uses block L % 4, line 624 block 4: so the entries of the list keep fixed
+// addresses, and only the blocks are written, two to three lines ahead, in the interrupt.
+// What runs: 0 off (plain DVI, the blocks of before), 1 the sound of the emulator, and for the
+// bring-up 2 silence, 3 a 1 kHz tone, 4 the AVI InfoFrame only, 5 null packets only.
+#define HSTX_HDMI_LINES 625
+#define HSTX_HDMI_FADE_IN_FRAMES 75   // 1.5 s of silence after a start, then the sound fades in
+static volatile uint32_t hstx_hdmi_want;  // What the next start takes
+static uint32_t hstx_hdmi_tone_khz = 1;   // The test tone's frequency
+static uint32_t hstx_hdmi;                // What runs now (0 in the 480 mode)
+static fj_hdmi_audio_t hstx_aud;
+static uint32_t hstx_blocks[5][FJ_HDMI_BLOCK_WORDS] __attribute__((aligned(4)));
+static uint32_t hstx_hdmi_built;          // The next line to build, counted over all frames
+static uint32_t hstx_hdmi_frame;          // Frames since the start
+static volatile uint32_t hstx_hdmi_late;  // Lines whose block was not made in time (they keep an old one)
+static volatile uint32_t hstx_hdmi_lines; // Blocks made
+static const uint32_t *hstx_audio_ring;   // The ring of the I2S (FruitJamAudio.cpp)
+static uint32_t hstx_audio_words;
+static int hstx_audio_dma = -1;
+static volatile bool hstx_hdmi_stopping;  // Fading out before a change: the restart comes after
+static uint32_t hstx_hdmi_stop_frame;
+
+static inline uint32_t hstx_hdmi_kind(uint32_t l) {
+  return l < 5 ? FJ_HDMI_LINE_VSYNC : (l < 44 || l >= 620) ? FJ_HDMI_LINE_BLANK : FJ_HDMI_LINE_ACTIVE;
+}
+
+static void __not_in_flash_func(hstx_hdmi_make)(uint32_t n) {
+  const uint32_t l = n % HSTX_HDMI_LINES;
+  uint32_t *b = hstx_blocks[l == HSTX_HDMI_LINES - 1 ? 4 : (l & 3)];
+  if (hstx_hdmi == 5) fj_hdmi_audio_null(&hstx_aud, b, hstx_hdmi_kind(l));
+  else fj_hdmi_audio_line(&hstx_aud, b, hstx_hdmi_kind(l));
+}
+
+// In the interrupt, first: l is the line of the frame the DMA is sending now (-1: the last line of
+// the frame before). The block of l + 1 may be in use already; l + 2 and l + 3 are made.
+static inline void hstx_hdmi_line(int32_t l) {
+  const uint32_t now = hstx_hdmi_frame * HSTX_HDMI_LINES + (uint32_t)(l + (int32_t)HSTX_HDMI_LINES) - HSTX_HDMI_LINES;
+  uint32_t b = hstx_hdmi_built;
+  if ((int32_t)(b - (now + 2)) < 0) {
+    hstx_hdmi_late = hstx_hdmi_late + (now + 2 - b);
+    b = now + 2;
+  }
+  while ((int32_t)(b - (now + 3)) <= 0) {
+    hstx_hdmi_make(b);
+    ++b;
+  }
+  hstx_hdmi_lines = hstx_hdmi_lines + (b - hstx_hdmi_built);
+  hstx_hdmi_built = b;
+}
+#endif
+
 // The DMA list runs by itself, frame after frame: its last entry sets the list channel back to the
 // start of the list. So the syncs and the timing of the frame never wait for the CPU. This
 // interrupt (after each line, and at the end of the frame) only counts: it works out from where
@@ -138,6 +198,39 @@ static void __not_in_flash_func(hstx_dma_irq)() {
   else {
     region = 2;
   }
+#if FJ_HDMI_AUDIO
+  // (not while the list is being stopped: its last entry has sent the list channel elsewhere)
+  if (hstx_hdmi && ra >= (uintptr_t)hstx_list && ra <= (uintptr_t)(hstx_list + HSTX_LIST_ENTRIES * 4)) {
+    if (region == 0 && hstx_last_region != 0) {
+      hstx_hdmi_frame++;
+      if (hstx_hdmi == 1 && hstx_hdmi_frame == HSTX_HDMI_FADE_IN_FRAMES) fj_hdmi_audio_fade(&hstx_aud, 1);
+      // A change asked for: once the sound has faded out (or after 3 frames), start again with it
+      if (hstx_hdmi_stopping && (fj_hdmi_audio_gain(&hstx_aud) == 0 || hstx_hdmi_frame - hstx_hdmi_stop_frame > 3)) {
+        hstx_hdmi_stopping = false;
+        hstx_need_restart = true;
+      }
+      // Once a frame: the reader of the samples against where the I2S DMA reads
+      if (hstx_hdmi == 1 && hstx_audio_dma >= 0)
+        fj_hdmi_audio_follow(&hstx_aud, ((dma_hw->ch[hstx_audio_dma].read_addr - (uintptr_t)hstx_audio_ring) >> 2) & (hstx_audio_words - 1), 128, 32, 512);
+    }
+    // The line being sent: above the picture one entry a line; in the ring two a line (the sync
+    // block, the pixels; the entry after the last is the jump back); below, one a line
+    int32_t l;
+    if (region == 0) l = (int32_t)((ra - (uintptr_t)hstx_list) >> 4) - 1;
+    else if (region == 1) {
+      // (hstx_pass and e are those of the last interrupt if the ring went round since: the
+      // pass is counted below; e < hstx_last_e means a new time round)
+      const uint32_t pass = hstx_last_region == 1 && e < hstx_last_e ? hstx_pass + 1 : hstx_pass;
+      const uint32_t k = e ? (e - 1 > 31 ? 31 : e - 1) : 0;
+      l = (int32_t)(hstx_active_start + 2 * HSTX_RING_LINES * pass + (e ? k / 2 : 0)) - (e ? 0 : 1);
+    }
+    else {
+      l = 620 + (int32_t)((ra - hstx_below_addr) >> 4) - 1;
+      if (l > HSTX_HDMI_LINES - 1) l = HSTX_HDMI_LINES - 1;
+    }
+    hstx_hdmi_line(l);
+  }
+#endif
   if (region == 0 && hstx_last_region != 0) {
     // The list went back to the start: a new frame
     hstx_frame_base += lines;
@@ -337,8 +430,19 @@ static void hstx_build(const hstx_timing_t *t) {
   uint32_t *e = hstx_list;
   // The blanking above the picture; the line before its last raises the interrupt (the first
   // lines are filled then, a line before they go out)
+#if FJ_HDMI_AUDIO
+  // With the sound in the HDMI signal: the blocks of the builder, and an interrupt at least every
+  // second line in the blanking too (the blocks are made in it)
+  const bool hdmi = hstx_hdmi != 0;
+#else
+  const bool hdmi = false;
+#endif
   for (uint32_t v = 0; v < activeStart; ++v) {
-    *e++ = v + 2 == activeStart ? ctrl : quiet; *e++ = fifo; *e++ = HSTX_VBLANK_WORDS;
+    *e++ = v + 2 == activeStart || (hdmi && (v & 1)) ? ctrl : quiet; *e++ = fifo;
+#if FJ_HDMI_AUDIO
+    if (hdmi) { *e++ = FJ_HDMI_BLANK_WORDS; *e++ = (uintptr_t)hstx_blocks[v & 3]; continue; }
+#endif
+    *e++ = HSTX_VBLANK_WORDS;
     *e++ = (uintptr_t)(v < t->vSync ? hstx_vblank_vsync : hstx_vblank);
   }
   // The ring: the sync words, then the pixels (black until the renderer gives them), twice; the
@@ -346,7 +450,11 @@ static void hstx_build(const hstx_timing_t *t) {
   hstx_ring = e;
   hstx_ring_addr = (uintptr_t)e;
   for (uint32_t a = 0; a < 2 * HSTX_RING_LINES; ++a) {
-    *e++ = quiet; *e++ = fifo; *e++ = HSTX_ACTIVE_WORDS; *e++ = (uintptr_t)hstx_active;
+#if FJ_HDMI_AUDIO
+    if (hdmi) { *e++ = quiet; *e++ = fifo; *e++ = FJ_HDMI_ACTIVE_WORDS; *e++ = (uintptr_t)hstx_blocks[a & 3]; }
+    else
+#endif
+    { *e++ = quiet; *e++ = fifo; *e++ = HSTX_ACTIVE_WORDS; *e++ = (uintptr_t)hstx_active; }
     *e++ = hstx_px_ctrl[HSTX_LINE_SOLID][a & 1]; *e++ = fifo; *e++ = t->hActive / 2; *e++ = (uintptr_t)hstx_black;
   }
   *e++ = jump | DMA_CH0_CTRL_TRIG_IRQ_QUIET_BITS;
@@ -355,6 +463,9 @@ static void hstx_build(const hstx_timing_t *t) {
   hstx_ring_next = hstx_ring_addr;
   // The blanking below the picture
   for (uint32_t v = 0; v < t->vFront; ++v) {
+#if FJ_HDMI_AUDIO
+    if (hdmi) { *e++ = (v & 1) ? ctrl : quiet; *e++ = fifo; *e++ = FJ_HDMI_BLANK_WORDS; *e++ = (uintptr_t)hstx_blocks[v < 4 ? v : 4]; continue; }
+#endif
     *e++ = quiet; *e++ = fifo; *e++ = HSTX_VBLANK_WORDS; *e++ = (uintptr_t)hstx_vblank;
   }
   // The last entry starts the list again, with the interrupt for the end of the frame
@@ -392,6 +503,28 @@ uint32_t hstx_check(uint32_t *fifoStat) {
 
 static void hstx_halt() {
   if (!hstx_running) return;
+#if FJ_HDMI_AUDIO
+  // The list ends by itself after the last line of this frame: its last entry sends the list
+  // channel to an entry that starts nothing. An abort could cut a block of the HDMI sound between
+  // a RAW command and its words, and the expander would then take the next start's words as
+  // that command's data (the picture runs too fast and is started again and again).
+  {
+    static uint32_t stopEntry[4] __attribute__((aligned(16)));
+    stopEntry[0] = 0; stopEntry[1] = (uintptr_t)&hstx_fifo_hw->fifo; stopEntry[2] = 0; stopEntry[3] = 0;
+    hstx_list_start = (uintptr_t)stopEntry;
+    absolute_time_t until = make_timeout_time_ms(100);
+    while ((dma_channel_is_busy(hstx_dma_list) || dma_channel_is_busy(hstx_dma_data) ||
+            dma_hw->ch[hstx_dma_list].read_addr != (uintptr_t)(stopEntry + 4)) && !time_reached(until)) tight_loop_contents();
+    while (!(hstx_fifo_hw->stat & HSTX_FIFO_STAT_EMPTY_BITS) && !time_reached(until)) tight_loop_contents();
+    busy_wait_us(100);
+    hstx_ctrl_hw->csr = 0;
+    dma_channel_abort(hstx_dma_list);
+    dma_channel_abort(hstx_dma_data);
+    dma_hw->intr = 1u << hstx_dma_data;
+    hstx_running = false;
+    return;
+  }
+#endif
   hstx_stop = true;
   absolute_time_t until = make_timeout_time_ms(100);
   while (!hstx_stopped && !time_reached(until)) tight_loop_contents();
@@ -417,6 +550,28 @@ void hstx_start(hstx_mode_t mode) {
   hstx_frame_t = 0;
   hstx_prev_frame_us = 0;
   hstx_need_restart = false;
+#if FJ_HDMI_AUDIO
+  hstx_hdmi_stopping = false;
+  // Only at 576p50 (the builder knows its timing alone)
+  hstx_hdmi = mode == HSTX_MODE_720x576x50 ? hstx_hdmi_want : 0;
+  if (hstx_hdmi) {
+    hstx_audio_ring = fruitJamAudioRing(&hstx_audio_words, &hstx_audio_dma);
+    fj_hdmi_audio_init(&hstx_aud, 0, hstx_audio_ring, hstx_audio_words);
+    static const uint8_t sources[6] = { 0, FJ_HDMI_FROM_RING, FJ_HDMI_SILENCE, FJ_HDMI_TONE, FJ_HDMI_AVI_ONLY, FJ_HDMI_SILENCE };
+    hstx_aud.source = sources[hstx_hdmi];
+    hstx_aud.toneKhz = (uint8_t)hstx_hdmi_tone_khz;
+    // The sound stays silent while the sink locks to the new signal (the capture card here takes
+    // about 0.9 s), then fades in over 10 ms: no step when it starts to play (see the interrupt)
+    if (hstx_hdmi == 1) hstx_aud.gain = 0;
+    if (hstx_hdmi == 1 && hstx_audio_dma >= 0)
+      fj_hdmi_audio_follow(&hstx_aud, ((dma_hw->ch[hstx_audio_dma].read_addr - (uintptr_t)hstx_audio_ring) >> 2) & (hstx_audio_words - 1), 128, 32, 512);
+    // Lines 0 to 3 (the vsync) and 624 before the interrupt takes over at line 4
+    for (uint32_t i = 0; i < 4; ++i) fj_hdmi_audio_null(&hstx_aud, hstx_blocks[i], FJ_HDMI_LINE_VSYNC);
+    fj_hdmi_audio_null(&hstx_aud, hstx_blocks[4], FJ_HDMI_LINE_BLANK);
+    hstx_hdmi_built = 4;
+    hstx_hdmi_frame = 0;
+  }
+#endif
   hstx_build(t);
   hstx_sent = 0;
   hstx_filled = 0;
@@ -475,3 +630,30 @@ void __not_in_flash_func(hstx_line_repeat)(uint32_t n) {
   e[0] = p[0]; e[3] = p[3];
   e[8] = p[8]; e[11] = p[11];
 }
+
+#if FJ_HDMI_AUDIO
+// The sound in the HDMI signal: 0 off, 1 on, 2-5 the steps of the bring-up (see above). The output
+// is started again at the end of the frame with it (by the renderer, as after a lost sync)
+void hstx_hdmi_audio_set(uint32_t mode) {
+  if (mode > 5) return;
+  hstx_hdmi_want = mode;
+  if (hstx_running && hstx_hdmi == 1 && mode != 1) {
+    // The sound fades out first (10 ms), so the sink is not left holding the last sample
+    hstx_hdmi_stop_frame = hstx_hdmi_frame;
+    fj_hdmi_audio_fade(&hstx_aud, 0);
+    hstx_hdmi_stopping = true;
+  }
+  else hstx_need_restart = true;
+}
+
+uint32_t hstx_hdmi_audio_get(void) { return hstx_hdmi_want; }
+
+void hstx_hdmi_audio_tone(uint32_t khz) { if (khz >= 1 && khz <= 23) hstx_hdmi_tone_khz = khz; }
+
+void hstx_hdmi_audio_stats(uint32_t *running, uint32_t *lines, uint32_t *late, uint32_t *resets) {
+  *running = hstx_hdmi;
+  *lines = hstx_hdmi_lines;
+  *late = hstx_hdmi_late;
+  *resets = hstx_aud.resets;
+}
+#endif

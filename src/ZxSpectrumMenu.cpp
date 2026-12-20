@@ -27,6 +27,11 @@
 const char* zx_menu_sound_out_name();
 void zx_menu_sound_out_next();
 #endif
+#ifdef ZX_MENU_HDMI_AUDIO
+// From the board (FruitJamControl.cpp): the sound in the HDMI signal
+const char* zx_menu_hdmi_audio_name();
+void zx_menu_hdmi_audio_next();
+#endif
 
 #ifdef DEBUG_ZX_MENU
 #define DBG_PRINTF(...) printf(__VA_ARGS__)
@@ -520,6 +525,9 @@ ZxSpectrumMenu::ZxSpectrumMenu(
 #ifdef ZX_MENU_SOUND_OUT
   _audioOptions.addOption(_soundOutOp.addQuickKey(getQuickKey(audioQuickKeyIndex++)));
 #endif
+#ifdef ZX_MENU_HDMI_AUDIO
+  _audioOptions.addOption(_hdmiAudioOp.addQuickKey(getQuickKey(audioQuickKeyIndex++)));
+#endif
   _audioOptions.enableQuickKeys();
 #ifdef ZX_MENU_SOUND_OUT
   // The board gives the name of the choice and goes to the next one (and keeps it)
@@ -529,6 +537,17 @@ ZxSpectrumMenu::ZxSpectrumMenu(
   });
   _soundOutOp.toggle([=]() {
     zx_menu_sound_out_next();
+    _audioOptions.repaint();
+  });
+#endif
+#ifdef ZX_MENU_HDMI_AUDIO
+  // Turned on, it asks for a key within 10 s, or goes back to off (the board does that)
+  _hdmiAudioOp.onPaint([=](PicoPen *pen){
+    pen->clear();
+    pen->printAtF(0, 0, false,"%-*s[ %-*s]", _wizCol1Width, "HDMI sound", _wizCol2Width, zx_menu_hdmi_audio_name());
+  });
+  _hdmiAudioOp.toggle([=]() {
+    zx_menu_hdmi_audio_next();
     _audioOptions.repaint();
   });
 #endif

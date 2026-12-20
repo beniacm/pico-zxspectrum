@@ -138,6 +138,16 @@
 //
 // The picture is standard, with the ULAplus palette as it was, until a register that is here is
 // written. From then until the next reset the colours are the ones of the Next palette.
+//
+// With ZX_SPECTRUM_NEXT (the Jam tier, see ZxNextConfig.h) more is here:
+//   - the palettes of the sprites (0x43 bits 6-4 010 and 110) and of the tilemap (011 and 111),
+//     and bit 3 of 0x43, the sprite palette that is shown. After a reset colour n of them is
+//     RRRGGGBB n, as for Layer 2.
+//   - writeNextRegAt and readNextRegAt for a register given by its number (for the NEXTREG
+//     instruction, which does not change port 0x243B).
+//   - no colour handlers are called: the line function of ZxNext.h reads the palettes itself.
+
+#include "ZxNextConfig.h"
 
 #define ZX_SPECTRUM_NEXT_REG_SELECT_PORT 0x243B
 #define ZX_SPECTRUM_NEXT_REG_DATA_PORT 0x253B
@@ -230,6 +240,16 @@ class ZxSpectrumNextReg : public ZxSpectrumUlaPlus {
   volatile uint32_t _l2Clip;    // and this
   uint16_t _ula[2][256];        // The first and the second ULA palette
   uint16_t _layer2[2][256];     // The first and the second Layer 2 palette
+#if ZX_SPECTRUM_NEXT
+  uint16_t _sprite[2][256];     // The first and the second sprite palette
+  uint16_t _tile[2][256];       // The first and the second tilemap palette
+#if ZX_NEXT_OUT_RGB565
+  uint16_t _sprite565[2][256];  // The sprite palettes as RGB565 (see ZX_NEXT_OUT_RGB565)
+#endif
+  volatile uint32_t _l2Version; // One more after each change of a Layer 2 palette (for a renderer's table)
+  volatile uint32_t _ulaVersion; // and of a ULA palette
+  volatile uint32_t _otherVersion; // and of a sprite or tilemap palette
+#endif
   zx_spectrum_next_colour_t _nextColourHandler;
 
   // The lowest blue bit of a colour of 8 bits is the OR of the other two
@@ -243,17 +263,27 @@ class ZxSpectrumNextReg : public ZxSpectrumUlaPlus {
   // The palettes of the sprites and the tilemap, which are not here, can be selected too
   inline bool ulaPaletteSelected() { return (_paletteControl & 0x30) == 0; }
   inline bool l2PaletteSelected() { return (_paletteControl & 0x30) == 0x10; }
+#if ZX_SPECTRUM_NEXT
+  // The sprite or tilemap palette that is selected for writing
+  inline uint16_t* otherPalette() { return (_paletteControl & 0x10) ? _tile[writePalette()] : _sprite[writePalette()]; }
+#endif
 
   // The transparent colour of the ULA is given as the fallback colour, which is what is behind the
   // ULA when there is no Layer 2. The renderer sees from the flag that it is transparent.
   // What the ports use is always inlined, so that it is in RAM with the function that handles the ports
   inline __attribute__((always_inline)) void show(uint32_t i) {
+#if ZX_SPECTRUM_NEXT
+    return;
+#endif
     const uint32_t rgb = ZX_SPECTRUM_NEXT_RGB(_ula[shownPalette()][i]);
     _nextColourHandler(i, (rgb >> 1) == _transparent ? rgb9(_fallback) | ZX_SPECTRUM_NEXT_COLOUR_TRANSPARENT : rgb);
   }
 
   // A colour of Layer 2 with its flags. A transparent colour has no priority.
   inline __attribute__((always_inline)) void showL2(uint32_t i) {
+#if ZX_SPECTRUM_NEXT
+    return;
+#endif
     const uint32_t c = _layer2[shownL2Palette()][i];
     const uint32_t rgb = ZX_SPECTRUM_NEXT_RGB(c);
     _nextColourHandler(ZX_SPECTRUM_NEXT_LAYER2_COLOURS + i, rgb |
@@ -262,12 +292,19 @@ class ZxSpectrumNextReg : public ZxSpectrumUlaPlus {
 
   // All colours, not inlined as it is long: in RAM with the function that handles the ports
   void __attribute__((noinline)) __not_in_flash_func(showAll)() {
+#if ZX_SPECTRUM_NEXT
+    return;
+#endif
     for (uint32_t i = 0; i < 256; ++i) show(i);
     _nextColourHandler(ZX_SPECTRUM_NEXT_FALLBACK, rgb9(_fallback) | (_fallback == _transparent ? ZX_SPECTRUM_NEXT_COLOUR_TRANSPARENT : 0));
     for (uint32_t i = 0; i < 256; ++i) showL2(i);
   }
 
   inline __attribute__((always_inline)) void setColour(uint32_t palette, uint32_t i, uint32_t rgb) {
+#if ZX_SPECTRUM_NEXT
+    // Only a new colour makes the tables of the line function old
+    if (_ula[palette][i] != rgb) _ulaVersion = _ulaVersion + 1;
+#endif
     _ula[palette][i] = rgb;
     if ((_video & ZX_SPECTRUM_VIDEO_NEXT) && palette == shownPalette()) show(i);
   }
@@ -276,9 +313,21 @@ class ZxSpectrumNextReg : public ZxSpectrumUlaPlus {
   void __attribute__((noinline)) __not_in_flash_func(writeColour)(uint32_t rgb) {
     if (ulaPaletteSelected()) setColour(writePalette(), _paletteIndex, rgb);
     else if (l2PaletteSelected()) {
+#if ZX_SPECTRUM_NEXT
+      if (_layer2[writePalette()][_paletteIndex] != rgb) _l2Version = _l2Version + 1;
+#endif
       _layer2[writePalette()][_paletteIndex] = rgb;
       if ((_video & ZX_SPECTRUM_VIDEO_NEXT) && writePalette() == shownL2Palette()) showL2(_paletteIndex);
     }
+#if ZX_SPECTRUM_NEXT
+    else {
+      if (otherPalette()[_paletteIndex] != rgb) _otherVersion = _otherVersion + 1;
+      otherPalette()[_paletteIndex] = rgb;
+#if ZX_NEXT_OUT_RGB565
+      if (!(_paletteControl & 0x10)) _sprite565[writePalette()][_paletteIndex] = zxNextRgb565(rgb);
+#endif
+    }
+#endif
     if (!(_paletteControl & 0x80)) ++_paletteIndex;
   }
 
@@ -286,7 +335,11 @@ class ZxSpectrumNextReg : public ZxSpectrumUlaPlus {
   inline uint32_t readColour() {
     if (ulaPaletteSelected()) return _ula[writePalette()][_paletteIndex];
     if (l2PaletteSelected()) return _layer2[writePalette()][_paletteIndex];
+#if ZX_SPECTRUM_NEXT
+    return otherPalette()[_paletteIndex];
+#else
     return 0;
+#endif
   }
 
   // Layer 2 is shown when it is on and is 256x192, the other sizes of register 0x70 are not here
@@ -360,7 +413,18 @@ class ZxSpectrumNextReg : public ZxSpectrumUlaPlus {
     for (uint32_t i = 0; i < 256; ++i) {
       _ula[0][i] = _ula[1][i] = rgb9(colours[i & 15]);
       _layer2[0][i] = _layer2[1][i] = rgb9(i);
+#if ZX_SPECTRUM_NEXT
+      _sprite[0][i] = _sprite[1][i] = _tile[0][i] = _tile[1][i] = rgb9(i);
+#if ZX_NEXT_OUT_RGB565
+      _sprite565[0][i] = _sprite565[1][i] = zxNextRgb565(rgb9(i));
+#endif
+#endif
     }
+#if ZX_SPECTRUM_NEXT
+    _l2Version = _l2Version + 1;
+    _ulaVersion = _ulaVersion + 1;
+    _otherVersion = _otherVersion + 1;
+#endif
     updateLayers();
   }
 
@@ -368,6 +432,11 @@ public:
   ZxSpectrumNextReg() :
     _nextColourHandler(0)
   {
+#if ZX_SPECTRUM_NEXT
+    _l2Version = 0;
+    _ulaVersion = 0;
+    _otherVersion = 0;
+#endif
     resetNext();
   }
 
@@ -398,11 +467,13 @@ public:
     return nextPresent() ? _select : 0xFF;
   }
 
-  inline __attribute__((always_inline)) void writeNextReg(uint8_t v) {
+  inline __attribute__((always_inline)) void writeNextReg(uint8_t v) { writeNextRegAt(_select, v); }
+
+  inline __attribute__((always_inline)) void writeNextRegAt(uint32_t reg, uint8_t v) {
     if (!nextPresent()) return;
     // No colour was shown yet if this is the first write
     bool all = !(_video & ZX_SPECTRUM_VIDEO_NEXT);
-    switch (_select) {
+    switch (reg) {
       case 0x12: _l2Bank = v & 0x7f; break;
       case 0x13: _l2Shadow = v & 0x7f; break;
       case 0x14: _transparent = v; all = true; break;
@@ -427,7 +498,11 @@ public:
       case 0x42: setNextVideo(0, 0xff, v); break;
       case 0x43:
         if ((v ^ _paletteControl) & 0x06) all = true;
+#if ZX_SPECTRUM_NEXT
+        _paletteControl = v & 0xFE;
+#else
         _paletteControl = v & 0xF6;
+#endif
         videoFlag(ZX_SPECTRUM_VIDEO_ULANEXT, v & 0x01);
         _paletteSecond = false;
         break;
@@ -454,10 +529,12 @@ public:
     updateLayers();
   }
 
-  inline __attribute__((always_inline)) uint8_t readNextReg() {
+  inline __attribute__((always_inline)) uint8_t readNextReg() { return readNextRegAt(_select); }
+
+  inline __attribute__((always_inline)) uint8_t readNextRegAt(uint32_t reg) {
     if (!nextPresent()) return 0xFF;
     const uint32_t video = _video;
-    switch (_select) {
+    switch (reg) {
       case 0x00: return 0x08;
       case 0x01: return 0x32;
       case 0x0E: return 0x03;
@@ -533,4 +610,28 @@ public:
   inline uint32_t nextColour(uint32_t palette, uint32_t i) { return _ula[palette & 1][i & 255]; }
   // and of one of the two Layer 2 palettes
   inline uint32_t layer2Colour(uint32_t palette, uint32_t i) { return _layer2[palette & 1][i & 255]; }
+#if ZX_SPECTRUM_NEXT
+  // The palettes that are shown, for the line function
+  inline const uint16_t* ulaShown() { return _ula[shownPalette()]; }
+  inline const uint16_t* layer2Shown() { return _layer2[shownL2Palette()]; }
+#if ZX_SPECTRUM_NEXT
+  inline uint32_t l2Version() { return _l2Version; }
+  inline uint32_t ulaVersion() { return _ulaVersion; }
+  inline uint32_t otherVersion() { return _otherVersion; }
+#endif
+  inline const uint16_t* spriteShown() { return _sprite[(_paletteControl >> 3) & 1]; }
+#if ZX_NEXT_OUT_RGB565
+  inline const uint16_t* sprite565Shown() { return _sprite565[(_paletteControl >> 3) & 1]; }
+#endif
+  inline const uint16_t* tileShown(bool second) { return _tile[second ? 1 : 0]; }
+  inline uint8_t transparentColour() { return _transparent; }
+  inline uint8_t fallbackColour() { return _fallback; }
+  inline uint8_t priorities() { return _priorities; }
+  inline uint8_t l2Control() { return _l2Control; }
+  inline bool l2On() { return _l2On; }
+  inline uint8_t l2Bank() { return _l2Bank; }
+  inline uint8_t paletteIndex() { return _paletteIndex; }
+  // The colour RRRGGGBB of 8 bits as RRRGGGBBB
+  static inline uint32_t rgb9of(uint32_t rgb) { return rgb9(rgb); }
+#endif
 };

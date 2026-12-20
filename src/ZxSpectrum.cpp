@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 fruit-bat
+#if ZX_SPECTRUM_NEXT
+// The one copy of the 128K ROMs in the Jam tier (see ZxSpectrum.h)
+#define ZX_SPECTRUM_ROMS_HERE
+#endif
 #include "ZxSpectrum.h"
 #include "basic.h"
 #ifdef ZX_SPECTRUM_EXTRA_ROMS
@@ -15,8 +19,21 @@ static const ZxSpectrumExtraRom* const zx_spectrum_extra_roms = 0;
 #include <pico/stdlib.h>
 #include "SizingOutputStream.h"
 
+#if ZX_SPECTRUM_NEXT
+extern const unsigned char* const zx_next_128k_rom_1 = zx_128k_rom_1;
+extern const unsigned char* const zx_next_128k_rom_2 = zx_128k_rom_2;
+#endif
+
 #ifndef ZX_SPECTRUM_INT_SRC 
 #define ZX_SPECTRUM_INT_SRC SyncToCpu
+#endif
+
+#if ZX_SPECTRUM_RAM_FROM_PLATFORM && !ZX_NEXT_RAM_PAGES
+// The RAM of the 128K in the RAM of the Pico, unless the board has its own zx_spectrum_ram_bank
+static uint8_t zx_spectrum_ram[ZX_SPECTRUM_RAM_BANKS][ZX_SPECTRUM_RAM_BANK_SIZE];
+uint8_t* __attribute__((weak)) __not_in_flash_func(zx_spectrum_ram_bank)(uint32_t bank) {
+  return zx_spectrum_ram[bank & (ZX_SPECTRUM_RAM_BANKS - 1)];
+}
 #endif
 
 ZxSpectrum::ZxSpectrum(
@@ -53,7 +70,18 @@ ZxSpectrum::ZxSpectrum(
   _speed(0),
   _speedFrac(0),
   _nextReg08(0x10)
+#if ZX_SPECTRUM_NEXT
+  , _lineHandler(0),
+  _lineContext(0),
+  _log(0),
+  _files(0),
+  _tapeTrapOn(false),
+  _nexRun(false)
+#endif
 { 
+#if ZX_SPECTRUM_RAM_FROM_PLATFORM && !ZX_NEXT_RAM_PAGES
+  _RAM = (uint8_t (*)[ZX_SPECTRUM_RAM_BANK_SIZE])zx_spectrum_ram_bank(0);
+#endif
   // Initialise to the null audio driver
   setAudioDriver(&_zx_spectrum_audio_drivers[zx_spectrum_audio_driver_null_index]);
   z80Power(true);
@@ -66,6 +94,9 @@ ZxSpectrum::ZxSpectrum(
   _Z80.in = readIO;
   _Z80.out = writeIO;
   _Z80.inta = readInt;
+#if ZX_SPECTRUM_NEXT
+  nextInit();
+#endif
   reset(ZxSpectrum128k);
 }
 
@@ -108,7 +139,12 @@ void ZxSpectrum::transmute(ZxSpectrumType type) {
       _portMem = 0;
       break;
   }
+#if ZX_NEXT_RAM_PAGES
+  _mmu.reset(0, rom(_portMem), _portMem);
+#else
   _mmu.reset((uint8_t*)_RAM, rom(_portMem), _portMem);
+#endif
+  ZX_NEXT_PAGED();
   // Port 0x123B is 0, as the memory map is: Layer 2 is off
   _nextReg.layer2On(false);
   tapeTrapUpdate();
@@ -143,6 +179,9 @@ void ZxSpectrum::reset(ZxSpectrumType type, int32_t extraRom)
 {
   _type = type;
   _extraRom = extraRom;
+#if ZX_SPECTRUM_NEXT
+  _nexRun = false;
+#endif
   z80Reset();
   _ta32 = 0;
   _te32 = 0;
@@ -154,7 +193,13 @@ void ZxSpectrum::reset(ZxSpectrumType type, int32_t extraRom)
   transmute(type);
   _ear = false;
   _pulseChain.reset();
+#if ZX_NEXT_RAM_PAGES
+  for (uint32_t i = 0; i < 16; ++i) if (_mmu.page(i)) memset(_mmu.page(i), 0, 0x2000);
+#elif ZX_SPECTRUM_RAM_FROM_PLATFORM
+  for (uint32_t i = 0; i < ZX_SPECTRUM_RAM_BANKS; ++i) memset(memPtr(i), 0, ZX_SPECTRUM_RAM_BANK_SIZE);
+#else
   memset(_RAM, 0, sizeof(_RAM));
+#endif
   _port254 = 0x20;  //0x30;
   _ay.reset();
   _nextReg.reset();
@@ -166,6 +211,10 @@ void ZxSpectrum::reset(ZxSpectrumType type, int32_t extraRom)
   _slc = 0;
   _fc = 0;
   _fcf = 0;
+#if ZX_SPECTRUM_NEXT
+  // The beeper filter as the steps up to now have left it (nextSteps waits with it)
+  nextBeeperFlush();
+#endif
   _bzf = 0;
   _buzzer = 0;
   _tapeWaitSp = 0;
@@ -173,6 +222,9 @@ void ZxSpectrum::reset(ZxSpectrumType type, int32_t extraRom)
   _speedFrac = 0;
   // As after a hard reset of the Next: the internal speaker on
   _nextReg08 = 0x10;
+#if ZX_SPECTRUM_NEXT
+  nextReset();
+#endif
 }
 
 // 0 - Z80 unmoderated
@@ -252,7 +304,12 @@ int32_t ZxSpectrum::writeZ80MemV2(OutputStream *os) {
 }
 
 int32_t ZxSpectrum::writeZ80MemV2(OutputStream *os, const uint8_t b, const uint8_t p) {
-  uint8_t *blk = (uint8_t *)&_RAM[p];
+#if ZX_NEXT_RAM_PAGES
+  uint8_t *blk = _mmu.page(p << 1);
+  _bankHi = _mmu.page((p << 1) + 1);
+#else
+  uint8_t *blk = memPtr(p);
+#endif
   SizingOutputStream sos;
   int32_t r = writeZ80MemV2(&sos, blk);
   if (r < 0) return r;
@@ -269,7 +326,7 @@ int32_t ZxSpectrum::writeZ80MemV2(OutputStream *os, uint8_t *blk) {
   int32_t l = -1;
   int32_t c = 0;
   for (uint32_t i = 0; i < 0x4000; ++i) {
-    int32_t b = blk[i];
+    int32_t b = ZX_BANK_BYTE(blk, i);
     if (b == l) {
       c++;
       if (c == 0xff || i == 0x3fff || l == 0xed) {
@@ -649,12 +706,14 @@ int32_t ZxSpectrum::loadZ80HeaderV2(InputStream *is, ZxSpectrumType *type) {
   if (has7ffd()) {
     _portMem = buf[35-32];
     _mmu.write7ffd(_portMem, rom(_portMem));
+    ZX_NEXT_PAGED();
     // Port 0x1FFD after port 0x7FFD, as it needs the RAM bank of port 0x7FFD.
     // 255 is a file without it, see writeZ80HeaderV3. A value with bits 0 to 2 at 0 is left out too:
     // other programs write 0 here for a 128K. Otherwise the port is switched on, as it was in use.
     if (hl > 86-32 && buf[86-32] != 255 && (buf[86-32] & 7) && _nextReg.nextPresent()) {
       _portEnable |= ZX_SPECTRUM_PORT_ENABLE_1FFD;
       _mmu.write1ffd(buf[86-32], _portMem);
+      ZX_NEXT_PAGED();
     }
   }
   for (int32_t i = 0; i < 16; ++i) {
@@ -735,9 +794,17 @@ int32_t ZxSpectrum::loadZ80MemBlock(InputStream *is, const ZxSpectrumType type) 
       return -2;
   }
   
+#if ZX_NEXT_RAM_PAGES
+  uint8_t *m = _mmu.page(p << 1);
+  _bankHi = _mmu.page((p << 1) + 1);
+  if (l == 0xffff) {
+    int32_t r = is->read(m, 0x2000);
+    if (r == 0x2000) r += is->read(_bankHi, 0x2000);
+#else
   uint8_t *m = (uint8_t *)&_RAM[p];
   if (l == 0xffff) {
     int32_t r = is->read(m, 1<<14);
+#endif
     if (r < 1<<14) {
       DBG_SPEC("Failed to read uncompressed data for Z80 V2 block %ld\n", b);
       return -2;
@@ -760,12 +827,13 @@ int32_t ZxSpectrum::loadZ80MemBlock(InputStream *is, const ZxSpectrumType type) 
           const uint32_t d = wd & 0xff;
           const uint32_t e = i + ((wd >> 8) & 0xff);
           const uint32_t f = e > 0x4000 ? 0x4000 : e;
-          while (i < f) m[i++] = d;
+          while (i < f) { ZX_BANK_BYTE(m, i) = d; ++i; }
           wf = 0;
         }
       }
       if (wf & 0x8) {
-        m[i++] = wd >> 24;
+        ZX_BANK_BYTE(m, i) = wd >> 24;
+        ++i;
       }
     }
     DBG_SPEC("read %ld compressed block bytes %ld under-run\n", i, s);
@@ -868,16 +936,48 @@ void ZxSpectrum::loadTzx(InputStream *inputStream) {
 
 // ---- The tape routines of the ROM, done at once (see ZxSpectrumTape.h)
 
+// In the Next tier the MMU registers call it for every change of a slot, so it is in the RAM there
+#if ZX_SPECTRUM_NEXT
+void __not_in_flash_func(ZxSpectrum::tapeTrapUpdate)() {
+#else
 void ZxSpectrum::tapeTrapUpdate() {
+#endif
   // The ROM that has the tape routines: the one of a machine with one ROM, the 48 BASIC ROM of the 128K
   const uint8_t* tapeRom = _romFixed ? _romFixed : zx_128k_rom_2;
+#if ZX_SPECTRUM_NEXT
+  // Not while a .nex runs: the trap needs the opcode fetch through a function, which turns off
+  // the fast run of the Z80 (nextStretch and the asm loop). Before the one copy of the ROMs (see
+  // ZxSpectrum.h) the trap never matched there; with it, the many .nex that keep the 48 BASIC ROM
+  // in the slot from 0x0000 ran slower (R-Type: the cap fell to 6 MHz, 8,500 early lines in 15 s
+  // against 600). A .nex does not load from tape through the ROM.
+  const bool trap = _tapeTraps && !_nexRun && _mmu.slot0Rom() == tapeRom;
+  _tapeTrapOn = trap;
+  // The esxDOS calls only while the divMMC maps in (register 0x0A bit 4): the other opcodes are
+  // fetched as before, without the cost of the test
+  if (_files && (_nr[0x0A] & 0x10)) {
+    _Z80.fetch_opcode = fetchNext;
+    _Z80.hook = hookTrap;
+    nextPaceFetch();   // (it stays fetchNext: the window of the plain fetch, none)
+    return;
+  }
+#endif
+#if ZX_SPECTRUM_NEXT
+  if (trap) {
+#else
   if (_tapeTraps && _mmu.slot0Rom() == tapeRom) {
+#endif
     _Z80.fetch_opcode = fetchTrap;
     _Z80.hook = hookTrap;
+#if ZX_SPECTRUM_NEXT
+    nextPaceFetch();   // (it stays fetchTrap: the window of the plain fetch, none)
+#endif
   }
   else {
     _Z80.fetch_opcode = readByte;
     _Z80.hook = 0;
+#if ZX_SPECTRUM_NEXT
+    nextPaceFetch();
+#endif
   }
 }
 
@@ -929,6 +1029,14 @@ void ZxSpectrum::tapeReturn(const ZxSpectrumTapeRegs& r) {
 // The trap opcode was fetched: at the start of a tape routine (from fetchTrap), or LD H,H from memory
 uint8_t ZxSpectrum::hookTrap(void * context, uint16_t address) {
   ZxSpectrum* z = (ZxSpectrum*)context;
+#if ZX_SPECTRUM_NEXT
+  // RST 8: an esxDOS call when it is one that is done, otherwise the ROM's code at 0x0008
+  if (address == 0x0008 && z->_files && z->esxCall()) return Z80_HOOK;
+  if (z->_files && !z->_tapeTrapOn) {
+    const uint8_t op = z->readByte(address);
+    return op == Z80_HOOK ? 0x40 : op;
+  }
+#endif
   if (!z->_tapeInTrap) {
     z->_tapeInTrap = true;
     const bool done = address == ZX_SPECTRUM_TAPE_SA_BYTES ? z->saveTrap() : address == ZX_SPECTRUM_TAPE_LD_BYTES ? z->loadTrap() : false;
@@ -1154,11 +1262,20 @@ void __not_in_flash_func(ZxSpectrum::stepScanline)(const uint32_t c) {
 template<bool turbo> inline __attribute__((always_inline)) uint32_t ZxSpectrum::stepBody()
 {
   // c is in T-states at 3.5 MHz, which the time of the sound, the tape and the frame is counted in
+#if ZX_SPECTRUM_NEXT
+  const uint32_t c = z80StepNext(16);
+#else
   const uint32_t c = turbo ? speedTime(z80StepTurbo(16 << _speed)) : z80Step(16);
+#endif
   uint32_t vA, vB, vC;
   if (_moderate) {
     const uint32_t t32 = MUL32(c, _moderate);
+#if ZX_SPECTRUM_NEXT
+    // Stepped when the sound is taken or the AY is written (the same as each step, see stepLater)
+    _ay.stepLater(t32);
+#else
     _ay.step(t32);
+#endif
     // Audio out
     _ta32 += t32;
     while(_ta32 >= u32pas) {
@@ -1200,7 +1317,11 @@ template<bool turbo> inline __attribute__((always_inline)) uint32_t ZxSpectrum::
     _tu32 = tu32;     
     if (tud) _ay.step(tud);
   }
+#if ZX_SPECTRUM_NEXT
+  stepScanlineNext(c);
+#else
   stepScanline(c);
+#endif
   _pulseChain.advance(c, &_ear);
   return c;
 }
@@ -1209,11 +1330,20 @@ template<bool turbo> inline __attribute__((always_inline)) uint32_t ZxSpectrum::
 template<bool turbo> inline __attribute__((always_inline)) uint32_t ZxSpectrum::stepBody()
 {
   // c is in T-states at 3.5 MHz, which the time of the sound, the tape and the frame is counted in
+#if ZX_SPECTRUM_NEXT
+  const uint32_t c = z80StepNext(32);
+#else
   const uint32_t c = turbo ? speedTime(z80StepTurbo(32 << _speed)) : z80Step(32);
+#endif
   uint32_t vA, vB, vC;
   if (_moderate) {
     const uint32_t t32 = MUL32(c, _moderate);
+#if ZX_SPECTRUM_NEXT
+    // Stepped when the sound is taken or the AY is written (the same as each step, see stepLater)
+    _ay.stepLater(t32);
+#else
     _ay.step(t32);
+#endif
     // Audio out
     _ta32 += t32;
     while(_ta32 >= u32pas) {
@@ -1233,7 +1363,11 @@ template<bool turbo> inline __attribute__((always_inline)) uint32_t ZxSpectrum::
     _tu32 = tu32;     
     if (tud) _ay.step(tud);
   }
+#if ZX_SPECTRUM_NEXT
+  stepScanlineNext(c);
+#else
   stepScanline(c);
+#endif
   _pulseChain.advance(c, &_ear);
   return c;
 }
@@ -1246,6 +1380,15 @@ uint32_t __not_in_flash_func(ZxSpectrum::stepTurbo)() {
 }
 
 uint32_t __not_in_flash_func(ZxSpectrum::step)() {
+#if ZX_SPECTRUM_NEXT
+  // The speed is in z80StepNext. The steps up to the end of a line at once when nothing needs
+  // one step at a time from outside (nextSteps: the same steps, the same order of all they do)
+#if !defined(EAR_PIN) && !defined(ZX_NEXT_OLD_STEP)
+  if (_fastSteps && _moderate && !_pulseChain.playing() && _intSource == SyncToCpu) return nextSteps();
+#endif
+  return stepBody<false>();
+#else
   if (__builtin_expect(_speed != 0, 0)) return stepTurbo();
   return stepBody<false>();
+#endif
 }

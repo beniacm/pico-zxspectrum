@@ -22,6 +22,7 @@
 #include "ZxSpectrumSettings.h"
 #include "ZxSpectrumTapeFiles.h"
 #include "ZxSpectrumTape.h"
+#include "ZxNextConfig.h"
 
 class FatFsSpiInputStream;
 
@@ -97,6 +98,10 @@ private:
   PicoOption _muteOp;
   PicoOption _audioOutOp;
   PicoOption _volumeOp;
+#ifdef ZX_MENU_SOUND_OUT
+  // Boards with a speaker and a headphone socket: which of them sound
+  PicoOption _soundOutOp;
+#endif
 
   PicoSelect _reset;
   PicoOptionText _reset48kOp;
@@ -138,11 +143,22 @@ private:
 
   std::string _tapeName;
   std::string _snapName;
+#if ZX_SPECTRUM_NEXT
+  std::string _nexPending;      // A .nex chosen in the menu, loaded by loadPending()
+#endif
 
   PicoWin _devices;
   PicoSelect _tzxSelect;
   std::function<void(uint32_t option)> _tzxOption;
   std::function<void(const char *name)> _snapLoadedListener;
+#if ZX_SPECTRUM_NEXT
+  // The Next tier: the programs of the Next (.nex) in /zxspectrum/nex
+  FatFsFilePath _pathNex;
+  PicoQuickKeyAscii _kN;
+  PicoOption _nexOp;
+  PicoWizExplorer _chooseNex;
+  static bool isNex(const char* filename);
+#endif
    
   void ejectTape();
   
@@ -177,6 +193,19 @@ public:
   virtual void closeTape(InputStream* is);
   virtual bool insertTape(const char* name);
   virtual bool insertBuiltinTape(const ZxSpectrumBuiltinTape* tape);
+#if ZX_SPECTRUM_NEXT || defined(ZX_MENU_LOAD_FILE)
+  // A snapshot (.z80) loaded, or a tape (.tap, .tzx) put into the tape player, from a full path
+  // on the SD card, as when it is chosen in the menu. False if it cannot be opened. Only for the
+  // boards that use it (the control port of the Fruit Jam): the Pico 1 image stays as it was.
+  bool loadFile(const char* path);
+#endif
+#if ZX_SPECTRUM_NEXT
+  // The .nex chosen in the menu is loaded here, from the main loop of the board, not deep in the
+  // keys of the menu (that went past 4K of stack). True if there was one.
+  bool loadPending();
+  bool nexPending() const { return !_nexPending.empty(); }
+#endif
+  const char* tapeName() { return _tapeName.c_str(); }
   
   ZxSpectrumMenu(
     SdCardFatFsSpi* sdCard,

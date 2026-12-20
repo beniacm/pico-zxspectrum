@@ -13,7 +13,16 @@
 #define ZxSt7789LcdRenderAudioDefault NULL
 #endif
 
-#if defined(DVI_DEFAULT_SERIAL_CONFIG)
+#if defined(ZX_HSTX_DVI)
+// DVI through the HSTX of the RP2350 (Adafruit Fruit Jam) in the place of the DVI of PicoDVI
+#include "ZxHstxRenderLoop.h"
+#define ZxDviRenderLoopInit ZxHstxRenderLoopInit
+#define ZxDviRenderLoop ZxHstxRenderLoop
+#define ZxDviRenderLoopAudioDefault ZxHstxRenderLoopAudioDefault
+#ifndef DEFAULT_VIDEO_DRIVER
+#define DEFAULT_VIDEO_DRIVER zx_spectrum_video_driver_dvi_index
+#endif
+#elif defined(DVI_DEFAULT_SERIAL_CONFIG)
 #include "ZxDviRenderLoop.h"
 #ifndef DEFAULT_VIDEO_DRIVER
 #define DEFAULT_VIDEO_DRIVER zx_spectrum_video_driver_dvi_index

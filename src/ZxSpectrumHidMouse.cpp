@@ -41,6 +41,11 @@ bool ZxSpectrumHidMouse::isConnectedR() {
 #define AXIS_RELEASE    28      // Release threshold
 #define AXIS_BAND       28      // Axis Band threshold    
 //==================================================
+// The Next image: decode once in RAM, not a copy in each of the four readers (RAM is short there;
+// a reader calls it, a port read of the joystick)
+#if ZX_SPECTRUM_NEXT
+__attribute__((noinline))
+#endif
 void ZxSpectrumHidMouse::decode() {
     uint8_t kempston = 0;
     uint8_t sinclairL = 0xff;

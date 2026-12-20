@@ -3,6 +3,9 @@
 #pragma once
 
 #include <string.h>
+#if ZX_SPECTRUM_NEXT
+#include <stddef.h>
+#endif
 #include <stdlib.h>
 #include <pico/printf.h>
 
@@ -78,6 +81,12 @@ class ZxSpectrumAy {
   uint8_t _envB;
   uint8_t _envC;
   int32_t _ns;
+#if ZX_SPECTRUM_NEXT
+  // The Next tier steps the AY later (stepLater): the time not yet stepped, as step has it
+  // (sum of s, sum of s >> 1, and if there was a step at all, as a step of 0 can still move
+  // the counters after a write), stepped at once when something looks at the AY (flush)
+  uint32_t _laterS, _laterE, _later;
+#endif
 
   union  {
     uint8_t r8[16];
@@ -98,6 +107,11 @@ class ZxSpectrumAy {
   inline uint8_t shape() { return _reg.r8[13]; }
 
 public:
+#if ZX_SPECTRUM_NEXT
+  // _laterS, _laterE and _later, one after the other (for the run loop in assembly)
+  uint32_t* laterWords() { static_assert(offsetof(ZxSpectrumAy, _laterE) == offsetof(ZxSpectrumAy, _laterS) + 4 &&
+    offsetof(ZxSpectrumAy, _later) == offsetof(ZxSpectrumAy, _laterS) + 8, "laterWords"); return &_laterS; }
+#endif
   ZxSpectrumAy() {
     for (uint32_t j = 0; j < 16; ++ j) {
       uint32_t v = (((uint32_t)SNDR_VOL_AY_S[j << 1]) + 128) >> 8;
@@ -111,7 +125,47 @@ public:
     reset();
   }
   
+#if ZX_SPECTRUM_NEXT
+  // As many calls of step, at once: the counters each go round as many times in all (the
+  // envelope, with its own s >> 1 of each step, the same), the times round counted, the tone
+  // flips by its odd or even count, the envelope moves on that many and is held or wraps once as
+  // it would in each step, the noise takes that many steps
+  inline void stepLater(uint32_t u32s) {
+    const uint32_t s = MUL32(u32s, STEP);
+    _laterS += s;
+    _laterE += s >> 1;
+    _later = 1;
+    if (_laterS >= 0x40000000u) flush();
+  }
+
+  void __not_in_flash_func(flush)() {
+    if (!_later) return;
+    const uint32_t s = _laterS, e = _laterE;
+    _laterS = _laterE = _later = 0;
+    _cntA += s;
+    _cntB += s;
+    _cntC += s;
+    _cntE += e;
+    _cntN += s;
+    if (_cntA >= _pmA) { const uint32_t n = _cntA / _pmA; _cntA -= n * _pmA; _tb ^= n & 1; }
+    if (_cntB >= _pmB) { const uint32_t n = _cntB / _pmB; _cntB -= n * _pmB; _tb ^= (n & 1) << 1; }
+    if (_cntC >= _pmC) { const uint32_t n = _cntC / _pmC; _cntC -= n * _pmC; _tb ^= (n & 1) << 2; }
+    if (_cntE >= _pmE) { const uint32_t n = _cntE / _pmE; _cntE -= n * _pmE; _indE += n; }
+    if (_indE > 0x1f) {
+      _indE = ((shape() & 9) == 8) ? (_indE & 0x1f) : 0x1f;
+    }
+    while(_cntN >= _pmN) {
+      _cntN -= _pmN;
+      _ns = (_ns >> 1) | ((((_ns >> 3) ^ _ns) & 1) << 16);
+    }
+    _tbN = -(_ns & 1);
+  }
+#endif
+
   void __not_in_flash_func(step)(uint32_t u32s) {
+#if ZX_SPECTRUM_NEXT
+    flush();
+#endif
     const uint32_t s = MUL32(u32s, STEP);
     _cntA += s;
     _cntB += s;
@@ -133,6 +187,9 @@ public:
   }
 
   inline void reset() {
+#if ZX_SPECTRUM_NEXT
+    _laterS = _laterE = _later = 0;
+#endif
     memset(_reg.r8, 0, sizeof(_reg.r8));
     _reg.r8[7] = 0xFD;
     _reg.r8[14] = 0xFF;
@@ -174,6 +231,9 @@ public:
   }
   
   inline void writeData(uint8_t v) {
+#if ZX_SPECTRUM_NEXT
+    flush();
+#endif
     _reg.r8[_l] = v;
     switch (_l) {
       case 0: case 1:
@@ -217,6 +277,12 @@ public:
   }
 
   inline void vol(uint32_t& vA, uint32_t& vB, uint32_t& vC) {
+#if ZX_SPECTRUM_NEXT
+    // No channel with a volume or the envelope (a 48K game): all three are 0 whatever the
+    // counters are, so they can wait (a write or a later sample steps them, the same)
+    if (!(_volA | _volB | _volC | _envA | _envB | _envC)) { vA = vB = vC = 0; return; }
+    flush();
+#endif
     const uint32_t m = mixer();
     const uint32_t mtb = (_tb | m) & (_tbN | (m >> 3));   
     const uint32_t ae = _env[_indE];

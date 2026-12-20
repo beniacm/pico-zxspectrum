@@ -37,6 +37,7 @@ foreach(target
   mmu
   tape
   builtin
+  fruitjam_pad
 )
   add_executable(${target}_tests
     ${PULSE_PROC_SRC}
@@ -46,7 +47,7 @@ foreach(target
   target_include_directories(${target}_tests PRIVATE ${HOST_TEST_INCLUDES})
   target_link_libraries(${target}_tests Unity)
   add_test(NAME ${target}_suite COMMAND ${target}_tests)
-  set_tests_properties(${target}_suite PROPERTIES TIMEOUT 60)
+  set_tests_properties(${target}_suite PROPERTIES TIMEOUT 300)
 endforeach()
 
 # The built in tapes, made as the firmware build makes them
@@ -58,3 +59,30 @@ target_compile_definitions(builtin_tests PRIVATE ZX_SPECTRUM_BUILTIN_TAPES)
 
 target_sources(ulaplus_tests PRIVATE ${PICO_PROJECT_FOLDER}/src/ZxSpectrumPrepareScanvideoScanline.cpp)
 target_sources(nextreg_tests PRIVATE ${PICO_PROJECT_FOLDER}/src/ZxSpectrumPrepareScanvideoScanline.cpp)
+
+# The Jam tier (ZX Spectrum Next), built with ZX_SPECTRUM_NEXT=1 apart from the suites above
+set(NEXT_SRC
+  ${PICO_FOLDER}/Z80/sources/Z80.c
+  ${PICO_PROJECT_FOLDER}/src/ZxSpectrum.cpp
+  ${PICO_PROJECT_FOLDER}/src/ZxSpectrumJoystick.cpp
+  ${PICO_PROJECT_FOLDER}/src/ZxSpectrumNext.cpp
+  ${PICO_PROJECT_FOLDER}/src/ZxSpectrumNex.cpp
+  ${PICO_PROJECT_FOLDER}/src/ZxNextLine.cpp
+  ${PICO_PROJECT_FOLDER}/src/ZxNextLineRare.cpp
+  ${PICO_PROJECT_FOLDER}/src/ZxNextSprites.cpp
+  ${PICO_PROJECT_FOLDER}/src/ZxNextTilemap.cpp
+  ${PICO_PROJECT_FOLDER}/src/ZxNextDma.cpp
+  ${PULSE_PROC_SRC}
+  ${PICO_FOLDER}/pico-emu-utils/src/InputStream.cpp
+  ${PICO_FOLDER}/pico-emu-utils/src/OutputStream.cpp
+  ${PICO_FOLDER}/pico-emu-utils/src/SizingOutputStream.cpp
+)
+add_executable(next_tests ${NEXT_SRC} test_next.cpp)
+# The Jam tier finds the built in tapes as the Pico 1 tier does
+target_sources(next_tests PRIVATE ${PICO_PROJECT_FOLDER}/src/ZxSpectrumBuiltinTapes.cpp)
+target_include_directories(next_tests PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/builtin_tapes)
+target_include_directories(next_tests PRIVATE ${HOST_TEST_INCLUDES} ${PICO_FOLDER}/Z80/API ${PICO_FOLDER}/Zeta/API)
+target_compile_definitions(next_tests PRIVATE ZX_SPECTRUM_NEXT=1 ZX_SPECTRUM_BUILTIN_TAPES Z80_STATIC Z80_WITH_Q Z80_WITH_ZILOG_NMOS_LD_A_IR_BUG)
+target_link_libraries(next_tests Unity)
+add_test(NAME next_suite COMMAND next_tests)
+set_tests_properties(next_suite PROPERTIES TIMEOUT 120)

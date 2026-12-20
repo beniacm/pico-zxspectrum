@@ -4,6 +4,9 @@
 
 // A fake 128K of RAM: every byte tells its page and its offset, so a read shows where it came from
 static uint8_t ram[16][0x2000];
+
+// The RAM of the emulator comes from this function (ZxSpectrumRam.h): here the array above
+uint8_t* zx_spectrum_ram_bank(uint32_t bank) { return &ram[(bank & 7) * 2][0]; }
 // Two fake ROMs of 16K
 static uint8_t rom1[0x4000];
 static uint8_t rom2[0x4000];

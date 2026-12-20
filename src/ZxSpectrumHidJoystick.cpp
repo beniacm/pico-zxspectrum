@@ -102,6 +102,11 @@ uint8_t ZxSpectrumHidJoystick::joy2sinclair(uint8_t joy) {
   return sinclair;
 }
 
+// The Next image: decode once in RAM, not a copy in each of the four readers (RAM is short there;
+// a reader calls it, a port read of the joystick)
+#if ZX_SPECTRUM_NEXT
+__attribute__((noinline))
+#endif
 void ZxSpectrumHidJoystick::decode() {
   tusb_hid_simple_joystick_t* simple_joysticks[2];
   uint8_t n = tuh_hid_get_simple_joysticks(simple_joysticks, 2);

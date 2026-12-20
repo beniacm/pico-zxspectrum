@@ -10,8 +10,21 @@
 #include "OutputStream.h"
 #include <pico/stdlib.h>
 #include "PulseProcChain.h"
+#if ZX_SPECTRUM_NEXT && !defined(ZX_SPECTRUM_ROMS_HERE)
+// The arrays of the two 128K ROMs are static, so in the Jam tier, where more than one file has
+// code of the class, each such file had its own copy (three of the 48 BASIC ROM in the image),
+// and the pointers did not compare equal: the tape trap, which compares the ROM in the slot from
+// 0x0000 with the 48 BASIC ROM, missed a LOAD from 128 BASIC when the ROM had been paged in by
+// code of another file. Now there is one copy, in ZxSpectrum.cpp; the other files use it by
+// these pointers. (The other tiers keep the arrays as they were.)
+extern const unsigned char* const zx_next_128k_rom_1;
+extern const unsigned char* const zx_next_128k_rom_2;
+#define zx_128k_rom_1 zx_next_128k_rom_1
+#define zx_128k_rom_2 zx_next_128k_rom_2
+#else
 #include "128k_rom_1.h"
 #include "128k_rom_2.h"
+#endif
 #include "ZxSpectrumAy.h"
 #include "ZxSpectrumNextReg.h"
 #include "ZxSpectrumMmu.h"
@@ -20,6 +33,29 @@
 #include "hardware/pwm.h"
 #include "ZxSpectrumAudio.h"
 #include "ZxSpectrumMouse.h"
+#include "ZxSpectrumRam.h"
+#include "ZxNextConfig.h"
+#if ZX_SPECTRUM_NEXT
+#include "ZxNext.h"
+#include "ZxNextFiles.h"
+#include "ZxNextDma.h"
+#include "ZxNextCopper.h"
+#include "ZxNextCtc.h"
+#include "ZxNextPace.h"
+#include "ZxNextWait.h"
+#ifdef ZX_NEXT_STEP_WHY
+// Only to measure: the counts of ZxSpectrumNext.cpp (zxNextWhy)
+enum { ZX_NEXT_WHY_LINES, ZX_NEXT_WHY_CSTEPS, ZX_NEXT_WHY_RUNS, ZX_NEXT_WHY_AGAIN, ZX_NEXT_WHY_INTHOLD,
+  ZX_NEXT_WHY_PACE, ZX_NEXT_WHY_PACEEND, ZX_NEXT_WHY_DJNZ, ZX_NEXT_WHY_WAIT, ZX_NEXT_WHY_WAITMID,
+  ZX_NEXT_WHY_WAITREP, ZX_NEXT_WHY_WAITONCE, ZX_NEXT_WHY_Z80, ZX_NEXT_WHY_HALT, ZX_NEXT_WHY_SB,
+  ZX_NEXT_WHY_REQ, ZX_NEXT_WHY_CTC, ZX_NEXT_WHY_INTLINE, ZX_NEXT_WHY_LANE, ZX_NEXT_WHY_SHORT,
+  ZX_NEXT_WHY_SPEEDMARK, ZX_NEXT_WHY_STR0, ZX_NEXT_WHY_STR1, ZX_NEXT_WHY_STR2, ZX_NEXT_WHY_N };
+extern uint32_t zxNextWhy[ZX_NEXT_WHY_N];
+#endif
+#define ZX_NEXT_PAGED() nextPaged()
+#else
+#define ZX_NEXT_PAGED()
+#endif
 
 // #define DEBUG_SPEC
 #ifdef DEBUG_SPEC
@@ -67,11 +103,69 @@ extern volatile uint32_t zxSpectrumLayersLineCycles;
 #define ZX_SPECTRUM_PORT_ENABLE_RESET 0xF7
 #define ZX_SPECTRUM_PORT_ENABLE_1FFD 0x08
 
+#if ZX_SPECTRUM_NEXT
+// The Jam tier (see ZxNextConfig.h and README-core.txt): what the machine tells the platform.
+// A write to a register or port that is not there (or is there and ignored on purpose), and an
+// unknown read: see ZX_NEXT_LOG_*. The default does nothing, the host harness lists them.
+#define ZX_NEXT_LOG_REG_WRITE 0      // number = register, value = what was written
+#define ZX_NEXT_LOG_REG_READ 1
+#define ZX_NEXT_LOG_PORT_WRITE 2     // number = port
+#define ZX_NEXT_LOG_PORT_READ 3
+#define ZX_NEXT_LOG_IGNORED 0x10     // or-ed in: the register or port is there, and does nothing on purpose
+#define ZX_NEXT_LOG_TRACE_REG 0x20   // Every write to a register (for the host harness): number, value
+#define ZX_NEXT_LOG_TRACE_PORT 0x21  // Every OUT: port, value
+#define ZX_NEXT_LOG_TRACE_NEXTREG 0x22 // Every NEXTREG instruction: register, value
+#define ZX_NEXT_LOG_ESX 4            // An esxDOS call (RST 8) that is not done: number = its code, value = A
+typedef void (*zx_next_log_t)(uint32_t kind, uint32_t number, uint32_t value);
+// Called when the raster starts line y (0 to 255) of the 320x256 picture of the Next
+typedef void (*zx_next_line_handler_t)(void* context, uint32_t y);
+#endif
+
+#if ZX_SPECTRUM_NEXT
+// The time of the runs of the Z80 of the Jam tier (see ZxSpectrumNext.cpp) and what the run loop in
+// assembly needs to do the steps of nextSteps by itself (ZX_NEXT_Z80_ASM, ZxNextZ80Asm.S, which
+// has the places of the fields: ZxSpectrum::nextInit checks them). Right after the Z80.
+struct ZxNextLane {
+  uint32_t on;                  //  0 Bit 0: the run may go on to the next steps (nextSteps, the run loop
+                                //    in assembly); bit 1: the state is to be tested at the next mark
+  uint32_t speedMark;           //  4 _Z80.cycles of this run when the speed changed
+  uint32_t speedTicks;          //  8 Sub-clocks in this run before speedMark
+  uint32_t bzRun;               // 12 T-states of this run that the beeper filter has had
+  uint32_t intHold;             // 16 T-states left of the interrupt pulse
+  uint32_t ticks;               // 20 Sub-clocks that are not yet a T-state at 3.5 MHz (0 to 127)
+  uint32_t cycle16;             // 24 Sub-clocks of a cycle of the Z80 now
+  uint32_t q16;                 // 28 cycle16 at the start of a run: 16 << (3 - speed), or _cycle16Min
+  uint32_t bzPend;              // 32 T-states of the steps of nextSteps not yet filtered (same level)
+  uint32_t total;               // 36 T-states of the steps of this nextSteps
+  uint32_t busyCycles;          // 40 Cycles of the Z80 not in HALT and not in a wait loop (nextBusyCycles)
+  uint32_t cycleCount;          // 44 Cycles of the Z80 run (and skipped) up to the end of the last run
+  uint32_t slcLim;              // 48 nextSteps: a step that ends with _slc under this has no raster event
+  uint32_t left;                // 52 Steps this nextSteps may still do
+  const uint8_t* stepBytes;     // 56 The opcodes where a step may skip (zxNextStepBytes), or none
+  uint64_t* clock16;            // 60 &_clock16
+  uint32_t* slc;                // 64 &_slc
+  uint32_t* ayLater;            // 68 The time of the AY not stepped yet (ZxSpectrumAy::laterWords)
+  const bool* intOn;            // 72 The CTC can give an interrupt (ZxNextCtc::intOnFlag)
+  const bool* paceOn;           // 76 &_pace.on
+  const bool* paceArmed;        // 80 &_pace.armed
+};
+#endif
+
+#ifdef ZX_PORT_LOG
+// Test only (board: cmake -DFJ_PORT_LOG=1, "portlog" on the control port; the harness of int-ws
+// with -DZX_PORT_LOG): every port read with its value, the frame, the raster line and cycle of
+// the line, and the cycles of the Z80 run, to find where two runs of a game part
+void zx_port_log(uint32_t frame, uint32_t line, uint32_t cycle, uint32_t zcycles, uint16_t port, uint8_t value);
+#endif
+
 class ZxSpectrum {
 private:
   // First, so that a read or a write of the Z80 finds its table at the start of this
   ZxSpectrumMmu _mmu;
   Z80 _Z80;
+#if ZX_SPECTRUM_NEXT
+  ZxNextLane _lane;
+#endif
   uint32_t _tu32;
   int32_t _ta32; // audio out timer
   int32_t _te32; // audio in timer
@@ -124,6 +218,104 @@ private:
   uint32_t _speedFrac;        // The T-states of the Z80 that are not yet a T-state at 3.5 MHz
   // Next register 0x08 bits 0 to 6, which are kept but do nothing here
   uint8_t _nextReg08;
+
+#if ZX_SPECTRUM_NEXT
+  // ---- The Jam tier, see ZxSpectrumNext.cpp
+  ZxNext _next;
+  ZxNextDma _dma;
+  ZxNextCopper _copper;
+  ZxNextCtc _ctc;
+  // The time of the Z80 is counted in sixteenths of a clock of 28 MHz ("sub-clocks"): a T-state
+  // at 3.5 MHz is 128 of them, a cycle of the Z80 _lane.cycle16 (16 << (3 - speed), or more when the
+  // platform sets a highest speed, see nextMaxSpeed)
+  uint64_t _clock16;            // Sub-clocks since the reset (the CTC counts clocks: _clock16 >> 4)
+  uint8_t (*_altRom)[0x4000];   // The alternate ROM of register 0x8C: for the 128K ROM and the 48K ROM
+                                // (32K from the platform, see nextAltRom; 0: register 0x8C does nothing)
+  uint8_t _nr[256];             // The registers that are only kept (read back as written)
+  uint8_t _nr03;                // Bits 6-4 display timing, bit 3 lock
+  uint8_t _nr8c;                // The alternate ROM
+  uint16_t _lineInt;            // Registers 0x22 bit 0 and 0x23: the line of the line interrupt
+  bool _lineIntOn;              // Register 0x22 bit 1
+  bool _ulaIntOff;              // Register 0x22 bit 2
+  uint8_t _intStatus;           // Register 0xC8: bit 0 the ULA interrupt came, bit 1 the line interrupt
+  uint32_t _lineT;              // T-states of a line at 3.5 MHz (register 0x03)
+  uint32_t _frameLines;         // Lines of a frame
+  uint32_t _rasterOffset;       // The active line (registers 0x1E, 0x1F) is (_sl + this) % _frameLines
+  uint32_t _cycle16Min;         // The fewest sub-clocks of a cycle, from nextMaxSpeed (0: no limit)
+  bool _fastSteps;              // step() does several steps at once (nextSteps), see nextFastSteps
+  uint8_t _fastStepsMax;        // The most steps of one nextSteps
+  uint8_t _stretch;             // The kind of the last step for nextStretch (1 DJNZ $ or a wait loop, 2 the pace routine, 0 none)
+  uint16_t _waitPc;             // A wait loop (see nextWaitSkip) at this address has just gone once
+  bool _waitSkip;               // Wait loops are skipped (nextWaitSkip)
+  ZxNextPace _pace;             // The pace routine of converted games (see nextPaceStep)
+  uint32_t _stepT;              // T-states at 3.5 MHz of the step so far
+  uint32_t _cvc;                // The active line now
+  zx_next_line_handler_t _lineHandler;
+  void* _lineContext;
+  zx_next_log_t _log;
+  ZxNextFiles* _files;          // The files of the esxDOS calls, 0 for none (then RST 8 is the ROM's)
+  bool _tapeTrapOn;             // The tape routines are caught now (see tapeTrapUpdate)
+  bool _nexRun;                 // A .nex was loaded since the reset: no tape traps (see tapeTrapUpdate)
+
+  static zuint8 z80nIllegal(Z80* cpu, zuint8 opcode);
+  void nextInit();
+  static void copperWrite(void* context, uint32_t reg, uint8_t value);
+  void nextWrite(uint32_t reg, uint8_t value, uint32_t tstates);
+  int32_t nextRead(uint32_t reg);
+  void nextPaged();
+  void nextSpeed(uint32_t speed, uint32_t tstates);
+  void nextRate(uint32_t tstates);
+  void nextBeeper();
+  uint32_t nextWaitLoopAt(uint32_t s, uint32_t& m, uint32_t& n);
+  uint32_t nextWaitLoop(uint32_t pc, uint32_t& m, uint32_t& start);
+  void nextPaceWatch();
+  uint32_t nextWaitRun(uint32_t pc, uint32_t s, uint32_t m, uint32_t per, uint32_t cycles);
+  bool nextWaitPrep(uint32_t s, uint32_t m, uint32_t per, ZxNextWaitLoop& w);
+  uint32_t nextWaitGo(const ZxNextWaitLoop& w, uint32_t pc, uint32_t cycles);
+  void nextWaitLoad(const ZxNextWaitLoop& w, uint32_t pc, ZxNextWaitState& st);
+  void nextWaitStore(const ZxNextWaitLoop& w, const ZxNextWaitState& st, uint8_t r, uint32_t k, uint32_t cycles);
+  template<uint32_t kind> bool nextStretchRun(uint32_t q, const ZxNextWaitLoop* w);
+  bool nextStretchDjnz(uint32_t q);
+#ifdef ZX_NEXT_WAIT_CHECK
+  // The check of nextWaitRun (host harness): the run done again by the Z80 from the state before
+  // it, the two states compared (counts in _waitCheckOk and _waitCheckBad)
+  void nextWaitCheck(uint32_t cycles, uint32_t k);
+  Z80 _waitBefore;
+  uint32_t _waitCheckOk, _waitCheckBad;
+#endif
+  bool nextPaceMatch(uint32_t h, ZxNextPace& p);
+  void nextPaceFind();
+  void nextPaceHead();
+  void nextPaceRecord(uint32_t address);
+  void nextPaceRegs(ZxNextPace::Regs& r);
+  void nextPaceLineAt(int32_t d, uint32_t& sl, uint32_t& sub);
+  uint32_t nextPaceModel(uint32_t lim, uint32_t max);
+  void nextPaceState(ZxNextPace::Regs& r, uint8_t& rr);
+  bool nextPaceStart(uint32_t cycles);
+  uint32_t nextPaceRun(uint32_t cycles, uint32_t& real);
+  void nextPaceEnd();
+  void nextPaceFetch();
+  static uint8_t paceFetch(void* context, uint16_t address);
+  void nextTiming(uint32_t timing);
+  uint32_t nextRasterLine();
+  uint64_t nextClock();
+  void nexRegisters(bool keep);
+  void nexScreen(bool layer2, uint8_t nr15, uint8_t timex);
+  void nextCtcRun();
+  void nextReset();
+  uint32_t z80StepNext(uint32_t tstates);
+  template<bool defer> uint32_t z80StepNextBody(uint32_t tstates);
+  void stepScanlineNext(uint32_t c);
+  uint32_t nextSteps();
+  void nextSamples();
+  bool nextStepEnd(uint32_t c);
+  bool nextStretch();
+  void nextBeeperFlush();
+  void nextSlcLim();
+  bool nextPortWrite(uint16_t address, uint8_t value);
+  int32_t nextPortRead(uint16_t address);
+  inline void nextLog(uint32_t kind, uint32_t number, uint32_t value) { if (_log) _log(kind, number, value); }
+#endif
 
   volatile uint8_t _borderBuf[240];       //Border Buffer 240 lines
 
@@ -214,7 +406,16 @@ private:
     return _romFixed ? _romFixed : (port7ffd & 0x10) ? zx_128k_rom_2 : zx_128k_rom_1;
   }
 
+ #ifdef ZX_PORT_LOG
+ inline uint8_t readIO(uint16_t address) {
+    const uint8_t v = readIOBody(address);
+    zx_port_log(frames(), _sl, _slc, (uint32_t)_Z80.cycles, address, v);
+    return v;
+  }
+ inline uint8_t readIOBody(uint16_t address)
+ #else
  inline uint8_t readIO(uint16_t address)
+ #endif
   {
     if (!(address & 0x0001)) {
       uint8_t kb = _keyboard1->read(address);
@@ -229,6 +430,7 @@ private:
       uint8_t value = 0xFF;
       _portMem = value;
       _mmu.write7ffd(value, rom(value));
+      ZX_NEXT_PAGED();
       tapeTrapUpdate();
       return 0xFF;
     }
@@ -276,6 +478,12 @@ private:
       return _nextReg.readTimex();
     }
 
+#if ZX_SPECTRUM_NEXT
+    {
+      const int32_t r = nextPortRead(address);
+      if (r >= 0) return r;
+    }
+#endif
     return 0xFF;
   }
 
@@ -283,6 +491,11 @@ private:
   // port 0x123B. They are not inlined in writeIO, as they are long and are not used often, but
   // they are in RAM as it is.
   void __attribute__((noinline)) __not_in_flash_func(writeNextData)(uint32_t reg, uint8_t value) {
+#if ZX_SPECTRUM_NEXT
+    // The Jam tier has its own path for all registers, also for NEXTREG
+    nextWrite(reg, value, 12);
+    return;
+#endif
     if (reg == ZX_SPECTRUM_NEXT_REG_PORT_ENABLE) _portEnable = value;
     else if (reg == ZX_SPECTRUM_NEXT_REG_SPEED) _speed = value & 3;
     else if (reg == ZX_SPECTRUM_NEXT_REG_PERIPHERAL3) {
@@ -312,6 +525,12 @@ private:
 
   // and a read of the data port
   uint8_t __attribute__((noinline)) __not_in_flash_func(readNextData)(uint32_t reg) {
+#if ZX_SPECTRUM_NEXT
+    {
+      const int32_t r = nextRead(reg);
+      if (r >= 0) return r;
+    }
+#endif
     if (reg == ZX_SPECTRUM_NEXT_REG_PORT_ENABLE) return _portEnable;
     if (reg == ZX_SPECTRUM_NEXT_REG_SPEED) return (_speed << 4) | _speed;
     // Bit 7 is 1 when port 0x7FFD is not locked. A 48K machine has no lock, so it reads 1 as on the Next.
@@ -324,6 +543,14 @@ private:
 
 inline void writeIO(uint16_t address, uint8_t value)
   {
+#if ZX_SPECTRUM_NEXT
+    if (_log) _log(ZX_NEXT_LOG_TRACE_PORT, address, value);
+    // Port 0xDFFD, before the AY that has the same bits
+    if ((address & 0xF003) == 0xD001) {
+      nextPortWrite(address, value);
+      return;
+    }
+#endif
 	  if (address & 0x0001)
 	  {
       if ((address & 0xC002) == 0xC000)
@@ -351,6 +578,7 @@ inline void writeIO(uint16_t address, uint8_t value)
             _portMem = value;
             _mmu.write7ffd(value, rom(value));
           }
+          ZX_NEXT_PAGED();
           tapeTrapUpdate();
         }
 			  return;
@@ -372,6 +600,9 @@ inline void writeIO(uint16_t address, uint8_t value)
       {
         const uint32_t reg = _nextReg.readSelect();
         if ((reg & 0xF8) == ZX_SPECTRUM_NEXT_REG_MMU0) {
+#if ZX_SPECTRUM_NEXT
+          if (_log) _log(ZX_NEXT_LOG_TRACE_REG, reg, value);
+#endif
           _mmu.writeReg(reg & 7, value);
           tapeTrapUpdate();
         }
@@ -396,9 +627,16 @@ inline void writeIO(uint16_t address, uint8_t value)
         _nextReg.writeTimex(value);
         return;
       } //xxFF Timex screen mode
+#if ZX_SPECTRUM_NEXT
+      nextPortWrite(address, value);
+#endif
   	}
     else
 	    {
+#if ZX_SPECTRUM_NEXT
+        // The beeper filter up to now with the old level (the run can be long)
+        if ((_port254 ^ value) & 0x10) nextBeeper();
+#endif
         _port254 = value;
         _borderColour = value & 7;
       }
@@ -428,6 +666,16 @@ inline void writeIO(uint16_t address, uint8_t value)
   }
 
   static uint8_t hookTrap(void * context, uint16_t address);
+#if ZX_SPECTRUM_NEXT
+  // The opcode fetch when there are files for esxDOS: RST 8 lands on 0x0008, caught while the
+  // divMMC automap (register 0x0A bit 4) is on
+  static uint8_t __not_in_flash_func(fetchNext)(void * context, uint16_t address) {
+    ZxSpectrum* z = (ZxSpectrum*)context;
+    if (address == 0x0008 && (z->_nr[0x0A] & 0x10)) return Z80_HOOK;
+    if (z->_tapeTrapOn && (address >> 9) == 2 && (address == ZX_SPECTRUM_TAPE_SA_BYTES || address == ZX_SPECTRUM_TAPE_LD_BYTES)) return Z80_HOOK;
+    return z->readByte(address);
+  }
+#endif
 
   // Catch the tape routines when the setting is on and the ROM with them is in the slot from
   // 0x0000. Called after every change of the memory map, so that the opcodes are fetched as
@@ -456,7 +704,18 @@ inline void writeIO(uint16_t address, uint8_t value)
     return 0xff;
   }
   
-  uint8_t _RAM[8][1<<14];
+  // The banks of RAM, see ZxSpectrumRam.h: from the board, or here as before
+#if ZX_NEXT_RAM_PAGES
+  // The 128K is in the page table (see ZxNextConfig.h). A bank of 16K as two pages, for the snapshots
+  #define ZX_BANK_BYTE(m, i) (((i) < 0x2000 ? (m) : _bankHi - 0x2000)[i])
+  uint8_t* _bankHi;
+#elif ZX_SPECTRUM_RAM_FROM_PLATFORM
+  uint8_t (*_RAM)[ZX_SPECTRUM_RAM_BANK_SIZE];
+  #define ZX_BANK_BYTE(m, i) (m)[i]
+#else
+  uint8_t _RAM[ZX_SPECTRUM_RAM_BANKS][ZX_SPECTRUM_RAM_BANK_SIZE];
+  #define ZX_BANK_BYTE(m, i) (m)[i]
+#endif
   
   void transmute(ZxSpectrumType type);
   void reset(ZxSpectrumType type, int32_t extraRom);
@@ -505,10 +764,14 @@ public:
     ZxSpectrumMouse *mouse
   );
 
+#if !ZX_NEXT_RAM_PAGES
   inline uint8_t* screenPtr() { return (unsigned char*)&_RAM[(_portMem & 8) ? 7 : 5]; }
+#endif
   // The screen is the one of RAM page 7
   inline bool shadowScreen() { return _portMem & 8; }
+#if !ZX_NEXT_RAM_PAGES
   inline uint8_t* memPtr(uint32_t i) { return (unsigned char*)&_RAM[i]; }
+#endif
   inline uint32_t flipsPerFrame() { return _fcf; }
   void reset(ZxSpectrumType type);
   ZxSpectrumType type() { return _type; }
@@ -529,10 +792,31 @@ public:
       interrupt();
       _sl = 0; 
       _slc = 0;
+#if ZX_SPECTRUM_NEXT
+      nextSlcLim();
+#endif
     }
   }
 
   void setAudioDriver(zx_spectrum_audio_driver_t* audio_driver);
+
+  // For a control port or a debugger: the memory as the Z80 sees it now, and the registers of the Next
+  uint8_t peek(uint16_t address) { return readByte(address); }
+  void poke(uint16_t address, uint8_t value) { writeByte(address, value); }
+  // A Next register as port 0x253B gives it, but read straight, not through the ports: a read
+  // by the control port between two steps must not touch the state of the machine (through the
+  // ports it also went past what the core watches of them, and Cisco Heat ran differently from
+  // run to run while a script polled "nexstate"). The register that the program selected stays.
+  uint8_t nextRegRead(uint32_t reg) {
+    if ((reg & 0xF8) == ZX_SPECTRUM_NEXT_REG_MMU0) return _mmu.readReg(reg & 7);
+    return readNextData(reg);
+  }
+  void nextRegWrite(uint32_t reg, uint8_t value) {
+    const uint8_t s = _nextReg.readSelect();
+    writeIO(0x243B, reg);
+    writeIO(0x253B, value);
+    _nextReg.writeSelect(s);
+  }
 
   inline zx_spectrum_audio_driver_t* getAudioDriver() {
     return _audio_driver;
@@ -541,6 +825,18 @@ public:
   // The tape routines of the ROM are done at once (ZxSpectrumTape.h), on by default
   void tapeTraps(bool on);
   bool tapeTraps() { return _tapeTraps; }
+#if ZX_SPECTRUM_NEXT
+  // For the control port: bit 0 the setting, 1 caught now, 2 a .nex runs, 3 the ROM with the tape
+  // routines is in the slot from 0x0000, 4 the fetch is the trap's, 5 the fetch of the esxDOS calls,
+  // 6 the fetch of the pace loop, 7 the plain fetch
+  uint32_t tapeTrapState() {
+    const uint8_t* tapeRom = _romFixed ? _romFixed : zx_128k_rom_2;
+    const Z80Read plain = readByte, trap = fetchTrap, next = fetchNext, pace = paceFetch;
+    return (_tapeTraps ? 1 : 0) | (_tapeTrapOn ? 2 : 0) | (_nexRun ? 4 : 0) | (_mmu.slot0Rom() == tapeRom ? 8 : 0) |
+      (_Z80.fetch_opcode == trap ? 16 : 0) | (_Z80.fetch_opcode == next ? 32 : 0) |
+      (_Z80.fetch_opcode == pace ? 64 : 0) | (_Z80.fetch_opcode == plain ? 128 : 0);
+  }
+#endif
   void tapeFiles(ZxSpectrumTapeFiles* tapeFiles) { _tapeFiles = tapeFiles; }
   // The speed of Next register 0x07: 0 for 3.5 MHz, 1 for 7, 2 for 14 and 3 for 28 MHz
   uint32_t speed() { return _speed; }
@@ -570,6 +866,86 @@ public:
   ZxSpectrumKeyboard *keyboard2() { return _keyboard2; }
   ZxSpectrumMouse *mouse() { return _mouse; }
   ZxSpectrumNextReg *nextReg() { return &_nextReg; }
+#if ZX_SPECTRUM_NEXT
+  // ---- The Jam tier (see README-core.txt)
+  // The memory from page 16 on: pages[n] is the start of 8K page n (16 to 223), or 0 for none.
+  // Call it once before reset or loadNex; the array is copied.
+  void nextPages(uint8_t* const* pages) { _mmu.pages(pages); }
+  // 32K for the alternate ROM of register 0x8C (16K for the 128K ROM, then 16K for the 48K ROM),
+  // cleared here. Most .nex loaders of the batch use it, but only while they load: slow memory
+  // (PSRAM) is fine for it. Give it before reset or loadNex; without it register 0x8C is only kept.
+  void nextAltRom(uint8_t* mem);
+  // A reset to the machine that .nexload gives a .nex, and the .nex loaded and started
+  // (see ZxSpectrumNex.cpp). Gives false when the file is not a .nex or needs memory that is not there.
+  bool loadNex(InputStream* is);
+  // The files of the esxDOS calls (RST 8 with the divMMC automap of register 0x0A bit 4 on), see
+  // ZxSpectrumNex.cpp. Give it before loadNex; 0 for none.
+  void nextFiles(ZxNextFiles* files) { _files = files; tapeTrapUpdate(); }
+  ZxNext* next() { return &_next; }
+  // The line function of the Next picture, see ZxNext::line
+  uint32_t nextLine(uint32_t y, uint16_t* out) { return _next.line(y, out); }
+  // and in its parts for two cores, see ZxNext::capture
+  void nextCapture(uint32_t y, ZxNextLineState& s) { _next.capture(y, s); }
+  uint32_t nextRender(const ZxNextLineState& s, ZxNextScratch& w, uint16_t* out) const { return _next.render(s, w, out); }
+  void nextDone(const ZxNextLineState& s) const { _next.done(s); }
+  // The scratch of nextLine, for the one core that draws with nextRender (nextLine not used then)
+  ZxNextScratch& nextScratch() { return _next.scratch(); }
+
+  // The highest speed of the Z80 in kHz, 0 for none (the default). When a game sets a higher one
+  // (register 0x07), the Z80 runs at this speed instead, while all the rest of the machine (the
+  // raster, the interrupts, the copper, the CTC, the sound) keeps its time: the Z80 just gets
+  // fewer cycles in a line. For a platform that cannot reach 28 MHz: it can set this at any
+  // time, for example per line from the time it has. 28000 or more has no effect.
+  void nextMaxSpeed(uint32_t khz) {
+    _cycle16Min = khz ? (28000u * 16u + khz - 1) / khz : 0;
+    nextRate(0);
+  }
+  // A wait loop of the form LD A,(nn) / CP n (or OR A, AND A) / JR cc back, that only reads
+  // memory, is skipped to the next thing that is due (the end of the step, an interrupt): the
+  // Z80 ends in the same state as if it had run it, R and the time included. The same switch is
+  // for the pace routine of converted games (see ZxNextPace.h). On by default. Off in the middle
+  // of a skip of the pace routine: that skip ends at the next head of the loop.
+  // Several steps at once in step() where it can (on by default, the same results): off for one
+  // step at a time, as before
+  void nextFastSteps(bool on, uint32_t most = 16);
+  void nextWaitSkip(bool on) {
+    _waitSkip = on;
+    _waitPc = 0;
+    _pace.armed = false;
+    if (_pace.on) _pace.stop = true;
+    else { _pace.head = 0; nextPaceFetch(); }
+  }
+  // The pace routine (see ZxNextPace.h): for tests
+  ZxNextPace& nextPace() { return _pace; }
+  // The cycles of the Z80 since the last call that were not in HALT or in a wait loop as above:
+  // what the game needs (a little more: other wait loops count as work). For measuring.
+  // The sound samples due at the end of a step of the run loop in assembly (ZX_NEXT_Z80_ASM)
+  void nextLaneSamples();
+  uint32_t nextBusyCycles() { const uint32_t c = _lane.busyCycles; _lane.busyCycles = 0; return c; }
+  // The pages that the picture reads now, see ZxNext::pagesShown
+  uint32_t nextPagesShown(uint8_t* out) { return _next.pagesShown(out); }
+  // The same and the Layer 2 buffer shown before (ZxNext::pagesShownAll, up to 32 pages)
+  uint32_t nextPagesShownAll(uint8_t* out, uint32_t& shown) { return _next.pagesShownAll(out, shown); }
+  void nextTimeLines(uint32_t y0, uint32_t n, ZxNextScratch& w, uint16_t* out, uint32_t (*clock)(), ZxNext::Timing& t) {
+    _next.timeLines(y0, n, w, out, clock, t);
+  }
+  void lineHandler(zx_next_line_handler_t handler, void* context) { _lineHandler = handler; _lineContext = context; }
+  void nextLogHandler(zx_next_log_t log) { _log = log; }
+  // T-states at 3.5 MHz of a frame, as register 0x03 sets it
+  uint32_t frameTStates() { return _lineT * _frameLines; }
+  uint32_t frames() { return _next.frameCount(); }
+  // The active line (registers 0x1E and 0x1F) now
+  uint32_t rasterLine() { return nextRasterLine(); }
+  Z80* z80() { return &_Z80; }
+  ZxSpectrumMmu* mmu() { return &_mmu; }
+  uint8_t portMem() { return _portMem; }
+  bool esxCall();
+  uint8_t dmaRead(uint16_t address, bool io);
+  void dmaWrite(uint16_t address, uint8_t value, bool io);
+  // n bytes from memory to memory, as n calls of dmaRead and dmaWrite (dSrc, dDst: +1, -1 or 0)
+  void dmaCopy(uint16_t src, uint16_t dst, uint32_t n, int32_t dSrc, int32_t dDst);
+  void dmaStall(uint32_t cycles);
+#endif
   
   void tzxOptionHandlers(
     std::function<void()> clearOptions,

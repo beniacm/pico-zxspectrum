@@ -3,6 +3,7 @@
 #pragma once
 
 #include <stdint.h>
+#include "ZxSpectrumRam.h"
 
 // Which memory the Z80 sees in its eight slots of 8K, as the ZX Spectrum Next has it:
 // the slots are set by port 0x7FFD of the 128K, by port 0x1FFD of the +3 and by the
@@ -45,6 +46,15 @@
 // Layer 2 is in the 16K banks from the one of the register on, as the RAM is: bank n is the pages
 // 2n and 2n+1. A bank from 8 on has no RAM here, as with the registers.
 //
+// With ZX_SPECTRUM_NEXT (the Jam tier, see ZxNextConfig.h) the memory is as on a Next with 2 MB:
+//   - 224 pages of 8K. The pages 0 to 15 are the 128K of ZxSpectrum (or, with ZX_NEXT_RAM_PAGES,
+//     pages of the platform too), the others come from the platform (ZxSpectrum::nextPages, see
+//     README-core.txt) and a page it does not give reads as 0xFF as above.
+//   - Port 0xDFFD: its bits 0 to 3 are bits 3 to 6 of the bank that port 0x7FFD puts at 0xC000.
+//   - The alternate ROM of Next register 0x8C (see altRom): 16K of RAM that is read in place of
+//     the ROM, or that the writes to the ROM go to.
+// Without it (the Pico 1 tier) all of this is compiled out and the code is as it was.
+//
 // A .z80 snapshot keeps port 0x7FFD and port 0x1FFD, so what they set comes back when it is
 // loaded. Port 0x1FFD is kept only when it is on, and it is on again after loading when its
 // bits 0 to 2 are not 0. What was written to the registers 0x50 to 0x57 and 0x82 is not in the
@@ -58,7 +68,13 @@ struct ZxSpectrumNoRam {
 
 inline constexpr ZxSpectrumNoRam zx_spectrum_no_ram;
 
+#include "ZxNextConfig.h"
+
+#if ZX_SPECTRUM_NEXT
+#define ZX_SPECTRUM_MMU_PAGES 224     // The pages of RAM of a Next with 2 MB
+#else
 #define ZX_SPECTRUM_MMU_PAGES 16      // The pages of RAM
+#endif
 #define ZX_SPECTRUM_MMU_ROM 224       // From this on a register is the ROM in the slots 0 and 1
 
 // A function that the ports use is in RAM on the Pico, as the function that handles the ports is
@@ -74,18 +90,47 @@ class ZxSpectrumMmu {
   // For a write it is 0 when the slot cannot be written to.
   uint8_t* _pageaddr[8];
   uint8_t* _writeaddr[8];
+#if ZX_SPECTRUM_NEXT
+  // For the Z80 of ZxNextZ80.c, right after the tables: the opcode fetch at an address is a plain
+  // read when (address ^ _fetchWin[0]) & _fetchWin[1] is not 0, else it is the callback (set by
+  // ZxSpectrum::nextPaceWatch for the callback the Z80 has; 0 and 0: always the callback)
+  uint32_t _fetchWin[2];
+#endif
   uint8_t _reg[8];         // MMU0 to MMU7
   uint8_t _port1ffd;       // Bits 0 to 2 of port 0x1FFD
   uint8_t _l2Port;         // Port 0x123B as it reads, without bit 1
   uint8_t _l2Offset;       // Port 0x123B written with bit 4 set: the banks to go on
   uint8_t _l2Page;         // The page of Layer 2 for slot 0, 16 for no RAM
-  uint8_t* _ram;           // 16 pages of 8K
+  uint8_t* _ram;           // 16 pages of 8K, one after the other
   const uint8_t* _rom;     // The 16K of ROM that are selected
+#if ZX_SPECTRUM_NEXT
+  uint8_t* _pages[ZX_SPECTRUM_MMU_PAGES]; // The start of every page, 0 for a page with no RAM
+  uint8_t* _alt;           // The 16K of the alternate ROM that are selected, 0 for none
+  uint8_t _altCtl;         // Next register 0x8C bits 7 and 6: on, and for writes only
+  uint8_t _portDffd;       // Bits 0 to 3 of port 0xDFFD
+#endif
 
   // A slot as its register has it
   inline __attribute__((always_inline)) void mapReg(uint32_t slot) {
     const uint32_t page = _reg[slot];
     uint8_t* p;
+#if ZX_SPECTRUM_NEXT
+    if (page < ZX_SPECTRUM_MMU_PAGES && _pages[page]) {
+      p = _pages[page] - (slot << 13);
+      _writeaddr[slot] = p;
+    }
+    else if (slot < 2 && page >= ZX_SPECTRUM_MMU_ROM) {
+      // The ROM, or the alternate ROM for reads or for writes
+      const bool alt = _alt && (_altCtl & 0x80);
+      const bool altWrites = alt && (_altCtl & 0x40);
+      p = (uint8_t*)((alt && !altWrites) ? _alt : _rom) + (slot << 13) - (slot << 13);
+      _writeaddr[slot] = altWrites ? _alt : 0;
+    }
+    else {
+      p = (uint8_t*)zx_spectrum_no_ram.b - (slot << 13);
+      _writeaddr[slot] = 0;
+    }
+#else
     if (page < ZX_SPECTRUM_MMU_PAGES) {
       p = _ram + (page << 13) - (slot << 13);
       _writeaddr[slot] = p;
@@ -94,6 +139,7 @@ class ZxSpectrumMmu {
       p = (uint8_t*)(slot < 2 && page >= ZX_SPECTRUM_MMU_ROM ? _rom + (slot << 13) : zx_spectrum_no_ram.b) - (slot << 13);
       _writeaddr[slot] = 0;
     }
+#endif
     _pageaddr[slot] = p;
   }
 
@@ -102,7 +148,11 @@ class ZxSpectrumMmu {
     const uint32_t l2 = _l2Port;
     if ((l2 & 0x05) && slot < ((l2 >> 6) == 3 ? 6u : 2u)) {
       const uint32_t page = _l2Page + slot;
+#if ZX_SPECTRUM_NEXT
+      uint8_t* q = page < ZX_SPECTRUM_MMU_PAGES && _pages[page] ? _pages[page] - (slot << 13) : 0;
+#else
       uint8_t* q = page < ZX_SPECTRUM_MMU_PAGES ? _ram + (page << 13) - (slot << 13) : 0;
+#endif
       if (l2 & 0x01) _writeaddr[slot] = q;
       if (l2 & 0x04) _pageaddr[slot] = q ? q : (uint8_t*)zx_spectrum_no_ram.b - (slot << 13);
     }
@@ -140,7 +190,11 @@ class ZxSpectrumMmu {
         bank(2, 5);
         bank(4, 2);
       }
+#if ZX_SPECTRUM_NEXT
+      bank(6, (port7ffd & 7) | ((_portDffd & 0x0f) << 3));
+#else
       bank(6, port7ffd & 7);
+#endif
     }
     // and Layer 2 over the slots again
     if (_l2Port & 0x05) {
@@ -157,6 +211,13 @@ class ZxSpectrumMmu {
 public:
 
   ZxSpectrumMmu() : _port1ffd(0), _l2Port(0), _l2Offset(0), _l2Page(0), _ram(0), _rom(0) {
+#if ZX_SPECTRUM_NEXT
+    _fetchWin[0] = _fetchWin[1] = 0;
+    for (uint32_t i = 0; i < ZX_SPECTRUM_MMU_PAGES; ++i) _pages[i] = 0;
+    _alt = 0;
+    _altCtl = 0;
+    _portDffd = 0;
+#endif
     for (uint32_t i = 0; i < 8; ++i) {
       _reg[i] = 16;
       map(i);
@@ -167,6 +228,11 @@ public:
   inline void reset(uint8_t* ram, const uint8_t* rom, uint32_t port7ffd) {
     _ram = ram;
     _rom = rom;
+#if ZX_SPECTRUM_NEXT
+    if (ram) for (uint32_t i = 0; i < 16; ++i) _pages[i] = ram + (i << 13);
+    _altCtl = 0;
+    _portDffd = 0;
+#endif
     _port1ffd = 0;
     _l2Port = 0;
     _l2Offset = 0;
@@ -212,7 +278,36 @@ public:
   inline uint8_t readReg(uint32_t slot) { return _reg[slot & 7]; }
 
   // The 16K of ROM when the slot from 0x0000 shows the ROM, otherwise 0
+#if ZX_SPECTRUM_NEXT
+  inline const uint8_t* slot0Rom() { return _reg[0] >= ZX_SPECTRUM_MMU_ROM && !(_l2Port & 0x04) && !((_altCtl & 0xC0) == 0x80 && _alt) ? _rom : 0; }
+
+  // The pages from 16 on, from the platform: pages[n] is the start of page n, or 0 for no RAM.
+  // The pages 0 to 15 stay the 128K of reset, or with ZX_NEXT_RAM_PAGES are taken from pages too.
+  inline void pages(uint8_t* const* pages) {
+    for (uint32_t i = ZX_NEXT_RAM_PAGES ? 0 : 16; i < ZX_SPECTRUM_MMU_PAGES; ++i) _pages[i] = pages ? pages[i] : 0;
+    for (uint32_t i = 0; i < 8; ++i) map(i);
+  }
+  inline uint8_t* page(uint32_t n) { return n < ZX_SPECTRUM_MMU_PAGES ? _pages[n] : 0; }
+
+  // The ROM and the alternate ROM, with Next register 0x8C bits 7 and 6 (ctl) and the 16K of the
+  // alternate ROM that the ROM of the machine selects (0 for none). Only the slots 0 and 1 change.
+  inline void rom(const uint8_t* rom, uint8_t* alt, uint32_t ctl) {
+    _rom = rom;
+    _alt = alt;
+    _altCtl = ctl & 0xC0;
+    map(0);
+    map(1);
+  }
+
+  // A write to port 0xDFFD that is not locked
+  inline void writeDffd(uint32_t v, uint32_t port7ffd) {
+    _portDffd = v & 0x0f;
+    ports(port7ffd, false);
+  }
+  inline uint8_t portDffd() { return _portDffd; }
+#else
   inline const uint8_t* slot0Rom() { return _reg[0] >= ZX_SPECTRUM_MMU_ROM && !(_l2Port & 0x04) ? _rom : 0; }
+#endif
 
   inline uint8_t* memaddr(uint32_t address) {
     return address + _pageaddr[address >> 13];
@@ -227,4 +322,12 @@ public:
   inline bool readOnly(uint32_t address) {
     return !writeaddr(address);
   }
+
+  // The two tables (for the Z80 of ZxNextZ80.c, which reads and writes through them at once)
+  uint8_t* const* readTable() const { return _pageaddr; }
+  uint8_t* const* writeTable() const { return _writeaddr; }
+#if ZX_SPECTRUM_NEXT
+  const uint32_t* fetchWindow() const { return _fetchWin; }
+  void fetchWindow(uint32_t key, uint32_t mask) { _fetchWin[0] = key; _fetchWin[1] = mask; }
+#endif
 };

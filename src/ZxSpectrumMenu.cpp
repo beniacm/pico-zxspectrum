@@ -22,6 +22,12 @@
 #define ZX_VERSION_MAJOR 0
 #define ZX_VERSION_MINOR 36
 
+#ifdef ZX_MENU_SOUND_OUT
+// From the board (FruitJamControl.cpp)
+const char* zx_menu_sound_out_name();
+void zx_menu_sound_out_next();
+#endif
+
 #ifdef DEBUG_ZX_MENU
 #define DBG_PRINTF(...) printf(__VA_ARGS__)
 #else
@@ -93,6 +99,9 @@ void ZxSpectrumMenu::setWizLayout(int32_t margin, int32_t cols1, int32_t cols2, 
    _builtinTapes.move(0, 0, _wizCols, _builtinTapes.wh());
    _chooseTape.move(0, 0, _wizCols, _chooseTape.wh());
    _chooseSnap.move(0, 0, _wizCols, _chooseSnap.wh());
+#if ZX_SPECTRUM_NEXT
+   _chooseNex.move(0, 0, _wizCols, _chooseNex.wh());
+#endif
    _reset.move(0, 0, _wizCols, _reset.wh());
    _joystick.move(0, 0, _wizCols, _joystick.wh());
    _mouse.move(0, 0, _wizCols, _mouse.wh());
@@ -187,6 +196,11 @@ ZxSpectrumMenu::ZxSpectrumMenu(
   _devices(0, 2, _wizCols, 3),
  
   _tzxSelect(0, 0, _wizCols, 6, _menuRowsPerItem)
+#if ZX_SPECTRUM_NEXT
+  , _pathNex(&_pathZxSpectrum, "nex"),
+  _kN('n'),
+  _chooseNex(&_wizUtils, sdCard, &_pathNex, 0, 0, _wizCols, _explorerRows, _explorerRowsPerFile)
+#endif
 { 
   _zxSpectrum->tapeFiles(this);
 
@@ -256,6 +270,22 @@ ZxSpectrumMenu::ZxSpectrumMenu(
   _main.addOption(_keyboardOp.addQuickKey(&_kK));
   _main.addOption(_systemOp.addQuickKey(&_kS));
   _main.addOption(_quickSaveOp.addQuickKey(&_kQ));
+#if ZX_SPECTRUM_NEXT
+  _main.addOption(_nexOp.addQuickKey(&_kN));
+  _nexOp.onPaint([=](PicoPen *pen){
+    pen->clear();
+    pen->printAtF(0, 0, false,"%-*s[ %-*s]", _wizCol1Width, "Next program (.nex)", _wizCol2Width, isNex(_snapName.c_str()) ? _snapName.c_str() : "");
+  });
+  _nexOp.toggle([=]() {
+    _wiz.push(
+      &_chooseNex,
+      [=](PicoPen *pen){ pen->printAtF(0, 0, false, "%s", "Next programs in /zxspectrum/nex (reset: back to the Spectrum)"); },
+      true);
+  });
+  _chooseNex.onToggle = [=](FILINFO *finfo, int32_t i, const char* path) {
+    _nexPending = path;
+  };
+#endif
 
   _main.enableQuickKeys();
   _snapOp.onPaint([=](PicoPen *pen){
@@ -464,6 +494,12 @@ ZxSpectrumMenu::ZxSpectrumMenu(
   });
 
   _chooseSnap.onToggle = [=](FILINFO *finfo, int32_t i, const char* path) {
+#if ZX_SPECTRUM_NEXT
+    if (isNex(finfo->fname)) {
+      loadFile(path);
+      return;
+    }
+#endif
     snapName(finfo->fname);
     FatFsSpiInputStream *is = new FatFsSpiInputStream(_sdCard, path);
     _zxSpectrum->loadZ80(is);
@@ -481,7 +517,21 @@ ZxSpectrumMenu::ZxSpectrumMenu(
   _audioOptions.addOption(_volumeOp.addQuickKey(getQuickKey(audioQuickKeyIndex++)));
   #endif
   _audioOptions.addOption(_audioOutOp.addQuickKey(getQuickKey(audioQuickKeyIndex++)));
+#ifdef ZX_MENU_SOUND_OUT
+  _audioOptions.addOption(_soundOutOp.addQuickKey(getQuickKey(audioQuickKeyIndex++)));
+#endif
   _audioOptions.enableQuickKeys();
+#ifdef ZX_MENU_SOUND_OUT
+  // The board gives the name of the choice and goes to the next one (and keeps it)
+  _soundOutOp.onPaint([=](PicoPen *pen){
+    pen->clear();
+    pen->printAtF(0, 0, false,"%-*s[ %-*s]", _wizCol1Width, "Sound out", _wizCol2Width, zx_menu_sound_out_name());
+  });
+  _soundOutOp.toggle([=]() {
+    zx_menu_sound_out_next();
+    _audioOptions.repaint();
+  });
+#endif
 
   _muteOp.toggle([=]() {
     _zxSpectrum->toggleMute();
@@ -656,7 +706,7 @@ _audioOutOptions.addOption(_audioHdmiOp.addQuickKey(getQuickKey(audioOutQuickKey
     _wiz.pop(true);
   });
 #endif
-#if defined(DVI_DEFAULT_SERIAL_CONFIG)
+#if defined(DVI_DEFAULT_SERIAL_CONFIG) || defined(ZX_HSTX_DVI)
   _videoOptions.addOption(_videoDviOp.addQuickKey(getQuickKey(videoQuickKeyIndex++)));
   _videoDviOp.toggle([=]() {
     _videoDriverIndex = (uint8_t)zx_spectrum_video_driver_dvi_index;
@@ -860,12 +910,82 @@ bool ZxSpectrumMenu::insertBuiltinTape(const ZxSpectrumBuiltinTape* tape) {
   return true;
 }
 
+#if ZX_SPECTRUM_NEXT
+// The board may want the path of a .nex before it is loaded (the files of its esxDOS calls)
+void __attribute__((weak)) zx_next_nex_path(const char*) {}
+#endif
+
+#if ZX_SPECTRUM_NEXT
+bool ZxSpectrumMenu::loadPending() {
+  if (_nexPending.empty()) return false;
+  std::string path;
+  path.swap(_nexPending);
+  loadFile(path.c_str());
+  return true;
+}
+#endif
+
+#if ZX_SPECTRUM_NEXT || defined(ZX_MENU_LOAD_FILE)
+bool ZxSpectrumMenu::loadFile(const char* path) {
+  const char* name = strrchr(path, '/');
+  name = name ? name + 1 : path;
+  const char *ext = fext(name);
+#if ZX_SPECTRUM_NEXT
+  if (isNex(name)) {
+    FatFsSpiInputStream is(_sdCard, path);
+    if (is.closed()) return false;
+    zx_next_nex_path(path);
+    // The 128K starts empty, as in the PC harness (the loader clears only the pages above it).
+    // With ZX_NEXT_RAM_PAGES (the Fruit Jam) the 128K are pages 0 to 15 of the page table: without
+    // this a game started with what the game before had left there.
+#if ZX_NEXT_RAM_PAGES
+    for (uint32_t p = 0; p < 16; ++p) {
+      uint8_t* m = _zxSpectrum->mmu()->page(p);
+      if (m) memset(m, 0, 0x2000);
+    }
+#else
+    for (uint32_t b = 0; b < 8; ++b) memset(_zxSpectrum->memPtr(b), 0, 0x4000);
+#endif
+    if (!_zxSpectrum->loadNex(&is)) return false;
+    snapName(name);
+    if (_snapLoadedListener) _snapLoadedListener(name);
+    return true;
+  }
+#endif
+  if (isZ80(name)) {
+    FatFsSpiInputStream is(_sdCard, path);
+    if (is.closed()) return false;
+    snapName(name);
+    _zxSpectrum->loadZ80(&is);
+    if (_snapLoadedListener) _snapLoadedListener(name);
+    return true;
+  }
+  const bool tzx = 0 == strcmp(ext, "tzx") || 0 == strcmp(ext, "TZX");
+  const bool tap = 0 == strcmp(ext, "tap") || 0 == strcmp(ext, "TAP");
+  if (!tzx && !tap) return false;
+  FatFsSpiInputStream* is = new FatFsSpiInputStream(_sdCard, path);
+  if (is->closed()) {
+    delete is;
+    return false;
+  }
+  ejectTape();
+  _tapeName = name;
+  _tis = is;
+  if (tzx) _zxSpectrum->loadTzx(_tis);
+  else _zxSpectrum->loadTap(_tis);
+  return true;
+}
+#endif
+
 void ZxSpectrumMenu::showMessage(std::function<void(PicoPen *pen)> message) {
   _wizUtils.showMessage(message);
 }
 
 void ZxSpectrumMenu::refresh(std::function<void()> refresh) {
   _chooseSnap.onRefreshDisplay = refresh;
+#if ZX_SPECTRUM_NEXT
+  _chooseNex.onRefreshDisplay = refresh;
+#endif
   _chooseTape.onRefreshDisplay = refresh;
 }
 
@@ -887,6 +1007,13 @@ void ZxSpectrumMenu::clearTzxOptions() {
 void ZxSpectrumMenu::addTzxOption(const char *s) {
   _tzxSelect.addOption(new PicoOptionText(s));
 }
+
+#if ZX_SPECTRUM_NEXT
+bool ZxSpectrumMenu::isNex(const char* filename) {
+    const char *ext = fext(filename);
+    return (0 == strcmp(ext, "nex") || 0 == strcmp(ext, "NEX"));
+}
+#endif
 
 bool ZxSpectrumMenu::isZ80(const char* filename) {
     const char *ext = fext(filename);
@@ -961,6 +1088,10 @@ void ZxSpectrumMenu::initialise() {
 
   _chooseTape.load();
   _chooseSnap.load();
+#if ZX_SPECTRUM_NEXT
+  _pathNex.createFolders(_sdCard);
+  _chooseNex.load();
+#endif
 }
 
 void ZxSpectrumMenu::saveSettings() {

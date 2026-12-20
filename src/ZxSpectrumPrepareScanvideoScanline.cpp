@@ -14,6 +14,7 @@ extern volatile uint32_t zxSpectrumLayersLineCycles;
 #define VGA_RGBY_1111(r,g,b,y) ((y##UL<<3)|(r##UL<<2)|(g##UL<<1)|b##UL)
 #define VGA_RGB_332(r,g,b) ((r##UL<<5)|(g##UL<<2)|b##UL)
 #define VGA_RGB_222(r,g,b) ((r##UL<<4)|(g##UL<<2)|b##UL)
+#define VGA_RGB_333(r,g,b) ((r##UL<<6)|(g##UL<<3)|b##UL)
 
 #define X2(a) ((a) | (a << 16))
 
@@ -86,6 +87,24 @@ static uint32_t zxd_colour_words[16] = {
   X2(VGA_RGB_332(0,7,3)), // Bright Cyan
   X2(VGA_RGB_332(7,7,0)), // Bright Yellow
   X2(VGA_RGB_332(7,7,3))  // Bright White  
+#elif defined(VGA_ENC_RGB_333)
+  // RRRGGGBBB as the Next has it, the colours of its first ULA palette after a reset
+  X2(VGA_RGB_333(0,0,0)), // Black
+  X2(VGA_RGB_333(0,0,5)), // Blue
+  X2(VGA_RGB_333(5,0,0)), // Red
+  X2(VGA_RGB_333(5,0,5)), // Magenta
+  X2(VGA_RGB_333(0,5,0)), // Green
+  X2(VGA_RGB_333(0,5,5)), // Cyan
+  X2(VGA_RGB_333(5,5,0)), // Yellow
+  X2(VGA_RGB_333(5,5,5)), // White
+  X2(VGA_RGB_333(0,0,0)), // Bright Black
+  X2(VGA_RGB_333(0,0,7)), // Bright Blue
+  X2(VGA_RGB_333(7,0,0)), // Bright Red
+  X2(VGA_RGB_333(7,0,7)), // Bright Magenta
+  X2(VGA_RGB_333(0,7,0)), // Bright Green
+  X2(VGA_RGB_333(0,7,7)), // Bright Cyan
+  X2(VGA_RGB_333(7,7,0)), // Bright Yellow
+  X2(VGA_RGB_333(7,7,7))  // Bright White
 #else    
   X2(VGA_RGB_555(0, 0, 0 )), // Black
   X2(VGA_RGB_555(0, 0, 20)), // Blue
@@ -128,6 +147,8 @@ static constexpr inline __attribute__((always_inline)) uint32_t zx_colour_word(u
   const uint32_t cw = ((r >> 1) << 4) | ((g >> 1) << 2) | (b >> 1);
 #elif defined(VGA_ENC_RGB_332)
   const uint32_t cw = (r << 5) | (g << 2) | (b >> 1);
+#elif defined(VGA_ENC_RGB_333)
+  const uint32_t cw = (r << 6) | (g << 3) | b;
 #else
   // Scale 3 bits to 5 by repeating the bits
   const uint32_t cw = ((r << 2) | (r >> 1)) | (((g << 2) | (g >> 1)) << 6) | (((b << 2) | (b >> 1)) << 11);

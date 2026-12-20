@@ -33,8 +33,9 @@ rectangle, `PRINT #4` in every mode, palettes, scroll, clip, layer order.
 
 Sprites, the tilemap, copper, DMA, Layer 2 at 320x256 and 640x256, more than
 128K of RAM, NextZXOS and `.nex` programs. A Pico has not the memory for
-them. They are being worked on for a board with an RP2350 and PSRAM, as a
-superset of what is here.
+them. On the Adafruit Fruit Jam (RP2350B with 8 MB of PSRAM) the Next image
+has them, except NextZXOS, and runs `.nex` games: see
+[fruitjam.md](fruitjam.md).
 
 ## Limits on the Pico
 

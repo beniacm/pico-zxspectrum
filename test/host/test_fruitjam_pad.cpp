@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 pico-zxspectrum contributors
 // The decoding of the reports of the DragonRise pad of the Fruit Jam build (FruitJamPad.h),
 // with made-up reports, and the Sinclair joystick ports.
 #include "unity.h"

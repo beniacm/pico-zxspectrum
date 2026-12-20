@@ -17,6 +17,11 @@
 > * A fix for the 128K paging of programs that use `OUT (0xFD),A`, and an
 >   SD card patch for the Pimoroni library
 >
+> On the **Adafruit Fruit Jam** (RP2350B, 8 MB PSRAM, HDMI) a Next image
+> runs enhanced ZX Spectrum games made by nxc (`.nex`), besides the plain
+> 48K and 128K Spectrum: see **[docs/next/fruitjam.md](docs/next/fruitjam.md)**
+> and [docs/next/nxc-build.md](docs/next/nxc-build.md).
+>
 > Start at **[docs/next/README.md](docs/next/README.md)**: what is there, the
 > limits, how far it is tested (most of it on a PC only so far), and texts
 > to type in BASIC. Ready-made images are on the

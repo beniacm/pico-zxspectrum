@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 pico-zxspectrum contributors
 // Host tests of the Jam tier (ZX Spectrum Next): Z80N, speed, timing, raster, interrupts, memory,
 // alternate ROM, .nex loading, sprites, Layer 2, the ULA modes, the mixer, DMA, copper, tilemap.
 // The expected values come from the Next documentation (nextreg.txt, the zxnDMA and Z80N

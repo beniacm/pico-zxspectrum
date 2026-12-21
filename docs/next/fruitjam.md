@@ -586,7 +586,7 @@ frame.
 - **The reason**, from the pad itself: a recording of the raw reports of one DragonRise pad in 4
   minutes of play showed B clean (45 presses of 0.09 to 0.36 s, each release seen at once). The
   D-pad's up, though, came 24 times, nearly always together with left or right, for up to 3.7 s.
-  With Up each of those was a jump. (This pad sends its D-pad as the stick axes; its hat stays
+  With Up such an up is a jump whenever the game looks at the joystick; which of the 24 were meant was not recorded. (This pad sends its D-pad as the stick axes; its hat stays
   at rest.)
 - **The menu item**: 4 in the Joystick screen goes Up -> "Up, stick up off" -> Fire -> Up, and
   the settings file gets the two marker bytes, then loses them again. The label fits the column.

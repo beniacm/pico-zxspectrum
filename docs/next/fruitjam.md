@@ -535,10 +535,11 @@ frame.
   games with play scripts into play (Army Moves, Cobra, Game Over, Green Beret, Match Day). The
   painted scenery shows in all of them, no picture is black, and there was no hang record. 48 of
   57 pictures are the same to the pixel. The other 9 differ only in moving figures (17 to 1,702
-  pixels; the scenery is the same). That does not come from the pack reads: Nodes of Yesod with
-  the pack's path cleared (no esxDOS call at all) differs from the harness in the same way, and
-  a second run on the board gives the same pixels as the first. The older builds of these games
-  without packs match the harness to the pixel. This was not looked into further.
+  pixels; the scenery is the same). For Nodes of Yesod that does not come from the pack reads:
+  with the pack's path cleared (no esxDOS call at all) it differs from the harness in the same
+  way. The other games were not tried that way. A second run on the board gives the same pixels
+  as the first. The older builds of these games without packs match the harness to the pixel.
+  This was not looked into further.
 - **The cost of the reads**: the table in
   [Painted scenery](#painted-scenery-the-nxb-picture-packs).
 - **A missing pack**: Cobra (Enhanced Painted) with its pack removed from the card. F_OPEN gets

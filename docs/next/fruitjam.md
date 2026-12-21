@@ -69,12 +69,34 @@ press 5 in the file list to read the folder again.
     `LOAD ""` in 48 BASIC or choose "Tape Loader" in the 128 menu.
   - "6. Reset" gives "Reset 48K ZX Spectrum" or "Reset 128K ZX Spectrum". A reset after a
     `.nex` gives back the plain Spectrum.
+- **Moving in a file list**: Up and Down (they wrap round at the ends), PgUp and PgDn (a page;
+  they stop at the first and the last entry), Home and End (the first and the last entry), a
+  letter (the next entry that starts with it). Enter opens a folder or starts the file.
 - **Keys in a file list**: 1 delete, 2 rename, 3 copy, 4 paste, 5 refresh, 6 save.
   - Delete asks first and needs "2" (Yes), or Down and Enter. 1 or Enter alone answer No.
   - A list cannot go above its own folder.
+  - The first time a folder is listed, or after 5, the board reads it and sorts the names. A
+    folder of 255 `.nex` files takes about 1.8 s; then it opens in about 0.1 s. A folder too big
+    to sort in the free memory (more than about 1,900 entries) is listed in the order of the
+    card, and the menu says "Too many files to sort: listed in card order (Esc)".
 - **Input**: a USB keyboard is the Spectrum keyboard. A USB pad is a Kempston joystick.
 - **Sound out**: Settings, Audio, "Sound out" cycles Headphones, Both, Speaker, Off. It starts
   with the speaker off and the headphones on. The choice is kept in `/zxspectrum/fruitjam.cfg`.
+- **Volume**: the Next image starts at 192 when no volume is saved (next-jam-4 and earlier, and
+  the other images: 256). At 256 the loudest AY and beeper sounds went past full scale. A volume
+  saved in the menu (Settings, Save) still wins, so a board that has 256 saved keeps it until
+  another volume is saved. Samples at full scale in the HDMI sound, measured with a capture
+  card:
+
+  | | volume 256 | 192 | 128 |
+  |---|---|---|---|
+  | Lode Runner, title | 0.050 % | none (peak -0.9 dB) | |
+  | Lode Runner, the game's menu | 0.075 % | none (peak -0.9 dB) | |
+  | Lode Runner, a level (keys held) | 0.023 % | none (peak -0.9 dB) | |
+  | Chase H.Q., title music | 0.912 % | 0.056 % | none (peak -1.5 dB) |
+
+  The board's own output sample reaches full scale too, so it is the mix, not the capture. Only
+  128 keeps Chase H.Q.'s title music clean.
 - **Download (WiFi)**: the last item of the main menu; see
   [The downloader](#the-downloader-wifi).
 - **The control port**: the USB-C port is a serial port with text commands; see
@@ -312,12 +334,13 @@ port under `/sys/class/tty` (Linux). The commands most people need:
 | `jamctl.py upload game.nex /zxspectrum/nex/game.nex` | copies a file onto the card (about 60 KB a second, checked by CRC) |
 | `jamctl.py download /zxspectrum/fruitjam.cfg out.cfg` | copies a file from the card |
 | `jamctl.py load /zxspectrum/nex/game.nex` | starts a `.nex`, snapshot or tape |
-| `jamctl.py dump screen.png` | the picture as it is now, as a PNG |
+| `jamctl.py dump screen.png` | the picture as it is now, as a PNG. A dump stops the Z80 for about 7 s, so the sound is silent while it runs: do not judge the sound during dumps |
 | `jamctl.py hdmiaudio on save` | HDMI sound on, and kept (`off` turns it off; alone it shows the state) |
 | `jamctl.py sound phones` | sound out: `off`, `speaker`, `phones` or `both` |
 | `jamctl.py status` | the board's state: clock, temperature, counters |
 | `jamctl.py reset 48` | a plain 48K (or `reset 128`) |
 | `jamctl.py help` | the list of all the board's commands |
+| `jamctl.py dcache` | (Next image, next-jam-5) the last file list the menu made: entries, card reads, time, sorted or not. `dcache limit <n>` (for tests) leaves folders of more than n entries unsorted; `dcache limit 0` goes back to the heap's limit |
 | `jamctl.py hangclear` | (Next image) clears the record of a hang of the main loop. The record stays in the RAM over restarts (not over power-off), so clear it before a check. |
 | `jamctl.py wifi join` | joins the network of `wifi.cfg` again |
 | `jamctl.py wifi join <name> <password> save` | joins a network and writes it to `wifi.cfg`. Type it by hand: do not keep a password in a script or a shell history. |
@@ -393,6 +416,39 @@ frame.
     no fault, the display never ran dry, and the chip stayed at 39 to 42.7 degrees C.
   - The Chase H.Q. soak had 24 sound underruns and 831 early lines in the 20 minutes, at stage
     starts and crashes.
+
+### The menu's file lists and the volume (next-jam-5)
+
+- **The faults, on next-jam-4**, with keys sent through the control port (the same path as a
+  real keyboard): opening `/zxspectrum/nex/all` (255 `.nex` files) restarted the board by the
+  watchdog; in the 21 entries of `/zxspectrum/nex`, PgDn went 0 -> 16 -> 11 and PgUp from 11
+  went to 16. A run of `test/menu/menucheck.py` on next-jam-4 ended early; it showed the page
+  key faults (4 checks failed) and that End did nothing.
+- **Why the board restarted.** The sort of a list read each entry from the card, and its pivot
+  was always the last entry. A folder copied nearly in order is the worst case for that: about
+  31,500 card reads for 255 entries, far more than the 8 s of the watchdog, with the main loop
+  stopped. The restart left the card without a `.dcache`, so the next open began again and
+  restarted the board again. Card reads of the sort, counted by `test/menu/sortreads.py`
+  (upstream -> next-jam-5): 255 entries in order 32,894 -> 2,174, reversed 32,894 -> 3,208, at
+  random 2,333 -> 2,473; 1,000 in order 501,499 -> 10,474; 3,000 reversed 4,504,499 -> 62,850.
+  The folder on the board's card: 31,762 -> 2,269.
+- **next-jam-5 on the board**: `test/menu/menucheck.py` 17 of 17. It reboots the board, checks
+  PgUp, PgDn, Home and End at both ends of the small and the big list, makes the list of `all`
+  again (no restart, made once, sorted, under 5 s, no temporary files left, `.dcache`
+  complete), opens it again (0.11 s; the first open 1.8 s), and loads a game by a letter and
+  Enter. A test limit of 100 entries showed the "Too many files to sort" message and the list in
+  card order. A test build that stopped feeding the watchdog after 0.5 s did not restart either:
+  the sort is now shorter than the watchdog.
+- **The rest of next-jam-5 on the board**: the test set at 336 MHz, 10 of 10 games at 49.97 to
+  50.05 frames a second, 9 of them with 0 early lines; Chase H.Q. Orig pace on the road had 43
+  early lines in that run. In five more runs each on the road: next-jam-5 0, 0, 0, 0 and 42
+  early lines, next-jam-4 0, 42, 0, 0 and 58, so this varies from run to run and is not new.
+  Dizzy 1, seven pictures, 7 of 7 the same as the PC harness. 20 downloads of 300 KB to the
+  card, all right at the first try; a short body refused and its file removed. No hang record
+  after any part. Free RAM at the start 7,040 bytes (next-jam-4 7,072).
+- **Lode Runner** (128K and Enhanced; title, the game's menu and a level with keys held): 49.98
+  to 50.01 frames a second, 0 early lines, 0 missed lines, 0 sound underruns. Its sound matches
+  the PC harness: pitch 1.00000, level within 0.1 dB, no gaps.
 
 ### HDMI sound (next-jam-2)
 
@@ -533,6 +589,10 @@ On one network with one access point, on 21 December, with the next-jam-3 releas
 
 ## Not tested
 
+- A real USB keyboard on the next-jam-5 image. The file list fixes were tested with keys sent
+  through the control port, which take the same path as a keyboard's (the HID usage goes into
+  the keyboard report). The faults were found with a real keyboard on next-jam-4.
+- The file list fixes in the plain Fruit Jam image and the Pico 1 images: they do not have them.
 - A real USB keyboard and a real USB pad with the games. The input for the tests came through
   the control port. The pad code maps a DragonRise pad (0079:0006) to Kempston and has host
   tests, but no pad was plugged in.
@@ -555,6 +615,17 @@ On one network with one access point, on 21 December, with the next-jam-3 releas
   load, but no slow card was tried.
 
 ## Known issues and open points
+
+- **The plain Fruit Jam image still has both file list faults.** It has the same 8 s watchdog,
+  so opening a big folder that is nearly in order restarts it in the same way, and its PgUp and
+  PgDn still wrap. The fixes are in the Next image only, so that the plain image stays the same
+  to the byte. The Pico 1 images have no watchdog: they wait instead, about 22 s for a folder of
+  255 entries nearly in order (estimated from the count of card reads).
+- **The stack while a list is made**: the deepest point of core 0 is 3,328 to 3,640 of its
+  4,096 bytes. That is upstream's path (the key, the sort, FatFs, the card); the fix added 8
+  bytes. It leaves little room: an open point.
+- **Chase H.Q. Orig pace on the road** has 0 to 58 early lines in a run, varying from run to run
+  (the same on next-jam-4).
 
 - **Cisco Heat**: the board and the PC harness part somewhere between frames 40 and 790. The
   point where they part depends on the host, so it was not found. In the rerun its second
@@ -622,8 +693,17 @@ needs these:
 
 - [Pico-PIO-USB](https://github.com/sekigon-gonnoc/Pico-PIO-USB) 0.7.2 with
   `patches/Pico-PIO-USB-fruitjam.patch` applied.
-- pico-hid-host with `patches/pico-hid-host-fruitjam.patch` applied. Each patch says how to
-  apply it.
+- pico-hid-host with `patches/pico-hid-host-fruitjam.patch` applied.
+- pico-dvi-menu at commit 66ca27c and pico-emu-utils at commit f989ab8, each with its patch
+  (the file list fixes of next-jam-5; they change the Next image only). These two patches are
+  in git's zero-context form and must be applied to exactly these commits:
+
+      git -C pico-dvi-menu checkout 66ca27c
+      git -C pico-dvi-menu apply --unidiff-zero ../pico-zxspectrum/patches/pico-dvi-menu-fruitjam.patch
+      git -C pico-emu-utils checkout f989ab8
+      git -C pico-emu-utils apply --unidiff-zero ../pico-zxspectrum/patches/pico-emu-utils-fruitjam.patch
+
+Each patch says at its top what it changes and how to apply it; `patches/README.md` lists them.
 
 Then:
 
@@ -648,6 +728,12 @@ local test server through a socket (`test_net.c`, 130 checks). The test
 server `test/net/server.py` serves small test files made by `test/net/maketaps.py`;
 `test/net/step2.py` runs the HTTP checks on the board against it.
 
+The menu's file lists: `python3 test/menu/sortreads.py` counts the card reads of the folder
+sort on the PC, for upstream's pivot and the one of the Next image, and stops with an error if
+a result is not sorted. `test/menu/menucheck.py` checks the file lists on a board running the
+Next image, by keys sent through the control port (it reboots the board first; it never sends 1,
+which deletes in a list).
+
 The menu shows the build date (`__DATE__`), and the SDK puts the same date in the image's
 binary info. The compiler takes `SOURCE_DATE_EPOCH` as UTC. Without it, `build.sh` takes the
 time of the last commit, and an image built by hand takes the day it is built. Build each
@@ -656,21 +742,22 @@ release from clean (a new build folder) with its date. Do not reuse a build fold
 
 | Release | `SOURCE_DATE_EPOCH` | Date in the menu |
 |---|---|---|
-| next-jam-4, next-jam-3 | `1797854400` (21 December 2026, 12:00 UTC) | Dec 21 2026 |
+| next-jam-5, next-jam-4, next-jam-3 | `1797854400` (21 December 2026, 12:00 UTC) | Dec 21 2026 |
 | next-jam-2, next-jam-1 | `1797768000` (20 December 2026, 12:00 UTC) | Dec 20 2026 |
 
 Built this way with the versions listed below, each release's tag gives its image byte for byte:
 
 | Image | Release | md5 |
 |---|---|---|
+| `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-5 (tag `next-jam-5`), the file lists of the menu, volume 192 | `f235892785dab1655e3684b1f3ce6f6d` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-4 (tag `next-jam-4`), the NINA versions and two fixes | `9d8e1fc6048f63b73ffba9de123da3f4` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-3 (tag `next-jam-3`), the downloader | `a0eef4d39bc61a25aedf52aabff43055` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-2 (tag `next-jam-2`), HDMI sound | `1bb62726f5d70a058da8f8bd95162e96` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-1 (tag `next-jam-1`) | `edbbc5cefe29db09f7e74a9cc574337d` |
-| `ZxSpectrumFruitJam_720x576x50Hz.uf2` (plain) | all four, built with `1797768000` | `5cc30c31f9f3f88bd4dec341b74ccd38` |
+| `ZxSpectrumFruitJam_720x576x50Hz.uf2` (plain) | all five, built with `1797768000` | `5cc30c31f9f3f88bd4dec341b74ccd38` |
 
 The plain image has not changed since next-jam-1, but its md5 depends on the date it is built
-with: with the date of next-jam-3 and next-jam-4 (`1797854400`) it is
+with: with the date of next-jam-3 to next-jam-5 (`1797854400`) it is
 `874e06532a6e17b9e103b28fde74911e`.
 
 The versions:
@@ -693,6 +780,9 @@ The files of this fork are MIT, as pico-zxspectrum is, with these exceptions:
 | `src/fruitjam/audio_i2s128.pio` | BSD-3-Clause | `audio_i2s.pio` of pico-extras (Raspberry Pi (Trading) Ltd., its notice kept), changed to 4 PIO cycles a bit for exactly 48,000 Hz |
 | `src/fruitjam/FruitJamWifi.c` | MIT | the order of the SPI steps of the NINA protocol is adapted from `spi_drv.cpp` of the esp32spi driver of [pimoroni-pico](https://github.com/pimoroni/pimoroni-pico): Copyright (c) 2021 Pimoroni Ltd, MIT. Its notice is kept in the file. |
 | `patches/pico-hid-host-fruitjam.patch`, `patches/Pico-PIO-USB-fruitjam.patch` | MIT, as the projects they change | changes to those projects |
+| `patches/pico-dvi-menu-fruitjam.patch` | MIT (our added lines) | a change to pico-dvi-menu, whose repository has no licence statement. Zero-context form for commit 66ca27c: our lines and, of the library, only file names, blob ids and line numbers; no line of its text. The library is not redistributed here and remains its author's. |
+| `patches/pico-emu-utils-fruitjam.patch` | MIT (our added lines) | a change to pico-emu-utils, whose repository has no licence statement. Zero-context form for commit f989ab8, the same way as the row above. |
+| `test/menu/menucheck.py`, `test/menu/sortreads.py` | MIT | new: the file list check on the board, and the count of the sort's card reads on the PC |
 
 Each of these files carries its SPDX line and says where it comes from.
 

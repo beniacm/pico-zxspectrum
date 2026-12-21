@@ -21,7 +21,9 @@
 > runs enhanced ZX Spectrum games made by nxc (`.nex`), besides the plain
 > 48K and 128K Spectrum. It can send its sound in the HDMI signal and fetch
 > files over WiFi from a zxdb-dl server: see **[docs/next/fruitjam.md](docs/next/fruitjam.md)**
-> and [docs/next/nxc-build.md](docs/next/nxc-build.md).
+> and [docs/next/nxc-build.md](docs/next/nxc-build.md). Its build needs small patches to four
+> libraries (pico-dvi-menu, pico-emu-utils, pico-hid-host, Pico-PIO-USB) at pinned versions:
+> see [patches/README.md](patches/README.md).
 >
 > Start at **[docs/next/README.md](docs/next/README.md)**: what is there, the
 > limits, how far it is tested (most of it on a PC only so far), and texts

@@ -1,0 +1,127 @@
+Fruit Jam change to pico-emu-utils (https://github.com/fruit-bat/pico-emu-utils), for the
+Fruit Jam Next image only: every added line is under ZX_SPECTRUM_NEXT, so the other images
+build as before.
+
+1. The folder sort of the file lists (FatFsDirCacheSorter) takes the median of the first,
+   middle and last entries as its pivot and sorts the smaller part first. Its pivot was the
+   last entry: a folder that is nearly in order took about 31,500 card reads for 255 entries,
+   longer than the board's 8 s watchdog, and the board restarted.
+2. While a list is made, each entry read calls the board (fj_dcache_step in
+   src/fruitjam/FruitJamFsGuard.c), which feeds the watchdog for at most 60 s.
+3. The index of the sort is made only when the heap has room for it. A bigger folder is listed
+   in the order of the card.
+
+Applies to commit f989ab8 with git's zero-context form. In the pico-emu-utils clone:
+    git checkout f989ab8
+    git apply --unidiff-zero ../pico-zxspectrum/patches/pico-emu-utils-fruitjam.patch
+
+The pico-emu-utils repository has no licence statement. This patch holds only our added lines
+(MIT, as the rest of the Fruit Jam changes) and, of the library, only the file names and the
+line numbers that place them: no line of the library's own text. See patches/README.md.
+
+diff --git a/src/FatFsDirCache.cpp b/src/FatFsDirCache.cpp
+index a7011ab..7cdb44c 100644
+--- a/src/FatFsDirCache.cpp
++++ b/src/FatFsDirCache.cpp
+@@ -16,0 +17,9 @@
++#if ZX_SPECTRUM_NEXT
++// Fruit Jam Next image only (FruitJamFsGuard.c): a list made again tells the board when it starts,
++// that it goes on (each entry), when it ends, and whether it was too big to sort
++extern "C" void fj_dcache_begin(void);
++extern "C" void fj_dcache_step(void);
++extern "C" void fj_dcache_end(bool ok);
++extern "C" bool fj_dcache_too_big(void);
++#endif
++
+@@ -82,0 +92,3 @@
++#if ZX_SPECTRUM_NEXT
++    fj_dcache_step();
++#endif
+@@ -127,0 +140,3 @@
++#if ZX_SPECTRUM_NEXT
++  fj_dcache_begin();
++#endif
+@@ -135,0 +151,3 @@
++#if ZX_SPECTRUM_NEXT
++  const bool created = ok;
++#endif
+@@ -137,0 +156,10 @@
++#if ZX_SPECTRUM_NEXT
++  // Too many entries for the heap: the list is kept in the order of the card (it is complete)
++  if (created && !ok && fj_dcache_too_big()) {
++    remove(".dcache.srt");
++    const std::string from = cachePath(".dcache.tmp");
++    const std::string to = cachePath(".dcache");
++    ok = f_rename(from.c_str(), to.c_str()) == FR_OK;
++  }
++  else
++#endif
+@@ -147,0 +176,3 @@
++#if ZX_SPECTRUM_NEXT
++  fj_dcache_end(ok);
++#endif
+diff --git a/src/FatFsDirCacheSorter.cpp b/src/FatFsDirCacheSorter.cpp
+index fbe9049..6ea9d16 100644
+--- a/src/FatFsDirCacheSorter.cpp
++++ b/src/FatFsDirCacheSorter.cpp
+@@ -12,0 +13,8 @@
++#if ZX_SPECTRUM_NEXT
++// Fruit Jam Next image only (FruitJamFsGuard.c): the sort may take a few seconds on the card, so
++// each read tells the board that the work goes on (the watchdog); and the index of the sort is
++// only made when the heap has room for it, else the list stays in the order of the card.
++extern "C" void fj_dcache_step(void);
++extern "C" bool fj_dcache_room(uint32_t entries);
++#endif
++
+@@ -21,0 +30,4 @@
++#if ZX_SPECTRUM_NEXT
++  if (!fj_dcache_room(l)) return; // no room for the index; sort() will fail
++  _stack.reserve(64);
++#endif
+@@ -30,0 +43,3 @@
++#if ZX_SPECTRUM_NEXT
++      _index.size() == _is->size() &&
++#endif
+@@ -42,0 +58,3 @@
++#if ZX_SPECTRUM_NEXT
++  fj_dcache_step();
++#endif
+@@ -117,0 +136,23 @@
++#if ZX_SPECTRUM_NEXT
++      // The pivot is the middle one of the first, middle and last entries (the last alone makes
++      // a folder that is nearly in order cost n*n/2 reads of the card: 31,500 for 255 entries).
++      // It is moved to the end, where the loop below expects it. Only two entries are held at a
++      // time (each is 288 bytes on the stack of the menu), so the first may be read twice.
++      {
++        const int32_t mid = low + (span >> 1);
++        FILINFO a;
++        if (!(read(low, &a) && read(mid, &pivot))) return false;
++        const bool lowFirst = compare(&a, &pivot) <= 0;         // low <= mid
++        if (!read(high, &a)) return false;
++        const bool midFirst = compare(&pivot, &a) <= 0;         // mid <= high
++        int32_t m = mid;
++        if (lowFirst != midFirst) {
++          // mid is the biggest or the smallest: the median is low or high
++          if (!read(low, &pivot)) return false;
++          const bool lowBeforeHigh = compare(&pivot, &a) <= 0;
++          m = (lowFirst ? lowBeforeHigh : !lowBeforeHigh) ? high : low;
++          if (m == high) pivot = a;
++        }
++        if (m != high) swap(m, high);
++      }
++#else
+@@ -118,0 +160 @@
++#endif
+@@ -130,0 +173,10 @@
++#if ZX_SPECTRUM_NEXT
++      // The bigger part is pushed first, so the smaller is done first and the stack stays short
++      // (at most about 2 * log2(n) spans)
++      if (pi - low > high - pi) {
++        if (!(push(low, max(low, pi - 1)) && push(min(pi + 1, high), high))) return false;
++      }
++      else {
++        if (!(push(min(pi + 1, high), high) && push(low, max(low, pi - 1)))) return false;
++      }
++#else
+@@ -131,0 +184 @@
++#endif

@@ -1,0 +1,92 @@
+Fruit Jam change to pico-dvi-menu (https://github.com/fruit-bat/pico-dvi-menu), for the
+Fruit Jam Next image only: every added line is under ZX_SPECTRUM_NEXT, so the other images
+build as before.
+
+1. PgUp and PgDn in a file list stop at the first and the last entry. Before, the cursor
+   moved by a page modulo the number of entries, so near an end it went a few lines the
+   other way.
+2. Home and End go to the first and the last entry.
+3. The key repeat counts from the end of what the key did, not from the press. After a slow
+   open of a big folder, the Enter that opened it repeated and started the first file.
+
+Applies to commit 66ca27c with git's zero-context form. In the pico-dvi-menu clone:
+    git checkout 66ca27c
+    git apply --unidiff-zero ../pico-zxspectrum/patches/pico-dvi-menu-fruitjam.patch
+
+The pico-dvi-menu repository has no licence statement. This patch holds only our added lines
+(MIT, as the rest of the Fruit Jam changes) and, of the library, only the file names and the
+line numbers that place them: no line of the library's own text. See patches/README.md.
+
+diff --git a/src/PicoExplorer.cpp b/src/PicoExplorer.cpp
+index 348670d..f911d09 100644
+--- a/src/PicoExplorer.cpp
++++ b/src/PicoExplorer.cpp
+@@ -87,0 +88,10 @@
++#if ZX_SPECTRUM_NEXT
++      case 2:   // Home: the first entry
++      case 3:   // End: the last entry
++      {
++        const int32_t n = optionCount();
++        _i = (ascii == 2 || n <= 0) ? 0 : n - 1;
++        repaint();
++        return false;
++      }
++#endif
+@@ -183,0 +194,14 @@
++#if ZX_SPECTRUM_NEXT
++// Fruit Jam Next image: a page down or up stops at the last or first entry (the index wrapped
++// around before, so near an end the cursor jumped a few lines the other way)
++void PicoExplorer::pageDown() {
++  const int32_t n = optionCount();
++  _i = (n <= 0) ? 0 : (_i + _r >= n ? n - 1 : _i + _r);
++  repaint();
++}
++
++void PicoExplorer::pageUp() {
++  _i = (_i - _r < 0) ? 0 : _i - _r;
++  repaint();
++}
++#else
+@@ -192,0 +217 @@
++#endif
+diff --git a/src/PicoWinHidKeyboard.cpp b/src/PicoWinHidKeyboard.cpp
+index 11fee75..c0d4c84 100644
+--- a/src/PicoWinHidKeyboard.cpp
++++ b/src/PicoWinHidKeyboard.cpp
+@@ -131,0 +132,8 @@
++#if ZX_SPECTRUM_NEXT
++  // Fruit Jam Next image: the repeat delay counts from the end of what the key did (opening a big
++  // folder takes a second or two; counted from the press, the key repeated at once after it, and
++  // an Enter on a folder then also opened the first file in it)
++  const bool r = _display->keyPressed(keycode, modifiers, ascii);
++  repeat_timer = time_us_64();
++  return r;
++#else
+@@ -133,0 +142 @@
++#endif
+@@ -146,0 +156,4 @@
++#if ZX_SPECTRUM_NEXT
++      // The next repeat a repeat time after this one ended (no burst to catch up after a slow one)
++      repeat_timer = time_us_64() - (REPEAT_START_DELAY_US - REPEAT_AGAIN_DELAY_US);
++#else
+@@ -147,0 +161 @@
++#endif
+diff --git a/src/PicoWizExplorer.cpp b/src/PicoWizExplorer.cpp
+index 1e409a2..9425f10 100644
+--- a/src/PicoWizExplorer.cpp
++++ b/src/PicoWizExplorer.cpp
+@@ -2,0 +3,4 @@
++#if ZX_SPECTRUM_NEXT
++extern "C" bool fj_dcache_too_big(void);  // FruitJamFsGuard.c
++#endif
++
+@@ -155,0 +160,9 @@
++#if ZX_SPECTRUM_NEXT
++  // Fruit Jam Next image: a folder with more entries than the heap can sort is listed in the
++  // order of the card, and the user is told so (Esc goes back to the list)
++  if (fj_dcache_too_big()) {
++    _utils->showError([=](PicoPen *pen) {
++      pen->printAtF(0, 0, false, "Too many files to sort: listed in card order (Esc)");
++    });
++  }
++#endif

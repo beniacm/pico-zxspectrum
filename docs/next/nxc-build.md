@@ -37,6 +37,12 @@ From the pico-zxspectrum folder:
 - `--match PAT`: only the patches whose name matches, such as `--match "dizzy*"`.
 - `--sets X`: the colour sets. `all` (the default), `none`, or one set by name, such as
   `--sets Enhanced`.
+- `--trainer N`: a trainer (cheat) by number from 1 or by name, as nxc.py lists it, such as
+  `--trainer "Infinite lives"`. It is on in each `.nex` made. You can give it more than once.
+  Use it with `--match`: other patches have other trainers, and nxc.py refuses a name the
+  patch does not have.
+- `--menu`: `.nex` files with nxc's menu instead; see
+  [Games with nxc's menu](#games-with-nxcs-menu---menu).
 
 It writes these files:
 
@@ -58,7 +64,9 @@ pictures are not in the patch but in a picture pack beside it, `NAME.nxb`. The g
 pack from the card while it runs, by the path that nxc's loader writes into it. The Fruit Jam's
 Next image reads such packs since next-jam-6 ([fruitjam.md](fruitjam.md#painted-scenery-the-nxb-picture-packs)).
 
-`tools/nxc_build.py` does not make these builds. Use nxc's own converter for each one:
+The bare builds of `tools/nxc_build.py` leave Painted scenery off. Its `--menu` builds
+([below](#games-with-nxcs-menu---menu)) have the pack's path written in, and the toggle can be
+chosen in the menu. For a bare `.nex` with Painted scenery, use nxc's own converter:
 
 1. See what the patch offers. With only the patch, nxc.py lists it: its colour sets, its
    toggles, and its pack and the toggle the pack is for (usually "Painted scenery"):
@@ -91,3 +99,39 @@ of a pack make a short hiccup at the start of a game or of play; see
 
 The packs are part of nxc; the `.nex` files are made from your games. Keep them for your own use
 and do not share them.
+
+## Games with nxc's menu (--menu)
+
+A `.nex` from nxc can also carry nxc's own menu. The menu shows when the game starts; there you
+choose the colour set, the toggles (such as Painted scenery) and the trainers (cheats: infinite
+lives and so on), then press ENTER to play. One file per game then has all of its choices.
+
+    python3 tools/nxc_build.py --menu --nxc PATH/TO/nxc --games PATH/TO/YOUR/GAMES --out nex-menu
+
+- It writes one `.nex` for each patch (`NAME.nex`), no files per colour set; `--sets` has no
+  effect.
+- The files are made for a 2MB Next (nxc.py `--ram 2mb`), as the Fruit Jam's Next image is: an
+  option that needs more memory than that is left out of the menu.
+- For a patch with a picture pack, the pack's path `C:/nxc/FOLDER/PACK.nxb` is written in,
+  where FOLDER is the patch's folder. In `index.tsv` the message column of that line says where
+  the pack goes on the Fruit Jam's card: `/zxspectrum/nxc/FOLDER/PACK.nxb`. The script prints
+  these lines at the end too.
+- `--trainer N` chooses that trainer at the start of the menu.
+- nxc.py refuses the menu for a few builds ("this build cannot carry its menu"), for example
+  when the game with all its options needs more memory than the Next has. Such a patch is
+  listed as failed; use the bare files of that game (without `--menu`).
+
+Use the menu with the keyboard:
+
+- the digit keys of the menu's lines switch a choice on or off;
+- ENTER starts the game;
+- BREAK (CAPS SHIFT and SPACE) leaves the menu: it asks for a soft reset of the Next (Next
+  register 0x02). A Next then starts NextZXOS again; the Fruit Jam's Next image starts the
+  plain 128K Spectrum again, as "Reset 128K ZX Spectrum" of the board's menu does. Images
+  without this (next-jam-8 and older) stop there; use Reset in the board's menu.
+
+The pad does not work in nxc's menu: it reads only the keyboard. Once the game runs, the pad
+works as for any `.nex`.
+
+Put the menu files in their own folder under `/zxspectrum/nex`, such as
+`/zxspectrum/nex/menu`, so that the bare files of the same games stay apart.

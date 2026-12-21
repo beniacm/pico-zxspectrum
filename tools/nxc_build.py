@@ -15,6 +15,15 @@ For each patch it writes one bare .nex (no menu: the choices are fixed in it) an
 colour set the patch has (Enhanced and so on, unless --sets none), plus index.tsv: one line for
 each file it tried, and a summary line at the end.
 
+With --menu it writes instead one .nex for each patch that carries nxc's menu: the colour sets,
+toggles and trainers (cheats) are chosen on the Spectrum each time the game starts. These are
+made for a 2MB Next (nxc.py --ram 2mb). For a patch with a picture pack (Painted scenery) the
+pack's path on the card, C:/nxc/FOLDER/PACK.nxb, is written in (--pack-path); index.tsv then
+says where the pack goes on the Fruit Jam's card: /zxspectrum/nxc/FOLDER/PACK.nxb.
+
+--trainer N (repeatable) is given to nxc.py for each .nex: in a bare .nex that trainer is on;
+in a menu .nex it is chosen at the start of the menu.
+
 Where the games come from (give one or both):
   --card DIR   a Next card's nxc folder (or a copy of it): one folder per game, with the .nxc
                and the game file side by side, as nxc's loader wants it; nxc.py finds the game
@@ -80,6 +89,13 @@ def colour_sets(info):
     if on: return [on.group(2)]
     parts = line.split(', ')
     return [p for p in parts if p and p != '(default)']
+
+
+def pack_name(info):
+    """The file name of the patch's picture pack from nxc.py's info ('pack: NAME.nxb beside it,
+    ...'), or None."""
+    m = re.search(r'^pack: (.+?\.nxb) beside it', info, re.M)
+    return m.group(1) if m else None
 
 
 def accepts(info):
@@ -158,12 +174,23 @@ def one(job, a, nxc, games):
     if rc != 0:
         return [(rel, '-', 'fail', '', '', tidy(info))]
     sets = colour_sets(info)
-    if a.sets == 'none': sets = []
+    common = sum((['--trainer', t] for t in a.trainer), [])
+    note = ''
+    if a.menu:
+        # one .nex with nxc's menu: no colour sets of its own; the pack's path written in
+        sets = []
+        common += ['--ram', '2mb']
+        pack = pack_name(info)
+        if pack:
+            folder = os.path.basename(os.path.dirname(patch))
+            common += ['--pack-path', 'C:/nxc/%s/%s' % (folder, pack)]
+            note = 'pack: copy %s (beside the patch) to /zxspectrum/nxc/%s/%s' % (pack, folder, pack)
+    elif a.sets == 'none': sets = []
     elif a.sets != 'all': sets = [x for x in sets if x.lower() == a.sets.lower() or slug(x).lower() == slug(a.sets).lower()]
 
     def build(game_args, out, extra):
         if os.path.exists(out): os.remove(out)
-        rc, msg = nxc.run([patch] + game_args + ['--bare', '-o', out] + extra)
+        rc, msg = nxc.run([patch] + game_args + ([] if a.menu else ['--bare']) + ['-o', out] + common + extra)
         ok = rc == 0 and os.path.exists(out)
         if not ok and os.path.exists(out): os.remove(out)
         return ok, msg
@@ -189,7 +216,7 @@ def one(job, a, nxc, games):
         nogame = not tried or (not game_args and 'not beside the patch' in msg.lower())
         if not tried: msg = 'no game file of a length the patch lists'
         return [(rel, '-', 'no game' if nogame else 'fail', '', '', tidy(msg))]
-    rows.append((rel, found, 'ok', os.path.basename(base), md5(base), ''))
+    rows.append((rel, found, 'ok', os.path.basename(base), md5(base), note))
 
     # One for each colour set; a name with a comma in it comes in parts: put them together again
     i = 0
@@ -214,6 +241,10 @@ def main():
     ap.add_argument('--out', required=True, help='the folder for the .nex files and index.tsv')
     ap.add_argument('--match', help='only the patches whose file or folder name matches this pattern (* and ?, no case)')
     ap.add_argument('--sets', default='all', help='colour sets: all (default), none, or one set by name (as Enhanced)')
+    ap.add_argument('--menu', action='store_true',
+                    help="one .nex per patch with nxc's menu (sets, toggles, trainers chosen as it starts), for a 2MB Next")
+    ap.add_argument('--trainer', action='append', default=[],
+                    help='a trainer by number from 1 or by name, given to nxc.py for each .nex; repeatable')
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 4, help='patches at once')
     a = ap.parse_args()
     if not os.path.isfile(os.path.join(a.nxc, 'tools', 'nxc.py')):
@@ -239,6 +270,7 @@ def main():
     for rows in results:
         for r in rows:
             if r[2] != 'ok': print('%s: %s: %s' % (r[2], r[0], r[5]))
+            elif r[5]: print('%s: %s' % (r[0], r[5]))
     return 0 if not failed else 1
 
 

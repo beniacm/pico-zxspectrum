@@ -47,7 +47,7 @@ The image reads and writes only inside the folder `/zxspectrum`:
 | `/zxspectrum/nxc/<folder>/<name>.nxb` | the picture packs of nxc patches with Painted scenery, in folders named as on a Next's card (see [Painted scenery](#painted-scenery-the-nxb-picture-packs)) |
 | `/zxspectrum/snapshots/` | `.z80` snapshots |
 | `/zxspectrum/tapes/` | `.tap` and `.tzx` tapes |
-| `/zxspectrum/.config` | the menu's settings (Settings, Save; "Pad B" is saved at once). 16 bytes in the Next image since next-jam-7, 12 in the other images |
+| `/zxspectrum/.config` | the menu's settings (Settings, Save; "Pad B" and the joystick type Keys are saved at once). 28 bytes in the Next image since next-jam-9 (16 in next-jam-7 and next-jam-8), 12 in the other images |
 | `/zxspectrum/fruitjam.cfg` | settings that the board writes: `sound=` (sound out), `video=`, `hdmi=on` or `hdmi=off` (HDMI sound) |
 | `/zxspectrum/wifi.cfg` | the WiFi network and its password, and the download service (see [The downloader](#the-downloader-wifi)). **The password is in clear text.** |
 | `/zxspectrum/tapes/downloads/`, `snapshots/downloads/`, `nex/downloads/`, `downloads/` | files fetched by the downloader |
@@ -87,7 +87,8 @@ nxc's own converter and needs its `.nxb` pack on the card; nxc-build.md has the 
     to sort in the free memory (more than about 1,900 entries) is listed in the order of the
     card, and the menu says "Too many files to sort: listed in card order (Esc)".
 - **Input**: a USB keyboard is the Spectrum keyboard. A USB pad is a Kempston joystick (or a
-  Sinclair one, menu Joystick); see [The pad](#the-pad-and-the-setting-pad-b).
+  Sinclair one, menu Joystick), or in the Next image since next-jam-9 it can press keys of your
+  choice (the joystick type Keys); see [The pad](#the-pad-and-the-setting-pad-b).
 - **Sound out**: Settings, Audio, "Sound out" cycles Headphones, Both, Speaker, Off. It starts
   with the speaker off and the headphones on. The choice is kept in `/zxspectrum/fruitjam.cfg`.
 - **Volume**: the Next image starts at 192 when no volume is saved (next-jam-4 and earlier, and
@@ -159,6 +160,7 @@ run only (not saved; `only` is "Up, stick up off").
   Fruit Jam image saves 12 bytes, so the setting is lost when the plain image saves its
   settings.
 - It takes 68 bytes of RAM (next-jam-7), and L and R in the menu 8 more (next-jam-8).
+- In next-jam-9 the settings file is 28 bytes (see below); "Pad B" stays where it was.
 
 **L and R in the menu** (next-jam-8, Next image only): while the menu is shown, the pad's L is
 the keyboard's Page Up and R its Page Down.
@@ -168,6 +170,54 @@ the keyboard's Page Up and R its Page Down.
 - In the download window they turn the pages of the results.
 - On the volume screen R raises and L lowers the volume, as Page Down and Page Up do there.
 - The other screens do nothing with them. In a game nothing changed: L is SPACE, R is not used.
+
+**The joystick type Keys** (next-jam-9, Next image only): menu Joystick, item 5. Each control of
+the DragonRise pad presses one Spectrum key: up, down, left, right, A, B, X, Y, L, R and Select
+(Start stays the menu). It is for games that read only keys.
+
+- Choosing the item turns the type on (saved at once) and opens its screen:
+  - the stick's up and down choose a line; left and right step its key through none, A to Z,
+    0 to 9, Space, Enter, Caps Shift and Symbol Shift (held, it repeats);
+  - the last line, "Set all", steps between the presets "QAOP + Space" and "Cursor (5 6 7 8, 0)"
+    and sets the whole table at once;
+  - on a keyboard: the arrows work as the stick, and a letter, digit, Space or Enter sets the
+    key of the line at once;
+  - A, Esc, or Start held for a second leave the screen. The table is saved as you leave.
+- The defaults (the same as "QAOP + Space"): up Q, down A, left O, right P, A Space; B, X, Y and
+  R none; L Space and Select Enter, as before. "Cursor" is 7, 6, 5, 8 for up, down, left, right,
+  and 0 for A.
+- In this type the DragonRise pad gives nothing to the Kempston and Sinclair ports, and "Pad B"
+  is not used (the menu says "not with Keys"). Another USB pad (generic HID) stays on the port
+  of the joystick type chosen before.
+- Choosing Kempston or Sinclair turns Keys off (saved at once).
+- The pad's keys and the real keyboard act together: two controls on one key press it once, and
+  a key held on the pad and on the keyboard is just down.
+- In the menu the pad moves the menu as before.
+- There is one table for all games; there are no tables per game. Those would need the name of
+  the game that runs and a small file for each game, read when the game is loaded.
+
+**The pad test** (next-jam-9, Next image only): menu Joystick, item 6, a live view of the pad of
+the menu and of Kempston:
+
+- its USB id (or "no pad"; another pad is shown by its id and its directions only);
+- the last report of the pad in hex, and on its own line the last report sent by the control
+  port (`hid pad`);
+- the directions as decoded (stick and D-pad) and the hat, so a diagonal of the D-pad shows;
+- the buttons A B X Y L R Select Start by name, inverted while pressed;
+- the joystick type with "Pad B", and what the game gets: the Kempston bits, the Sinclair keys,
+  or with Keys the keys pressed.
+
+While it is open the pad does not move the menu. Leave it with Esc, or Start held for a second.
+
+Both screens are one window, `src/fruitjam/FruitJamPadWin.cpp`, in the Fruit Jam code; the menu
+library is not changed. While a screen is open, the pad's controls go to it instead of to the
+menu, and L and R are not page keys.
+
+**The settings file in next-jam-9** is 28 bytes. Byte 15 stays unused (it was padding in
+next-jam-7 and next-jam-8, and may hold anything in their files). Byte 16 is the type Keys (1 on),
+bytes 17 to 27 are the table. next-jam-7 and next-jam-8 read their 16 bytes of the longer file;
+when they save, they cut the file back to 16 bytes, and next-jam-9 then reads Keys as off with
+the default table. A file of 12, 13 or 16 bytes gives the defaults too.
 
 ## Painted scenery: the .nxb picture packs
 
@@ -497,6 +547,7 @@ port under `/sys/class/tty` (Linux). The commands most people need:
 | `jamctl.py dcache` | (Next image, next-jam-5) the last file list the menu made: entries, card reads, time, sorted or not. `dcache limit <n>` (for tests) leaves folders of more than n entries unsorted; `dcache limit 0` goes back to the heap's limit |
 | `jamctl.py esx` | (Next image, next-jam-6) the esxDOS calls of the program: the calls of each kind, the bytes, the errors, the total time and the longest call (its code, bytes and frame), the files open now, the longest turn of the main loop and the free RAM. `esx log` adds the last 32 calls (frame, code, bytes, time, result); `esx reset` sets the figures to 0 |
 | `jamctl.py padb up` | (Next image, next-jam-7) the setting "Pad B" for this run: `fire`, `up` or (next-jam-8) `only` for "Up, stick up off"; alone it shows it. Not saved: the menu item saves it |
+| `jamctl.py padkeys` | (Next image, next-jam-9) the joystick type Keys: alone it shows the type, whether a screen has the pad, and the table. `padkeys on` or `off`, `padkeys preset 0` or `1` (QAOP + Space, Cursor), and `padkeys <control> <key>` (controls `up down left right a b x y l r select`; keys `a` to `z`, `0` to `9`, `enter`, `space`, `caps`, `sym`, or `none`) set them for this run. Not saved: the menu saves them |
 | `jamctl.py hangclear` | (Next image) clears the record of a hang of the main loop. The record stays in the RAM over restarts (not over power-off), so clear it before a check. |
 | `jamctl.py wifi join` | joins the network of `wifi.cfg` again |
 | `jamctl.py wifi join <name> <password> save` | joins a network and writes it to `wifi.cfg`. Type it by hand: do not keep a password in a script or a shell history. |
@@ -580,6 +631,44 @@ frame.
     no fault, the display never ran dry, and the chip stayed at 39 to 42.7 degrees C.
   - The Chase H.Q. soak had 24 sound underruns and 831 early lines in the 20 minutes, at stage
     starts and crashes.
+
+### The joystick type Keys and the pad test (next-jam-9)
+
+All with pad reports sent through the control port (`hid pad`, the same path as the pad's own
+reports).
+
+- **The pad test**: 9 of 9. A, B, X, Y, L, R and Select are each shown inverted. The stick
+  up-right shows Up and Right, and the game gets Right with Kempston and "Up, stick up off", and
+  Right and Up with Up. The hat down-left shows Down and Left. With Keys the game gets Q and P.
+  The pad does not move the menu while the screen is open; Start tapped stays; Start held for
+  1.6 s and Esc leave, and then the pad moves the menu again.
+- **Keys in BASIC**: in 48K BASIC, after "10 REM", the stick's up, down, left, right, A, B, X and
+  Select typed and entered "10 REM qaop ".
+- **The definition screen from the pad alone**: 11 of 11. "Set all" to Cursor (up 7, A 0) and
+  back; B stepped to M; A leaves, and the file is 28 bytes with the type on and B = M; X set to K
+  from the keyboard; Esc leaves. After a restart the table was the same, and the pad typed
+  "qaop mk".
+- **Kempston afterwards**: choosing Kempston turns Keys off (saved). Then Dizzy 1, with a report
+  held for 25 frames, gives the same pictures as next-jam-8: no input, the stick up, A, B with
+  Up, right, and up-right with "Up, stick up off" (0 pixels differ in each).
+- **Two faults found on the board and fixed before the release**:
+  - the pad test mixed a report sent over the control port with the pad's own; it now shows it
+    on its own line;
+  - a button still held as a screen was left (A, which leaves the Keys screen) was taken as a
+    new press by the menu, which chose the item again. The menu's own pad state now follows the
+    pad while a screen has it.
+- **The release image** (built twice from clean to the same bytes):
+  - `test/menu/menucheck.py`: no check failed (the deepest point of the stack: 3,224 of 4,096
+    bytes; next-jam-8: 3,144).
+  - Dizzy 1, seven pictures: 7 of 7 the same as the PC harness.
+  - No hang record. Free RAM 5,960 bytes at the start (next-jam-8: 6,416).
+  - The test set of 10 games was not run again for this release: next-jam-9 changes only the
+    pad and the menu.
+- **PC**: in `test/host/test_fruitjam_pad.cpp`, `test_pad_controls` (the controls of a report:
+  the stick, the hat, each button), `test_pad_keys_table` (both presets, a diagonal gives two
+  keys, two controls on one key press it once, B X Y R none, Start never a key, a code that is
+  not a key presses nothing) and `test_pad_keys_names_and_steps` (stepping goes through the 40
+  keys once each and back, the names, the valid codes, the presets valid).
 
 ### "Up, stick up off" and L and R in the menu (next-jam-8)
 
@@ -885,6 +974,10 @@ On one network with one access point, on 21 December, with the next-jam-3 releas
   short names would not match the folder names on the Jam's card.
 - **"Up, stick up off" and L and R in the menu with a pad in the hand.** They were tested with
   pad reports sent through the control port.
+- **The Keys screen and the pad test with a pad in the hand** (next-jam-9). They were tested
+  with pad reports sent through the control port.
+- **The test set of 10 games on the next-jam-9 image.** It was not run again: next-jam-9 changes
+  only the pad and the menu.
 - **A real USB keyboard on the next-jam-8 image** (and on next-jam-5 to next-jam-7). The file
   list fixes of next-jam-5 were tested with keys sent through the control port, which take the
   same path as a keyboard's (the HID usage goes into the keyboard report). The faults were found
@@ -1005,7 +1098,10 @@ The open points are also issues of this fork, linked by number below.
 - **The Pico 1 images** (round 4b): the hardware test and the Next demo on a real Next are still
   to be done ([issue 15](https://github.com/beniacm/pico-zxspectrum/issues/15)).
 - **"Pad B" and the plain image**: the plain Fruit Jam image saves the settings file in its
-  old size (12 bytes), so a save there sets "Pad B" back to Fire for the Next image.
+  old size (12 bytes), so a save there sets "Pad B" back to Fire for the Next image, and the
+  joystick type Keys back to off with the default table. A save in next-jam-7 or next-jam-8 does
+  the same for Keys.
+- **The joystick type Keys has one table for all games**; there are no tables per game.
 - **One unexplained restart** was seen once, on an earlier test build, and not since.
 - **Corrected (next-jam-4): there was no main-loop stall.** The next-jam-3 notes listed "one
   main-loop stall, not explained", in the read of an ESP reply. That record came from the hang
@@ -1018,10 +1114,12 @@ The open points are also issues of this fork, linked by number below.
   1.7 to 1.8 MB). Up to next-jam-3, a card about 8 times slower than the board's own could have
   made the 8 s watchdog restart the board during a load. next-jam-4 feeds the watchdog for each
   piece it reads.
-- **Free RAM** is about 6.4 KB at the start in next-jam-8 (6,416 bytes; 6,440 in next-jam-7,
-  6,464 in next-jam-6, 7,040 in next-jam-5, 9,152 in next-jam-2). The `esx` figures of the
-  control port take 452 bytes, the setting "Pad B" 68 and L and R in the menu 8. In next-jam-6
-  it was 6,368 bytes after the downloads of the release check.
+- **Free RAM** is about 6.0 KB at the start in next-jam-9 (5,960 bytes; 6,416 in next-jam-8,
+  6,440 in next-jam-7, 6,464 in next-jam-6, 7,040 in next-jam-5, 9,152 in next-jam-2). The `esx`
+  figures of the control port take 452 bytes, the setting "Pad B" 68, L and R in the menu 8, and
+  the Keys and pad test screens 400 bytes of static RAM (296 of data, 104 of code that runs from
+  RAM) and about 56 of heap. In next-jam-6 it was 6,368 bytes after the downloads of the release
+  check.
 
 ## Building
 
@@ -1087,13 +1185,14 @@ release from clean (a new build folder) with its date. Do not reuse a build fold
 
 | Release | `SOURCE_DATE_EPOCH` | Date in the menu |
 |---|---|---|
-| next-jam-8, next-jam-7, next-jam-6, next-jam-5, next-jam-4, next-jam-3 | `1797854400` (21 December 2026, 12:00 UTC) | Dec 21 2026 |
+| next-jam-9, next-jam-8, next-jam-7, next-jam-6, next-jam-5, next-jam-4, next-jam-3 | `1797854400` (21 December 2026, 12:00 UTC) | Dec 21 2026 |
 | next-jam-2, next-jam-1 | `1797768000` (20 December 2026, 12:00 UTC) | Dec 20 2026 |
 
 Built this way with the versions listed below, each release's tag gives its image byte for byte:
 
 | Image | Release | md5 |
 |---|---|---|
+| `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-9 (tag `next-jam-9`), the joystick type Keys and the pad test | `2e7570ca9138a098772e7572cbf5a0ef` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-8 (tag `next-jam-8`), "Pad B: Up, stick up off", L and R as page keys in the menu | `67f4e72cb45f9cac78ddfe7169fc3976` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-7 (tag `next-jam-7`), the setting "Pad B" | `1abfb189ca3c276a65876a2b5c47a1d3` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-6 (tag `next-jam-6`), Painted scenery (the esxDOS calls, the open files), `esx` | `a26e2dc59d678df34cc2fd908c111534` |
@@ -1102,10 +1201,10 @@ Built this way with the versions listed below, each release's tag gives its imag
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-3 (tag `next-jam-3`), the downloader | `a0eef4d39bc61a25aedf52aabff43055` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-2 (tag `next-jam-2`), HDMI sound | `1bb62726f5d70a058da8f8bd95162e96` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-1 (tag `next-jam-1`) | `edbbc5cefe29db09f7e74a9cc574337d` |
-| `ZxSpectrumFruitJam_720x576x50Hz.uf2` (plain) | all eight, built with `1797768000` | `5cc30c31f9f3f88bd4dec341b74ccd38` |
+| `ZxSpectrumFruitJam_720x576x50Hz.uf2` (plain) | all nine, built with `1797768000` | `5cc30c31f9f3f88bd4dec341b74ccd38` |
 
 The plain image has not changed since next-jam-1, but its md5 depends on the date it is built
-with: with the date of next-jam-3 to next-jam-8 (`1797854400`) it is
+with: with the date of next-jam-3 to next-jam-9 (`1797854400`) it is
 `874e06532a6e17b9e103b28fde74911e`.
 
 The versions:
@@ -1132,6 +1231,7 @@ The files of this fork are MIT, as pico-zxspectrum is, with these exceptions:
 | `patches/pico-emu-utils-fruitjam.patch` | MIT (our added lines) | a change to pico-emu-utils, whose repository has no licence statement. Zero-context form for commit f989ab8, the same way as the row above. |
 | `test/menu/menucheck.py`, `test/menu/sortreads.py` | MIT | new: the file list check on the board, and the count of the sort's card reads on the PC |
 | `tools/packrun.py`, `tools/wavgaps.py` | MIT | new: the figures of a `.nex` run on the board, and the gaps in a recorded sound |
+| `src/fruitjam/FruitJamPadWin.cpp`, `src/fruitjam/FruitJamPadWin.h` | MIT | new (next-jam-9): the menu's "Keys" and "Pad test" screens, one window in the Fruit Jam code; the menu library is not changed |
 
 Each of these files carries its SPDX line and says where it comes from.
 

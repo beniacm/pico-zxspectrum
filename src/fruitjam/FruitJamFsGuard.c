@@ -11,7 +11,9 @@
    - the lists of the menu keep the entries of a folder in a file .dcache and trust it until "5"
      (refresh) is pressed: when a .dcache is opened to be read and the number of entries in it is
      not the number of entries in the folder (files copied there from a PC), it is deleted, so the
-     list is made again. */
+     list is made again;
+   - while a list makes its .dcache again (a big folder takes a few seconds), the watchdog is fed
+     for a bounded time, and a folder too big for the heap is listed unsorted (see below). */
 
 #include <string.h>
 #include <strings.h>
@@ -88,4 +90,78 @@ FRESULT __wrap_f_rename(const TCHAR* path_old, const TCHAR* path_new) {
 FRESULT __wrap_f_mkdir(const TCHAR* path) {
   if (!fj_fs_inside(path, 1)) return FR_DENIED;
   return __real_f_mkdir(path);
+}
+
+/* The lists of the menu make their .dcache again (FatFsDirCache::reload in pico-emu-utils, which
+   calls these in the Next image only): the folder is read, then sorted on the card. A folder of a
+   few hundred entries takes a few seconds, all in the main loop, so each entry read tells the
+   watchdog and the hang note that the work goes on, but only for FJ_DCACHE_FEED_MS from the
+   start: a list that never ends still gets the board restarted. The sort keeps an index of 2
+   bytes for each entry in the heap: when that does not fit with room to spare, the folder is not
+   sorted and the list is kept in the order of the card. */
+
+#include "hardware/watchdog.h"
+#include "pico/time.h"
+#include <malloc.h>
+#include <unistd.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+#define FJ_DCACHE_FEED_MS 60000u
+#define FJ_DCACHE_SPARE 3072u     // heap left over for the rest of the board after the index
+
+void fj_main_progress(void);      // main.cpp: counts as a turn of the main loop for the hang note
+
+static uint32_t fj_dc_start_us, fj_dc_steps, fj_dc_entries, fj_dc_ms, fj_dc_limit;
+static bool fj_dc_big, fj_dc_ok, fj_dc_fed_out;
+static uint32_t fj_dc_runs;
+
+void fj_dcache_begin(void) {
+  fj_dc_start_us = time_us_32();
+  fj_dc_steps = 0;
+  fj_dc_entries = 0;
+  fj_dc_big = false;
+  fj_dc_fed_out = false;
+  ++fj_dc_runs;
+}
+
+void fj_dcache_step(void) {
+  ++fj_dc_steps;
+  if ((uint32_t)(time_us_32() - fj_dc_start_us) < FJ_DCACHE_FEED_MS * 1000u) {
+    watchdog_update();
+    fj_main_progress();
+  }
+  else {
+    fj_dc_fed_out = true;
+  }
+}
+
+static uint32_t fj_dc_free(void) {
+  extern char __StackLimit;
+  const struct mallinfo m = mallinfo();
+  return (uint32_t)(&__StackLimit - (char*)sbrk(0)) + (uint32_t)m.fordblks;
+}
+
+bool fj_dcache_room(uint32_t entries) {
+  fj_dc_entries = entries;
+  const uint32_t need = entries * 2u + 128u + FJ_DCACHE_SPARE;
+  fj_dc_big = (fj_dc_limit && entries > fj_dc_limit) || fj_dc_free() < need;
+  return !fj_dc_big;
+}
+
+bool fj_dcache_too_big(void) {
+  return fj_dc_big;
+}
+
+void fj_dcache_end(bool ok) {
+  fj_dc_ok = ok;
+  fj_dc_ms = (time_us_32() - fj_dc_start_us) / 1000u;
+}
+
+// For the control port: "dcache" (the last list made) and "dcache limit <n>" (tests: folders of
+// more than n entries are not sorted; 0: by the heap)
+void fj_dcache_set_limit(uint32_t n) { fj_dc_limit = n; }
+void fj_dcache_stats(uint32_t* v) {
+  v[0] = fj_dc_runs; v[1] = fj_dc_entries; v[2] = fj_dc_steps; v[3] = fj_dc_ms;
+  v[4] = fj_dc_ok; v[5] = fj_dc_big; v[6] = fj_dc_fed_out; v[7] = fj_dc_limit; v[8] = fj_dc_free();
 }

@@ -98,7 +98,13 @@ bool ZxSpectrumSettings::load(ZxSpectrumSettingValues *values)
 }
 
 void ZxSpectrumSettings::defaults(ZxSpectrumSettingValues *values) {
+#if ZX_SPECTRUM_NEXT
+  // The Fruit Jam Next image: 192, so the loudest AY and beeper sounds stay under full scale on
+  // HDMI and the headphones (at 256 Lode Runner's peaks were clipped). A saved volume still wins.
+  values->volume = 0xC0;
+#else
   values->volume = 0x100;
+#endif
   values->joystickMode = ZxSpectrumJoystickModeKempston;
   values->mouseMode = ZxSpectrumMouseModeKempstonMouse;
   values->videoDriverDefault = (uint8_t)videoDriverIndex();

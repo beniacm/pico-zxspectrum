@@ -181,6 +181,8 @@ if (FJ_NEXT_LINE_ASM)
 endif()
 target_compile_definitions(ZxSpectrumFruitJam_720x576x50Hz_next PRIVATE
   ZX_SPECTRUM_NEXT=1
+  # The volume at the start (192, see ZxSpectrumSettings::defaults; the other images 256)
+  INITIAL_VOL=0xC0
   # The stack of core 0: all of scratch Y (4K; the spare HDMI line is in the main RAM). Loading a
   # .nex from the menu goes about 4K deep; with 2K it ran into the stack of core 1 (a hard fault)
   PICO_STACK_SIZE=0x1000

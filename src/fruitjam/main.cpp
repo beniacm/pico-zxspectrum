@@ -266,6 +266,11 @@ void __not_in_flash_func(core1_main)() {
 // Where the start got to, in a register of the watchdog that a restart keeps (see README-fruitjam.txt)
 #define FJ_STAGE(n) (watchdog_hw->scratch[0] = 0x57a60000u | (n))
 static volatile uint32_t fj_loop_count;
+#if ZX_SPECTRUM_NEXT
+// FruitJamFsGuard.c: a long piece of work in the main loop that goes on (the lists of the menu made
+// again) counts as a turn of the loop for the hang note
+extern "C" void fj_main_progress(void) { fj_loop_count = fj_loop_count + 1; }
+#endif
 
 void __not_in_flash_func(main_loop)() {
   uint32_t lastInterruptFrame = _frames;

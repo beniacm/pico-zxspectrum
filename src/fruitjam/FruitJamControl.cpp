@@ -546,6 +546,24 @@ static void fj_cmd_poke(char* args) {
   fj_ok();
 }
 
+#if ZX_SPECTRUM_NEXT
+// FruitJamFsGuard.c: the last list of the menu made again ("dcache"), and a limit for tests
+extern "C" void fj_dcache_set_limit(uint32_t n);
+extern "C" void fj_dcache_stats(uint32_t* v);
+static void fj_cmd_dcache(char* args) {
+  char* w = fj_next(&args);
+  uint32_t n;
+  if (w && !strcmp(w, "limit") && fj_num(fj_next(&args), &n)) { fj_dcache_set_limit(n); fj_ok(); return; }
+  if (w) { fj_err("dcache [limit <n>]"); return; }
+  uint32_t v[9];
+  fj_dcache_stats(v);
+  fj_printf("dcache made %lu entries %lu reads %lu ms %lu ok %lu too_big %lu feed_ended %lu limit %lu free_ram %lu\n",
+    (unsigned long)v[0], (unsigned long)v[1], (unsigned long)v[2], (unsigned long)v[3], (unsigned long)v[4],
+    (unsigned long)v[5], (unsigned long)v[6], (unsigned long)v[7], (unsigned long)v[8]);
+  fj_ok();
+}
+#endif
+
 static void fj_cmd_key(char* args) {
   // hidkey <usage> down|up|tap
   uint32_t u;
@@ -722,7 +740,11 @@ static void fj_cmd_volume(char* args) {
   char* w = fj_next(&args);
   uint32_t v;
   if (w) {
+#if ZX_SPECTRUM_NEXT
+    if (!fj_num(w, &v) || v > 0x200) { fj_err("volume <0..512>, 192 is the default"); return; }
+#else
     if (!fj_num(w, &v) || v > 0x200) { fj_err("volume <0..512>, 256 is the default"); return; }
+#endif
     zxSpectrumAudioSetVolume(v);
   }
   fj_printf("volume %lu\n", (unsigned long)zxSpectrumAudioGetVolume());
@@ -1166,7 +1188,7 @@ static void fj_cmd_help() {
     "dl search <term> [page] | dl get <id> [name] | dl list | dl host [<host> [port] [save]]\n"
 #endif
 #if ZX_SPECTRUM_NEXT
-    "load <file.nex> | pause | run | frames <n> | nexstate | nexmem [pages|test [n]|dma|cpu|reset]\n"
+    "load <file.nex> | pause | run | frames <n> | nexstate | nexmem [pages|test [n]|dma|cpu|reset] | dcache [limit <n>]\n"
 #endif
     );
   fj_ok();
@@ -1569,6 +1591,9 @@ static void fj_command(char* s) {
   else if (!strcmp(cmd, "portlog")) fj_cmd_portlog(s);
 #endif
   else if (!strcmp(cmd, "hidkey")) fj_cmd_key(s);
+#if ZX_SPECTRUM_NEXT
+  else if (!strcmp(cmd, "dcache")) fj_cmd_dcache(s);
+#endif
   else if (!strcmp(cmd, "hidmod")) {
     uint32_t b;
     char* how;

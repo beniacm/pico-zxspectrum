@@ -1220,7 +1220,7 @@ static void fj_cmd_help() {
 #endif
 #if ZX_SPECTRUM_NEXT
     "load <file.nex> | pause | run | frames <n> | nexstate | nexmem [pages|test [n]|dma|cpu|reset] | dcache [limit <n>]\n"
-    "esx [log|reset]\n"
+    "esx [log|reset] | padb [fire|up]\n"
 #endif
     );
   fj_ok();
@@ -1626,6 +1626,15 @@ static void fj_command(char* s) {
 #if ZX_SPECTRUM_NEXT
   else if (!strcmp(cmd, "dcache")) fj_cmd_dcache(s);
   else if (!strcmp(cmd, "esx")) fj_cmd_esx(s);
+  else if (!strcmp(cmd, "padb")) {
+    // The setting "Pad B" for this run (the menu item saves it): padb [fire|up]
+    char* w = fj_next(&s);
+    if (w && !strcmp(w, "up")) fj_input_pad_b_up(true);
+    else if (w && !strcmp(w, "fire")) fj_input_pad_b_up(false);
+    else if (w) { fj_err("padb [fire|up]"); return; }
+    fj_printf("padb %s\n", fj_input_pad_b_up() ? "up" : "fire");
+    fj_ok();
+  }
 #endif
   else if (!strcmp(cmd, "hidmod")) {
     uint32_t b;

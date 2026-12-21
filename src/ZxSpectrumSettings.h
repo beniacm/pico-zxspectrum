@@ -18,10 +18,19 @@ typedef struct {
   uint8_t audioDriverDefault[ZX_SPECTRUM_VIDEO_DRIVER_COUNT];
   // Added later, settings saved before have the bytes up to here only
   uint8_t tapeTraps; // 1 when SAVE and LOAD of the ROM use .tap files at once, 0 when not
+#if ZX_SPECTRUM_NEXT
+  // Added in next7 (the Fruit Jam Next image): a file saved before has the bytes up to here only,
+  // and an image without it reads the bytes up to here and leaves the rest
+  uint8_t padB;      // The pad's B button for games: 0 fire (as before), 1 up
+#endif
 } ZxSpectrumSettingValues;
 
 // The size of the settings that were saved before tapeTraps was added
 #define ZX_SPECTRUM_SETTINGS_SIZE_1 offsetof(ZxSpectrumSettingValues, tapeTraps)
+#if ZX_SPECTRUM_NEXT
+// The size of the settings that were saved before padB was added
+#define ZX_SPECTRUM_SETTINGS_SIZE_2 offsetof(ZxSpectrumSettingValues, padB)
+#endif
 
 class ZxSpectrumSettings {
 private:

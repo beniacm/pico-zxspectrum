@@ -32,12 +32,24 @@ extern "C" {
 #define FJ_PAD_L      0x04
 #define FJ_PAD_R      0x08
 
+// Buttons A and B as they are in byte 5 of the report
+#define FJ_PAD_A      0x20
+#define FJ_PAD_B      0x40
+
 #define FJ_DRAGONRISE_VID 0x0079
 #define FJ_DRAGONRISE_PID 0x0006
+
+// The setting "Pad B" (Next image only): B can be up instead of fire, for games that jump with up
+#if !defined(FJ_PAD_B_SETTING) && ZX_SPECTRUM_NEXT
+#define FJ_PAD_B_SETTING 1
+#endif
 
 typedef struct {
   uint8_t joy;    // FJ_JOY_...
   uint8_t extra;  // FJ_PAD_...
+#if FJ_PAD_B_SETTING
+  uint8_t ab;     // A and B of the report (FJ_PAD_A, FJ_PAD_B), for the setting "Pad B"
+#endif
 } fj_pad_state_t;
 
 static inline bool fj_is_dragonrise(uint16_t vid, uint16_t pid) {
@@ -63,6 +75,9 @@ static inline bool fj_dragonrise_decode(const uint8_t* r, uint32_t len, fj_pad_s
   if ((joy & (FJ_JOY_LEFT | FJ_JOY_RIGHT)) == (FJ_JOY_LEFT | FJ_JOY_RIGHT)) joy &= ~FJ_JOY_RIGHT;
   if ((joy & (FJ_JOY_UP | FJ_JOY_DOWN)) == (FJ_JOY_UP | FJ_JOY_DOWN)) joy &= ~FJ_JOY_DOWN;
   if (r[5] & 0x60) joy |= FJ_JOY_FIRE;   // A or B
+#if FJ_PAD_B_SETTING
+  s->ab = r[5] & (FJ_PAD_A | FJ_PAD_B);
+#endif
   if (r[5] & 0x10) joy |= FJ_JOY_FIRE2;  // X
   if (r[5] & 0x80) joy |= FJ_JOY_FIRE3;  // Y
   uint8_t extra = 0;
@@ -74,6 +89,18 @@ static inline bool fj_dragonrise_decode(const uint8_t* r, uint32_t len, fj_pad_s
   s->extra = extra;
   return true;
 }
+
+#if FJ_PAD_B_SETTING
+// The setting "Pad B: Up": the bits for a game from the bits as decoded (A or B is fire) and the
+// A and B of the report. B is up and not fire (A is still fire). B with the stick down is up: B is
+// the jump, so it wins over the "not both ways at once" rule. B with left or right is a jump to that
+// side. The menu does not use this: there B is fire as before.
+static inline uint8_t fj_pad_b_up(uint8_t joy, uint8_t ab) {
+  if (!(ab & FJ_PAD_B)) return joy;
+  if (!(ab & FJ_PAD_A)) joy &= (uint8_t)~FJ_JOY_FIRE;
+  return (uint8_t)((joy | FJ_JOY_UP) & ~FJ_JOY_DOWN);
+}
+#endif
 
 // The Sinclair joystick port (the keys 1 to 5 or 6 to 0, as they read: 0 is pressed) for these bits.
 // left is true for the left one (keys 1 to 5: left, right, down, up, fire), false for the right one

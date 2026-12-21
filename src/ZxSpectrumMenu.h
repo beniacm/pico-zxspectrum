@@ -118,6 +118,10 @@ private:
   PicoOptionText _joystickKempstonOp;
   PicoOptionText _joystickSinclairLROp;
   PicoOptionText _joystickSinclairRLOp;
+#if ZX_SPECTRUM_NEXT
+  // The pad's B button for games: fire or up (the setting "Pad B", saved at once)
+  PicoOption _padBOp;
+#endif
 
   PicoSelect _mouse;
   PicoOptionText _mouseKempstonMouseOp;

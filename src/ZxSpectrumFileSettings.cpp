@@ -27,5 +27,9 @@ bool ZxSpectrumFileSettings::onLoad(ZxSpectrumSettingValues *values) {
   if (is.closed()) return false;
   // A file saved before tapeTraps was added is shorter, the rest keeps the defaults
   const int32_t n = is.read((uint8_t*)values, sizeof(ZxSpectrumSettingValues));
+#if ZX_SPECTRUM_NEXT
+  // (and one saved before padB was added)
+  if (n == (int32_t)ZX_SPECTRUM_SETTINGS_SIZE_2) return true;
+#endif
   return n == (int32_t)sizeof(ZxSpectrumSettingValues) || n == (int32_t)ZX_SPECTRUM_SETTINGS_SIZE_1;
 }

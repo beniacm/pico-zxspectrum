@@ -123,6 +123,12 @@ void ZxSpectrumMenu::setWizLayout(int32_t margin, int32_t cols1, int32_t cols2, 
    repaint();
 }
 
+#if ZX_SPECTRUM_NEXT
+// The setting "Pad B" of the board's pad (the Fruit Jam: FruitJamInput.cpp); none here
+bool __attribute__((weak)) zx_pad_b_up_get() { return false; }
+void __attribute__((weak)) zx_pad_b_up_set(bool) {}
+#endif
+
 ZxSpectrumMenu::ZxSpectrumMenu(
     SdCardFatFsSpi* sdCard,
     ZxSpectrum *zxSpectrum,
@@ -671,7 +677,25 @@ ZxSpectrumMenu::ZxSpectrumMenu(
   _joystick.addOption(_joystickKempstonOp.addQuickKey(&_k1));
   _joystick.addOption(_joystickSinclairLROp.addQuickKey(&_k2));
   _joystick.addOption(_joystickSinclairRLOp.addQuickKey(&_k3));
+#if ZX_SPECTRUM_NEXT
+  _joystick.addOption(_padBOp.addQuickKey(&_k4));
+#endif
   _joystick.enableQuickKeys();
+#if ZX_SPECTRUM_NEXT
+  // "Pad B": the pad's B button is fire (as before) or up, for games that jump with up. Only for
+  // the game: in the menu B stays as it was. Saved in the settings file at once.
+  _padBOp.onPaint([=](PicoPen *pen){
+    pen->clear();
+    pen->printAtF(0, 0, false, "%-*s[ %-*s]", _wizCol1Width, "Pad B", _wizCol2Width, zx_pad_b_up_get() ? "Up" : "Fire");
+  });
+  _padBOp.toggle([=]() {
+    zx_pad_b_up_set(!zx_pad_b_up_get());
+    ZxSpectrumSettingValues settings;
+    _zxSpectrumSettings->load(&settings);
+    settings.padB = zx_pad_b_up_get() ? 1 : 0;
+    _zxSpectrumSettings->save(&settings);
+  });
+#endif
 
   _joystickKempstonOp.toggle([=]() {
     if (_zxSpectrum->joystick()) {
@@ -1181,6 +1205,9 @@ void ZxSpectrumMenu::saveSettings() {
   settings.mouseJoystickMode = _zxSpectrum->mouse()->mode();
   settings.videoDriverDefault = _videoDriverIndex;
   settings.tapeTraps = _zxSpectrum->tapeTraps() ? 1 : 0;
+#if ZX_SPECTRUM_NEXT
+  settings.padB = zx_pad_b_up_get() ? 1 : 0;
+#endif
   settings.audioDriverDefault[_videoDriverIndex] = 
     zx_spectrum_audio_driver_index(_zxSpectrum->getAudioDriver());
 
@@ -1204,5 +1231,8 @@ void ZxSpectrumMenu::loadSettings() {
   _zxSpectrum->mouse()->mode(settings.mouseJoystickMode);
   _videoDriverIndex = settings.videoDriverDefault;
   _zxSpectrum->tapeTraps(settings.tapeTraps != 0);
+#if ZX_SPECTRUM_NEXT
+  zx_pad_b_up_set(settings.padB == 1);
+#endif
   _zxSpectrum->setAudioDriver(&_zx_spectrum_audio_drivers[settings.audioDriverDefault[_videoDriverIndex]]);
 }

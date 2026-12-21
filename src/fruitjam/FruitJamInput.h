@@ -26,13 +26,30 @@ public:
   uint8_t joy(uint32_t pad);
   uint8_t extra();
 
+#if ZX_SPECTRUM_NEXT
+  // For the game: as joy, with the setting "Pad B" (B can be up, FruitJamPad.h fj_pad_b_up).
+  // joy itself (the menu, the pad keys) keeps B as fire.
+  uint8_t joyGame(uint32_t pad);
+  virtual uint8_t kempston() { return joyGame(0); }
+#else
   virtual uint8_t kempston() { return joy(0); }
+#endif
   virtual uint8_t sinclairL();
   virtual uint8_t sinclairR();
   virtual bool isConnectedL();
   virtual bool isConnectedR();
+#if ZX_SPECTRUM_NEXT
+  virtual uint8_t joy1() { return joyGame(0); }
+#else
   virtual uint8_t joy1() { return joy(0); }
+#endif
 };
+
+#if ZX_SPECTRUM_NEXT
+// The setting "Pad B": true for up, false for fire (as before, the default)
+void fj_input_pad_b_up(bool up);
+bool fj_input_pad_b_up();
+#endif
 
 // The second keyboard of the Spectrum: keys of the control port and of the pad
 class FruitJamKeys : public ZxSpectrumKeyboard {

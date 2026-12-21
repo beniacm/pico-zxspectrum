@@ -3,6 +3,9 @@
 // The decoding of the reports of the DragonRise pad of the Fruit Jam build (FruitJamPad.h),
 // with made-up reports, and the Sinclair joystick ports.
 #include "unity.h"
+// The setting "Pad B" of the Next image (FJ_PAD_B_SETTING is on with ZX_SPECTRUM_NEXT); the
+// decoding of the bits is the same with it off
+#define FJ_PAD_B_SETTING 1
 #include "fruitjam/FruitJamPad.h"
 
 void setUp(void) {}
@@ -141,6 +144,57 @@ void test_sinclair(void) {
   TEST_ASSERT_EQUAL_HEX8(0xe6, fj_joy_sinclair(FJ_JOY_LEFT | FJ_JOY_RIGHT | FJ_JOY_FIRE, false));
 }
 
+// The setting "Pad B: Up": B is up and not fire, A stays fire, B wins over the stick's down
+static uint8_t b_up(const uint8_t r[8]) {
+  const fj_pad_state_t s = decode(r);
+  return fj_pad_b_up(s.joy, s.ab);
+}
+
+void test_pad_b_up(void) {
+  uint8_t r[8];
+  rest(r);
+  // Fire (the setting off): A and B are both fire, as before
+  r[5] = 0x4f;
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_FIRE, decode(r).joy);
+  TEST_ASSERT_EQUAL_HEX8(FJ_PAD_B, decode(r).ab);
+  // Up: B alone is up
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_UP, b_up(r));
+  // A alone is fire
+  r[5] = 0x2f;
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_FIRE, b_up(r));
+  // A and B: fire and up
+  r[5] = 0x6f;
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_FIRE | FJ_JOY_UP, b_up(r));
+  // B and right on the stick: up and right (a jump to the right)
+  r[5] = 0x4f;
+  r[0] = 0xff;
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_UP | FJ_JOY_RIGHT, b_up(r));
+  // B and left on the hat
+  rest(r);
+  r[5] = 0x46;
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_UP | FJ_JOY_LEFT, b_up(r));
+  // B and down: up (B is the jump)
+  rest(r);
+  r[1] = 0xff;
+  r[5] = 0x4f;
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_UP, b_up(r));
+  // B and down-right on the hat: up and right
+  rest(r);
+  r[5] = 0x43;
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_UP | FJ_JOY_RIGHT, b_up(r));
+  // X and Y are not changed
+  rest(r);
+  r[5] = 0xdf;
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_UP | FJ_JOY_FIRE2 | FJ_JOY_FIRE3, b_up(r));
+  // Nothing pressed: nothing
+  rest(r);
+  TEST_ASSERT_EQUAL_HEX8(0, b_up(r));
+  // The Sinclair ports: B is up there too, not fire
+  r[5] = 0x4f;
+  TEST_ASSERT_EQUAL_HEX8((uint8_t)~0x08, fj_joy_sinclair(b_up(r), true));
+  TEST_ASSERT_EQUAL_HEX8((uint8_t)~0x02, fj_joy_sinclair(b_up(r), false));
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_rest);
@@ -151,5 +205,6 @@ int main(void) {
   RUN_TEST(test_buttons);
   RUN_TEST(test_is_dragonrise);
   RUN_TEST(test_sinclair);
+  RUN_TEST(test_pad_b_up);
   return UNITY_END();
 }

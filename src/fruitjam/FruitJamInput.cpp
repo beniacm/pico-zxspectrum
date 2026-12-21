@@ -344,6 +344,34 @@ uint8_t FruitJamJoystick::joy(uint32_t pad) {
   return j;
 }
 
+#if ZX_SPECTRUM_NEXT
+static bool fj_pad_b_as_up;   // The setting "Pad B"
+void fj_input_pad_b_up(bool up) { fj_pad_b_as_up = up; }
+bool fj_input_pad_b_up() { return fj_pad_b_as_up; }
+// The hooks of ZxSpectrumMenu (the menu item and the settings file)
+bool zx_pad_b_up_get() { return fj_pad_b_as_up; }
+void zx_pad_b_up_set(bool up) { fj_pad_b_as_up = up; }
+
+uint8_t FruitJamJoystick::joyGame(uint32_t pad) {
+  if (!fj_pad_b_as_up) return joy(pad);
+  uint8_t j = 0;
+  if (pad < FJ_PADS) {
+    if (fj_pads[pad].dev && tuh_mounted(fj_pads[pad].dev)) j |= fj_pad_b_up(fj_pads[pad].s.joy, fj_pads[pad].s.ab);
+    j |= fj_pad_b_up(fj_sim_report[pad].joy, fj_sim_report[pad].ab);
+    j |= fj_sim_joy[pad];
+  }
+  // Other pads through the generic code: as joy (their buttons have no fixed B)
+  tusb_hid_simple_joystick_t* js[4];
+  const uint32_t n = tuh_hid_get_simple_joysticks(js, 4);
+  uint32_t k = 0;
+  for (uint32_t i = 0; i < n; ++i) {
+    if (fj_dev_is_dragonrise(js[i]->key.elements.dev_addr) || !js[i]->has_values) continue;
+    if (k++ == pad) j |= _hid.getjoystate(js[i]);
+  }
+  return j;
+}
+#endif
+
 uint8_t FruitJamJoystick::extra() {
   uint8_t e = 0;
   for (uint32_t p = 0; p < FJ_PADS; ++p) {
@@ -353,13 +381,19 @@ uint8_t FruitJamJoystick::extra() {
   return e;
 }
 
+#if ZX_SPECTRUM_NEXT
+#define FJ_JOY_GAME joyGame
+#else
+#define FJ_JOY_GAME joy
+#endif
+
 uint8_t FruitJamJoystick::sinclairL() {
   // Keys 1 to 5: pad 0, or pad 1 when the menu has the ports the other way round
-  return fj_joy_sinclair(joy(mode() == ZxSpectrumJoystickModeSinclairRL ? 1 : 0), true);
+  return fj_joy_sinclair(FJ_JOY_GAME(mode() == ZxSpectrumJoystickModeSinclairRL ? 1 : 0), true);
 }
 
 uint8_t FruitJamJoystick::sinclairR() {
-  return fj_joy_sinclair(joy(mode() == ZxSpectrumJoystickModeSinclairRL ? 0 : 1), false);
+  return fj_joy_sinclair(FJ_JOY_GAME(mode() == ZxSpectrumJoystickModeSinclairRL ? 0 : 1), false);
 }
 
 bool FruitJamJoystick::isConnectedL() { return true; }

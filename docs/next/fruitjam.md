@@ -153,6 +153,7 @@ shows it: capitals count.
 - A download that comes short is fetched again, at most 3 tries in all: the progress line then
   shows "retry 2 of 3". With NINA firmware below 3.2 the third line of the window says
   "NINA 3.1.0: downloads may need retries; 3.2 or later is better" (with the version it read).
+  What the image does for each NINA version is below.
 - Tab joins a network from the keyboard (see above).
 - While a search or a download runs, the emulator is paused, as in the menu. A join does not
   pause it.
@@ -180,59 +181,75 @@ shows it: capitals count.
   length, that ends when the server closes, cannot be proven complete: a lost piece there is
   not seen. The zxdb-dl service always sends a length or chunks.
 
-**The hardware.** The board's ESP32-C6 runs Adafruit's NINA firmware 3.1.0. The image talks to
-it over SPI1 at 8 MHz: SCK GPIO 30, MOSI 31, MISO 28, chip select 46, ready 3. The firmware was
-not changed or updated; the image works with 3.1.0 as it is. The ESP's reset is GPIO 22, the
-same line as the reset of the audio codec. The chip select must be high when it is pulsed, so
-the WiFi pins are set up at the start of the codec set-up.
+**The hardware.** The board's ESP32-C6 runs Adafruit's NINA firmware: the first Fruit Jams come
+with 3.1.0. The image talks to it over SPI1 at 8 MHz: SCK GPIO 30, MOSI 31, MISO 28, chip select
+46, ready 3. The ESP's reset is GPIO 22, the same line as the reset of the audio codec. The chip
+select must be high when it is pulsed, so the WiFi pins are set up at the start of the codec
+set-up. The image works with NINA 3.1.0 as it comes, and better with 3.4.0 (below).
 
-**The NINA 3.1.0 fault, and what the image does about it.** While the board reads fast, NINA
-3.1.0 now and then loses a received TCP segment (about 1.4 KB): the bytes go missing in the
-middle of the stream, in one read. This matches nina-fw issue
-[#73](https://github.com/adafruit/nina-fw/issues/73), "FW 3.0.0 and 3.1.0" (downloads that
-stall). Pull request [#74](https://github.com/adafruit/nina-fw/pull/74), "more mutex fix",
-takes the socket's lock in the firmware's `getDataBufTcp`. Its text says "possibly fix #73";
-the issue was closed when it was merged, and it is in release 3.2.0. Release 3.4.0 also has pull request
-[#85](https://github.com/adafruit/nina-fw/pull/85), "Stop a running connection attempt before
-a join and on DISCONNECT".
+**The NINA 3.1.0 fault.** While the board reads fast, NINA 3.1.0 now and then loses a received
+TCP segment (about 1.4 KB): the bytes go missing in the middle of the stream, in one read. This
+matches nina-fw issue [#73](https://github.com/adafruit/nina-fw/issues/73), "FW 3.0.0 and 3.1.0"
+(downloads that stall). Pull request [#74](https://github.com/adafruit/nina-fw/pull/74), "more
+mutex fix", takes the socket's lock in the firmware's `getDataBufTcp`. Its text says "possibly
+fix #73"; the issue was closed when it was merged, and it is in release 3.2.0.
 
-So the image reads the data only when the count of waiting bytes has stayed the same for 8 ms,
-and fetches a body that still comes short again (at most 3 tries). Measured with a build that
-checks every byte of the test data as it comes, 300 KB from the PC each time:
+Two more ways of 3.1.0:
 
-| How the board reads | Replies that came short |
+- After a join that failed (a wrong password), it takes no other network until it is reset,
+  not even after a disconnect. Release 3.4.0 has pull request
+  [#85](https://github.com/adafruit/nina-fw/pull/85), "Stop a running connection attempt
+  before a join and on DISCONNECT"; on 3.4.0 a join after a failed one worked without a reset
+  (10 of 10).
+- `START_SCAN_NETWORKS` does nothing; `wifi scan` uses `SCAN_NETWORKS`, which answers after 2
+  to 3 s (3.3 to 3.5 s on 3.4.0).
+
+**What the image does, by the NINA version.** It reads the version from the ESP at the start
+(1.5 s after the start, before the join from `wifi.cfg`). A version it does not know counts as
+old.
+
+| NINA version | Reads | Before a second join |
+|---|---|---|
+| below 3.2.0, or not known | only when the count of waiting bytes has stayed the same for 8 ms (nothing coming in); the window's third line says "NINA x: downloads may need retries; 3.2 or later is better" | the ESP is reset: that resets the codec too, and the board sets it up again (about 150 ms; every codec register comes back as it was). The join is sent when the ESP answers again, about 1 s later. **The sound has a gap of that length** (1.05 s measured in the HDMI sound). |
+| 3.2.0 and 3.3.0 | every count is read at once | the ESP is reset, as above |
+| 3.4.0 and later | every count is read at once | no reset, no sound gap |
+
+For all versions:
+
+- A body with a length that still ends short, a bad chunk, or 15 s without data sends the GET
+  again from the start, at most 3 tries in all.
+- A late answer of the ESP, or an error byte for an answer, to the count or state question of a
+  download is asked again in the next round, for up to 2 s; then the GET is sent again. NINA
+  3.4.0 sends such an error byte now and then (about once in 100 downloads of 300 KB); the
+  question reads nothing, so nothing is lost. `wifi stats` counts them as `asked_again`.
+
+The reads on 3.1.0, measured with a build that checks every byte of the test data as it comes,
+300 KB from the PC each time:
+
+| How the board reads (NINA 3.1.0) | Replies that came short |
 |---|---|
 | every count at once | 22 of 30 (0.8 s each) |
 | a gap of 2 ms after each read | 3 of 30 |
 | when the count is steady for 1 ms | 9 of 30 |
 | steady for 3 ms | 1 of 30 |
 | steady for 5 ms | 1 of 60 |
-| **steady for 8 ms (the image)** | **0 of 90** (2.0 s for 300 KB) |
+| **steady for 8 ms (the image below 3.2.0)** | **0 of 90** (2.0 s for 300 KB) |
 
-**NINA 3.2 or later is better**: it has the lock of pull request #74, so it should need fewer
-retries or none.
-Adafruit's guide for updating it is "Upgrading AirLift Firmware" in the Fruit Jam guide
-(<https://learn.adafruit.com/adafruit-fruit-jam/upgrading-airlift-firmware>), and the firmware
-files are on the [nina-fw releases page](https://github.com/adafruit/nina-fw/releases). This
-image was not tested with 3.2 or later, and the update was not tried for this project.
+The same on 3.4.0, 90 downloads of 300 KB at each of four pacings (360 in all): no lost data
+at all. Read at once 0.52 s each, steady 1 ms 0.69 s, 3 ms 0.99 s, 8 ms 1.73 s. To the card, a
+download of 300 KB takes about 0.9 s on 3.4.0, against 2.4 s on 3.1.0.
+
+The branches for versions below 3.2.0 and below 3.4.0 keep the logic of next-jam-3 (with the
+fixes of next-jam-4). The board of this project now has 3.4.0, so in next-jam-4 they were
+tried only on the PC, by `test/net/test_jobs.c` with a fake ESP that reports 3.1.0 or no
+version. NINA 3.2.0 and 3.3.0 were never tried.
 
 **A reply read is bounded.** A reply of the ESP is read until its lengths add up to more than
 NINA can send (4096 bytes), or until 250 ms have passed since its start byte. The longest honest
 reply measured took 2.5 ms (a 2 KB data read). A reply that breaks a bound is counted as
-misframed, and the job sends its GET again. (A build without these bounds once held the main
-loop for 3 s or more in 90 large downloads, on a reply with garbage lengths.) `wifi stats`
-shows the counts: `misframed_replies` and `longest_reply_us`.
-
-Other ways of NINA 3.1.0:
-
-- After a join that failed (a wrong password), this firmware takes no other network until it
-  is reset, not even after a disconnect. So a join after an earlier join resets the ESP first.
-  That resets the codec too, and the board sets the codec up again (about 150 ms; every codec
-  register comes back as it was). The join is sent when the ESP answers again, about 1 s
-  later. **The sound has a gap of about that length.** Joins are rare and are made from the
-  menu.
-- `START_SCAN_NETWORKS` does nothing in this firmware; `wifi scan` uses `SCAN_NETWORKS`, which
-  answers after 2 to 3 s.
+misframed, and the job sends its GET again; without the bounds such a reply would be skipped
+byte by byte. `wifi stats` shows the counts: `misframed_replies` and `longest_reply_us`. The
+count stayed 0 in all checks, on 3.1.0 and 3.4.0.
 
 **How it works** (`src/fruitjam`):
 
@@ -248,11 +265,43 @@ Other ways of NINA 3.1.0:
 - `FruitJamDownloadWin.cpp`: the menu window.
 - The build option `FJ_WIFI` (on by default) builds it into the Next image only.
 
-**Cost**: about 2 KB of RAM (the job state 0.5 KB, the result list 1 KB, the window) and 31 KB
-of flash. About 7.0 KB of RAM is free at the start (7,040 bytes, against 9,152 in next-jam-2).
-After the first load from the window, 624 bytes more are taken once (6,400 bytes free) and
-stay so: a second full round of the menu checks did not move it, so it is a one-time
-allocation, not a leak. Where it comes from was not found.
+**Cost**: about 2 KB of RAM (the job state 0.5 KB, the result list 1 KB, the window) and 32 KB
+of flash. About 7.0 KB of RAM is free at the start (7,072 bytes in next-jam-4, 7,040 in
+next-jam-3, against 9,152 in next-jam-2).
+In next-jam-3, after the first load from the window, 624 bytes more were taken once (6,400
+bytes free) and stayed so: a second full round of the menu checks did not move it, so it is a
+one-time allocation, not a leak. Where it comes from was not found. next-jam-4 adds 12 bytes of RAM and
+1,184 bytes of flash.
+
+## Updating the ESP's NINA firmware
+
+This project does not give its own steps for this: follow Adafruit's guide, "Upgrading AirLift
+Firmware" in the Fruit Jam guide
+(<https://learn.adafruit.com/adafruit-fruit-jam/upgrading-airlift-firmware>), with the Fruit
+Jam file of a [nina-fw release](https://github.com/adafruit/nina-fw/releases)
+(`NINA_ADAFRUIT-fruitjam_c6-3.4.0.bin` for 3.4.0). The image needs no update: it works with
+3.1.0, and does better on 3.4.0.
+
+What was done on the one board of this project, on 21 December 2026, from 3.1.0 to 3.4.0:
+
+- On that day the guide's first method carried a note from Adafruit that it was not currently
+  working (the note was no longer on the page at a later check), so the guide's other route
+  was used: its passthrough UF2 on the RP2350, which passes
+  the USB serial port through to the ESP32-C6, and `esptool` on the PC (version 5.7.0).
+- First `chip_id` (an ESP32-C6 with 4 MB of flash) and `flash_id`, then a full backup of the
+  4 MB flash with `read_flash`, read twice to the same hash. Its bootloader, partition table
+  and app were byte for byte those of the 3.1.0 release file.
+- Then `write_flash 0` with the 3.4.0 release file. `esptool` reported "Hash of data verified"
+  at the first try.
+- Back to the boot loader of the RP2350 with a 1200 baud touch on the passthrough's port, then
+  the emulator image again.
+- After it, the ESP's MAC address, the join from `wifi.cfg` and the codec registers were as
+  before, and the image read the version as "3.4.0".
+
+nina-fw 3.3.0 has pull request [#77](https://github.com/adafruit/nina-fw/pull/77), "no socket
+available". 3.4.0 has [#84](https://github.com/adafruit/nina-fw/pull/84), "Don't restart a
+running NTP client on a second join", and [#85](https://github.com/adafruit/nina-fw/pull/85),
+"Stop a running connection attempt before a join and on DISCONNECT". 3.2.0 has #74 (above).
 
 ## The control port and tools/jamctl.py
 
@@ -275,7 +324,7 @@ port under `/sys/class/tty` (Linux). The commands most people need:
 | `jamctl.py wifi join` | joins the network of `wifi.cfg` again |
 | `jamctl.py wifi join <name> <password> save` | joins a network and writes it to `wifi.cfg`. Type it by hand: do not keep a password in a script or a shell history. |
 | `jamnet.py wifi status` | the WiFi state (`ver`, `mac`, `scan`, `leave`, `abort` too) |
-| `jamnet.py wifi stats` | the counters: jobs, SPI commands and errors, bytes, the longest step of the network code in the main loop (`poll_max_us`), free RAM, `misframed_replies`, `longest_reply_us`; `stats reset` sets them to 0 |
+| `jamnet.py wifi stats` | the counters: jobs, SPI commands and errors, bytes, the longest step of the network code in the main loop (`poll_max_us`), free RAM, `misframed_replies`, `longest_reply_us`; `stats reset` sets them to 0. A line `wifi nina_num 304 paced_reads 0 reset_before_join 0 asked_again 0` gives the NINA version read at the start (major x 100 + minor; 0 = not known yet), what the image chose for it, and the questions that were asked again |
 | `jamnet.py wifi resolve <host>` | a DNS lookup |
 | `jamnet.py wifi get <host[:port]> <path> [file]` | any HTTP GET, to the count or to a card file (for tests); it prints `tries n`, the number of times the GET was sent |
 | `jamnet.py wifi pins`, `wifi raw`, `wifi ready` | checks of the SPI link to the ESP |
@@ -376,10 +425,60 @@ The sink for all of these was a USB HDMI capture card: its frames and its USB au
   - Off to On with no key for 10 s goes back to Off; a key keeps it and saves it.
   - A restart comes up as last chosen.
 
-### WiFi and the downloader (next-jam-3)
+### WiFi on NINA 3.4.0 (next-jam-4)
 
-On one network with one access point, on 21 December, with the release image (md5 `a0eef4d3…`)
-unless it says otherwise:
+On one network with one access point, on 21 December, after the update of the board's ESP to
+NINA 3.4.0:
+
+- **The release image** (md5 `9d8e1fc6…`), with the hang record cleared after each part and
+  checked after the next:
+  - the three largest `.nex` loads (0.90 to 0.96 s from the card) left no hang record;
+  - the test set: 10 of 10 games at 0 early lines, 49.97 to 50.05 frames a second; Dizzy 1 gave
+    7 of 7 pictures. Early lines in the first 10 s after a start, and after them: New Zealand
+    Story 95/0, R-Type 0/106, Alien 8 60/61, Chase H.Q. (the OP variant) 84/208 (next-jam-3:
+    0/0, 54/101, 0/0, 0/221; the first 10 s vary from run to run);
+  - 20 large downloads of 300 KB to the card: 20 of 20 at the first try, 0.93 s each; a short
+    body ends as an error;
+  - `test/net/step2.py`: 19 of 19;
+  - a wrong, then the right password: 3 of 3 joined;
+  - the start is not held up: the main loop started 0.44 s after power-up, and the board joined;
+  - no hang record in any part.
+- **A build with the network code of the release image** (before the hang-check fix):
+  - large downloads: 300 KB with a length 60 of 60, in chunks 20 of 20, to the close 10 of 10,
+    all at the first try, 0.90 to 0.99 s each (next-jam-3 on 3.1.0: 2.4 s); short and empty
+    bodies as errors; the real service 9 of 10 (id 92277 is empty);
+  - `test/net/step2.py` 19 of 19; the menu checks 0 fails (300 KB with HDMI sound on, off, on:
+    0.51 s each, 0 underruns; the free RAM the same over 20 searches and 10 downloads);
+  - a wrong, then the right password: 3 of 3 joined without the reset of the ESP, 0 sound
+    underruns; the HDMI sound over a join had no gap (the longest quiet run 2.8 ms, against
+    1.05 s in next-jam-3 with the reset);
+  - SPI errors 0, misframed replies 0, questions asked again 0.
+- **A measuring build** that checks every byte as it comes: 90 downloads of 300 KB at each of
+  four pacings, 360 in all, all right at the first try (the figures are in the downloader
+  section). Downloads to the card with every count read at once: 60 of 60, 20 of 20 and 10 of
+  10, 0.9 to 1.05 s each, with one retry, caused by an error byte from the ESP to the count
+  question. That error byte came about once in 1.3 million commands, 2 times in about 200
+  downloads. A wrong, then the right password without the reset: 10 of 10 joined in 1.8 to
+  2.1 s; the codec registers 32 of 32 as before.
+- **The next-jam-3 image on 3.4.0**, before any code change: the same MAC address, the join
+  from `wifi.cfg`, the codec registers 32 of 32 as before; large downloads 60 of 60 (59 at the
+  first try), 20 of 20, 10 of 10; the real service 9 of 10; `step2.py` 19 of 19; the menu
+  checks 0 fails. Its two retries came from the error byte to the count question, which
+  next-jam-3 did not ask again.
+- **`test/net/run.sh`** on the PC: `test_jobs.c` 44 of 44 (the fake ESP reports no version,
+  3.1.0 or 3.4.0: the reads paced or at once, the reset before a second join or not, an error
+  byte to the count or the state asked again, error bytes that go on end the try after 2 s, the
+  retries in all of them), and the HTTP and list readers 130 passes.
+- **The other images**: the four Pico 1 images and the plain Fruit Jam image are the same to
+  the byte as before (the plain image built with the date of next-jam-2).
+
+The paced reads and the reset before a join (below 3.2.0 and below 3.4.0) are the logic of
+next-jam-3, tested on 3.1.0 below. In next-jam-4 they were tested only by `test_jobs.c`.
+
+### WiFi and the downloader (next-jam-3, on NINA 3.1.0)
+
+On one network with one access point, on 21 December, with the next-jam-3 release image (md5
+`a0eef4d3…`) on NINA 3.1.0, unless it says otherwise:
 
 - **Large downloads** from the PC's test server to the card, each file read back over the
   control port and compared byte for byte, then removed:
@@ -395,13 +494,14 @@ unless it says otherwise:
   nothing too), and the board reports it as an error.
 - **Misframed NINA replies** in all of it: 0.
 - **The first builds of this release, for comparison**: 4 to 6 of 20 GETs of 300 KB came short.
-- **The pacing table above** was measured with a measuring build (it checks every byte as it
-  comes), not the release image.
+- **The 3.1.0 pacing table above** was measured with a measuring build (it checks every byte
+  as it comes), not the release image.
 - **`test/net/step2.py` against the PC test server** (the test paths of `test/net/server.py`):
   19 of 19. These are `Content-Length`, chunked, to the close, empty, a short body, a 404, a
-  stall (45 s now: three tries of 15 s), an unknown host, a closed port and no route. After each one the main loop ran on, with no
-  hang record (cleared with `hangclear` first) and no partial file.
-- **`test/net/run.sh`** on the PC: `test_jobs.c` 16 of 16 (the GET job and the SPI steps with a
+  stall (45 s: three tries of 15 s), an unknown host, a closed port and no route. After each
+  one the main loop ran on, with no hang record (cleared with `hangclear` first) and no partial
+  file.
+- **`test/net/run.sh`** on the PC (next-jam-3): `test_jobs.c` 16 of 16 (the GET job and the SPI steps with a
   fake ESP that loses a segment in some tries, holds the tail at the close, sends a short or
   empty body, or a reply with garbage lengths, fast or slow), and the HTTP and list readers 130
   passes.
@@ -449,7 +549,12 @@ unless it says otherwise:
 - Only one WiFi network with one access point was tried. Other kinds of network security
   (open networks, enterprise logins) and other access points were not tried.
 - Another server with the zxdb-dl API than the service and the PC test server.
-- NINA firmware 3.2 or later, and the update of the ESP's firmware.
+- NINA firmware 3.2.0 and 3.3.0. (3.1.0 was tested with next-jam-3, 3.4.0 with next-jam-4.)
+- The branches of next-jam-4 for NINA below 3.2.0 and below 3.4.0 on a board: the board of this
+  project has 3.4.0 now, so they were tested only on the PC with a fake ESP. They are the logic
+  of next-jam-3, which was tested on 3.1.0.
+- `.nex` loads from a card much slower than the board's own: the watchdog is now fed during a
+  load, but no slow card was tried.
 
 ## Known issues and open points
 
@@ -478,29 +583,38 @@ unless it says otherwise:
   Ejecting the tape after the load avoids it.
 - **White** is about 3 % darker than 255 (RGB565 out).
 - **One unexplained restart** was seen once, on an earlier test build, and not since.
-- **A sound gap at a second join**: a join after an earlier join resets the ESP and the audio
-  codec (they share a reset line), and the sound stops for about 1 s.
+- **A sound gap at a second join, below NINA 3.4.0**: a join after an earlier join resets the
+  ESP and the audio codec (they share a reset line), and the sound stops for about 1 s. On
+  3.4.0 there is no reset and no gap.
 - **The WiFi password is stored in clear text** in `/zxspectrum/wifi.cfg` on the card.
 - **No HTTPS.** Requests and files go over the network as plain HTTP.
-- **NINA 3.1.0 loses a TCP segment now and then** (see
-  [the NINA 3.1.0 fault](#the-downloader-wifi)). The paced reads and the retries handle it:
-  90 of 90 large downloads were right, 3 of them on a second try. A retry fetches the whole
-  file again (no resume). NINA 3.2 or later should not need it, but was not tried.
+- **Retries.** NINA 3.1.0 loses a TCP segment now and then (see
+  [the downloader](#the-downloader-wifi)); below 3.2.0 the paced reads and the retries handle
+  it: in next-jam-3, 90 of 90 large downloads were right, 3 of them on a second try. On 3.4.0
+  the ESP sends an error byte to the count question now and then, about once in 100 downloads;
+  next-jam-4 asks it again, so that costs no retry. No lost data was seen on 3.4.0 in 360
+  downloads of 300 KB at four pacings. A retry fetches the whole file again (no resume).
 - **A body that ends at the close** (no length, no chunks) cannot be proven complete: a lost
   piece there is not seen. The zxdb-dl service always sends a length or chunks.
 - **A tape plays from when it goes in**, so a loader started much later finds it at its end.
   Start the loader first, or load the tape again from the window while the loader waits.
   (Putting the tape in paused would need a change in the tape traps for all tapes; not done.)
 - **An empty reply**: id 92277 of the service answers with no data; the board reports an error.
-- **One main-loop stall, not explained**: on a test build before the release, in a run of large
-  downloads, the watchdog once recorded the main loop held for 3 s or more inside the read of an
-  ESP reply. It was not reproduced. The read of a reply is now bounded (4,096 bytes, 250 ms) and
-  a bad reply is counted in `wifi stats`; the count stayed 0 in all checks of the release image,
-  so the cause first suspected (a misframed reply) was not seen.
+- **Corrected (next-jam-4): there was no main-loop stall.** The next-jam-3 notes listed "one
+  main-loop stall, not explained", in the read of an ESP reply. That record came from the hang
+  check itself. At 336 MHz its 60 ms tick does not fit the 24-bit SysTick, so its "3 s" check
+  fired after 0.5 s, and the card read of the three largest `.nex` files (0.9 to 1.0 s) was
+  noted as a hang. This was in every 336 MHz image: it was seen in next-jam-2 and not tested on
+  next-jam-1. It has nothing to do with the WiFi, and no restart followed. next-jam-4 checks
+  for 3 s again. The bounds of a reply read stay.
+- **A `.nex` load holds the main loop** for its card read (0.45 s for 0.65 MB, 0.9 to 1.0 s for
+  1.7 to 1.8 MB). Up to next-jam-3, a card about 8 times slower than the board's own could have
+  made the 8 s watchdog restart the board during a load. next-jam-4 feeds the watchdog for each
+  piece it reads.
 - **624 bytes taken once** after the first load from the window. It is not a leak, but where it
   comes from was not found.
-- **Free RAM** is down to about 7.0 KB at the start (7,040 bytes; 9,152 in next-jam-2), and
-  6,400 bytes after the first load from the window.
+- **Free RAM** is down to about 7.0 KB at the start (7,072 bytes; 9,152 in next-jam-2). In
+  next-jam-3 it was 6,400 bytes after the first load from the window (624 bytes taken once).
 
 ## Building
 
@@ -529,7 +643,8 @@ found: `sh test/hdmiaudio/run.sh`.
 
 A host test of the downloader (gcc and Python 3, no board and no network): `sh test/net/run.sh`
 (port 8791, or `PORT=...`). It builds `FruitJamNet.c`, `FruitJamWifi.c` and `FruitJamHttp.c`
-for the PC and runs the GET job against a fake ESP at the SPI bytes (`test_jobs.c`, 16 cases),
+for the PC and runs the GET job against a fake ESP at the SPI bytes (`test_jobs.c`, 44 cases,
+with the NINA versions),
 then feeds the HTTP and list readers canned replies in random pieces, and real replies of a
 local test server through a socket (`test_net.c`, 130 checks). The test
 server `test/net/server.py` serves small test files made by `test/net/maketaps.py`;
@@ -543,20 +658,22 @@ release from clean (a new build folder) with its date. Do not reuse a build fold
 
 | Release | `SOURCE_DATE_EPOCH` | Date in the menu |
 |---|---|---|
-| next-jam-3 | `1797854400` (21 December 2026, 12:00 UTC) | Dec 21 2026 |
+| next-jam-4, next-jam-3 | `1797854400` (21 December 2026, 12:00 UTC) | Dec 21 2026 |
 | next-jam-2, next-jam-1 | `1797768000` (20 December 2026, 12:00 UTC) | Dec 20 2026 |
 
 Built this way with the versions listed below, each release's tag gives its image byte for byte:
 
 | Image | Release | md5 |
 |---|---|---|
+| `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-4 (tag `next-jam-4`), the NINA versions and two fixes | `9d8e1fc6048f63b73ffba9de123da3f4` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-3 (tag `next-jam-3`), the downloader | `a0eef4d39bc61a25aedf52aabff43055` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-2 (tag `next-jam-2`), HDMI sound | `1bb62726f5d70a058da8f8bd95162e96` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-1 (tag `next-jam-1`) | `edbbc5cefe29db09f7e74a9cc574337d` |
-| `ZxSpectrumFruitJam_720x576x50Hz.uf2` (plain) | all three, built with `1797768000` | `5cc30c31f9f3f88bd4dec341b74ccd38` |
+| `ZxSpectrumFruitJam_720x576x50Hz.uf2` (plain) | all four, built with `1797768000` | `5cc30c31f9f3f88bd4dec341b74ccd38` |
 
 The plain image has not changed since next-jam-1, but its md5 depends on the date it is built
-with: with the next-jam-3 date (`1797854400`) it is `874e06532a6e17b9e103b28fde74911e`.
+with: with the date of next-jam-3 and next-jam-4 (`1797854400`) it is
+`874e06532a6e17b9e103b28fde74911e`.
 
 The versions:
 

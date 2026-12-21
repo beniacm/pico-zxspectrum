@@ -19,7 +19,8 @@
 >
 > On the **Adafruit Fruit Jam** (RP2350B, 8 MB PSRAM, HDMI) a Next image
 > runs enhanced ZX Spectrum games made by nxc (`.nex`), besides the plain
-> 48K and 128K Spectrum: see **[docs/next/fruitjam.md](docs/next/fruitjam.md)**
+> 48K and 128K Spectrum. It can send its sound in the HDMI signal and fetch
+> files over WiFi from a zxdb-dl server: see **[docs/next/fruitjam.md](docs/next/fruitjam.md)**
 > and [docs/next/nxc-build.md](docs/next/nxc-build.md).
 >
 > Start at **[docs/next/README.md](docs/next/README.md)**: what is there, the

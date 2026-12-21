@@ -15,12 +15,14 @@ PSRAM, HDMI out and an SD card slot. The image has the "Jam tier" of the core:
 
 It starts as a plain 128K Spectrum. HDMI out is 720x576 at 50 Hz. The sound goes to the board's
 headphone socket and speaker, and it can also go in the HDMI signal (off by default, see
-[Sound in the HDMI signal](#sound-in-the-hdmi-signal)). A second target,
+[Sound in the HDMI signal](#sound-in-the-hdmi-signal)). It can join a WiFi network and fetch
+Spectrum files from a zxdb-dl server ([The downloader](#the-downloader-wifi)). A second target,
 `ZxSpectrumFruitJam_720x576x50Hz`, is the plain Spectrum for the Fruit Jam without the Next
 parts.
 
 No games, no nxc patches, no Next ROMs and no NextZXOS come with this project. You make the
-`.nex` files yourself from your own games ([nxc-build.md](nxc-build.md)).
+`.nex` files yourself from your own games ([nxc-build.md](nxc-build.md)), or fetch files from a
+service of your choice with the downloader.
 
 **One clock: 336 MHz with the core at 1.30 V.** There is no other clock, no setting and no
 fallback; a restart after a hang or a fault starts at 336 MHz again. This was proven on one
@@ -43,6 +45,8 @@ The image reads and writes only inside the folder `/zxspectrum`:
 | `/zxspectrum/snapshots/` | `.z80` snapshots |
 | `/zxspectrum/tapes/` | `.tap` and `.tzx` tapes |
 | `/zxspectrum/fruitjam.cfg` | settings that the board writes: `sound=` (sound out), `video=`, `hdmi=on` or `hdmi=off` (HDMI sound) |
+| `/zxspectrum/wifi.cfg` | the WiFi network and its password, and the download service (see [The downloader](#the-downloader-wifi)). **The password is in clear text.** |
+| `/zxspectrum/tapes/downloads/`, `snapshots/downloads/`, `nex/downloads/`, `downloads/` | files fetched by the downloader |
 | `.dcache` in each folder | the file list cache. The board makes it again at start when the number of files changed. |
 
 **The card guard.** The card can hold other files. The Next image writes, creates, renames and
@@ -71,6 +75,8 @@ press 5 in the file list to read the folder again.
 - **Input**: a USB keyboard is the Spectrum keyboard. A USB pad is a Kempston joystick.
 - **Sound out**: Settings, Audio, "Sound out" cycles Headphones, Both, Speaker, Off. It starts
   with the speaker off and the headphones on. The choice is kept in `/zxspectrum/fruitjam.cfg`.
+- **Download (WiFi)**: the last item of the main menu; see
+  [The downloader](#the-downloader-wifi).
 - **The control port**: the USB-C port is a serial port with text commands; see
   [The control port and tools/jamctl.py](#the-control-port-and-toolsjamctlpy).
 
@@ -99,8 +105,154 @@ The Next image can send its sound in the HDMI signal as well as to the headphone
     47,483 Hz on the 128K and 46,800 Hz on the 48K.
   - To reach 48,000, the board sends about one sample in 92 twice (one in 39 on the 48K).
   - This costs a little treble: about 0.4 dB at 8 kHz and 1.7 dB at 16 kHz.
-- **Cost**: about 3.6 KB of RAM. About 9.1 KB is free at the start (9,152 bytes, against 12,744
-  in next-jam-1).
+- **Cost**: about 3.6 KB of RAM. In next-jam-2 about 9.1 KB was free at the start (9,152
+  bytes, against 12,744 in next-jam-1). The downloader of next-jam-3 takes about 2 KB more.
+
+## The downloader (WiFi)
+
+The Next image can join a WiFi network with the board's ESP32-C6 and fetch Spectrum files from
+a server with the zxdb-dl API: search by words, see the titles, download one to the card and
+load it. The plain Fruit Jam image and the Pico 1 images do not have it.
+
+**The service.** By default the board asks `zxdb.remysharp.com`, port 80, a third-party service
+with the zxdb-dl API. The files you search for and fetch come from that service, at your own
+choice, and belong to their owners. Nothing is bundled with this project, and this project has
+no part in the service. Any other server with the same API can be used instead: `host=` and
+`port=` in `wifi.cfg`, or `dl host <host> [port] save` on the control port. It is plain HTTP
+only: there is no HTTPS.
+
+**Setting up the network.** Either put a file `/zxspectrum/wifi.cfg` on the card:
+
+    ssid=MyNetwork
+    pass=my-password
+
+(two more lines may set the service: `host=zxdb.remysharp.com` and `port=80`), or in the menu:
+Download (WiFi), Tab, the network name, Enter, the password (shown as `*`), Enter. The name and
+the password are then written to `wifi.cfg` and the board joins. Type the name as the network
+shows it: capitals count.
+
+- **The password is stored in clear text** in `/zxspectrum/wifi.cfg` on the card. Anyone who
+  has the card can read it. The image itself holds no network name and no password.
+- With a `wifi.cfg` the board joins by itself, 1.5 s after the start. The start is not held up
+  by it, with a good, a wrong or no `wifi.cfg` (measured on a first build of this release).
+- The menu, the screen dumps and the control port never show the password. A `download` of
+  `wifi.cfg` on the control port is refused.
+
+**The window.** Download (WiFi) is the last item of the main menu.
+
+- The first line shows the WiFi (connected, the signal and the board's address, or why not),
+  the second the service.
+- Type words, then Enter: up to 10 results a page (title, year, 48K/128K, size, type).
+- PgDn and PgUp turn the pages; Down and Up choose; Enter downloads the chosen file.
+- After the download, Enter loads it. A tape starts with `LOAD ""`, and the menu closes.
+- **A tape starts to play when it goes in**, as from the file list. If `LOAD ""` (or the 128K
+  Tape Loader) is started much later, the tape has run to its end and the loader waits. Then
+  load it again from the window (Enter) while the loader waits, and it loads at once.
+- Esc stops a search or a download that runs; otherwise Esc goes back. F1 during a job closes
+  the menu; the job goes on, and its end shows when the menu is opened again.
+- A download that comes short is fetched again, at most 3 tries in all: the progress line then
+  shows "retry 2 of 3". With NINA firmware below 3.2 the third line of the window says
+  "NINA 3.1.0: downloads may need retries; 3.2 or later is better" (with the version it read).
+- Tab joins a network from the keyboard (see above).
+- While a search or a download runs, the emulator is paused, as in the menu. A join does not
+  pause it.
+
+**The files.**
+
+| Type | Saved in | Loads from the window |
+|---|---|---|
+| `.tap`, `.tzx` | `/zxspectrum/tapes/downloads/` | yes, as a tape |
+| `.z80` | `/zxspectrum/snapshots/downloads/` | yes, as a snapshot |
+| `.nex` | `/zxspectrum/nex/downloads/` | yes, through the menu's `.nex` load |
+| other types (`dsk`, `trd` and so on) | `/zxspectrum/downloads/` | no: shown in brackets, `[dsk]`, and "the emulator cannot load it" after the download |
+
+- The name is the service's file name, made safe: letters, digits and `( ) ! _ . -` only.
+- A file is never written over: the next one is `Name_2.tap` and so on.
+- A download that fails leaves no file.
+- The menu's file lists show a new file at once.
+- The service unpacks zip files itself and serves the file inside. Of 120 results of 12 common
+  searches, 67 were tzx, 41 tap and 12 z80, and none were zip or disk images.
+- A download always starts again from the beginning: there is no resume, because the service
+  does not answer `Range` requests.
+- An empty body (a 200 reply with no data) is an error and leaves no file. One id of the
+  service, 92277, answers like that (`curl` gets nothing too).
+- A body with a length or in chunks is checked: a short one is fetched again. A body without a
+  length, that ends when the server closes, cannot be proven complete: a lost piece there is
+  not seen. The zxdb-dl service always sends a length or chunks.
+
+**The hardware.** The board's ESP32-C6 runs Adafruit's NINA firmware 3.1.0. The image talks to
+it over SPI1 at 8 MHz: SCK GPIO 30, MOSI 31, MISO 28, chip select 46, ready 3. The firmware was
+not changed or updated; the image works with 3.1.0 as it is. The ESP's reset is GPIO 22, the
+same line as the reset of the audio codec. The chip select must be high when it is pulsed, so
+the WiFi pins are set up at the start of the codec set-up.
+
+**The NINA 3.1.0 fault, and what the image does about it.** While the board reads fast, NINA
+3.1.0 now and then loses a received TCP segment (about 1.4 KB): the bytes go missing in the
+middle of the stream, in one read. This matches nina-fw issue
+[#73](https://github.com/adafruit/nina-fw/issues/73), "FW 3.0.0 and 3.1.0" (downloads that
+stall). Pull request [#74](https://github.com/adafruit/nina-fw/pull/74), "more mutex fix",
+takes the socket's lock in the firmware's `getDataBufTcp`. Its text says "possibly fix #73";
+the issue was closed when it was merged, and it is in release 3.2.0. Release 3.4.0 also has pull request
+[#85](https://github.com/adafruit/nina-fw/pull/85), "Stop a running connection attempt before
+a join and on DISCONNECT".
+
+So the image reads the data only when the count of waiting bytes has stayed the same for 8 ms,
+and fetches a body that still comes short again (at most 3 tries). Measured with a build that
+checks every byte of the test data as it comes, 300 KB from the PC each time:
+
+| How the board reads | Replies that came short |
+|---|---|
+| every count at once | 22 of 30 (0.8 s each) |
+| a gap of 2 ms after each read | 3 of 30 |
+| when the count is steady for 1 ms | 9 of 30 |
+| steady for 3 ms | 1 of 30 |
+| steady for 5 ms | 1 of 60 |
+| **steady for 8 ms (the image)** | **0 of 90** (2.0 s for 300 KB) |
+
+**NINA 3.2 or later is better**: it has the lock of pull request #74, so it should need fewer
+retries or none.
+Adafruit's guide for updating it is "Upgrading AirLift Firmware" in the Fruit Jam guide
+(<https://learn.adafruit.com/adafruit-fruit-jam/upgrading-airlift-firmware>), and the firmware
+files are on the [nina-fw releases page](https://github.com/adafruit/nina-fw/releases). This
+image was not tested with 3.2 or later, and the update was not tried for this project.
+
+**A reply read is bounded.** A reply of the ESP is read until its lengths add up to more than
+NINA can send (4096 bytes), or until 250 ms have passed since its start byte. The longest honest
+reply measured took 2.5 ms (a 2 KB data read). A reply that breaks a bound is counted as
+misframed, and the job sends its GET again. (A build without these bounds once held the main
+loop for 3 s or more in 90 large downloads, on a reply with garbage lengths.) `wifi stats`
+shows the counts: `misframed_replies` and `longest_reply_us`.
+
+Other ways of NINA 3.1.0:
+
+- After a join that failed (a wrong password), this firmware takes no other network until it
+  is reset, not even after a disconnect. So a join after an earlier join resets the ESP first.
+  That resets the codec too, and the board sets the codec up again (about 150 ms; every codec
+  register comes back as it was). The join is sent when the ESP answers again, about 1 s
+  later. **The sound has a gap of about that length.** Joins are rare and are made from the
+  menu.
+- `START_SCAN_NETWORKS` does nothing in this firmware; `wifi scan` uses `SCAN_NETWORKS`, which
+  answers after 2 to 3 s.
+
+**How it works** (`src/fruitjam`):
+
+- `FruitJamWifi.c`: the NINA SPI protocol of the ESP, with the bounds of a reply read.
+- `FruitJamHttp.c`: a small HTTP/1.1 reader (status, `Content-Length`, chunked, or to the
+  close) and the reader of the zxdb-dl list (fields split by `^`). Both read the bytes as they
+  come; nothing is kept whole in RAM.
+- `FruitJamNet.c`: the jobs (join, scan, resolve, a GET to a card file or to the list), a state
+  machine called from the main loop. Commands the ESP answers at once wait at most 50 ms; slow
+  ones (join, scan, DNS, connect) are sent and their reply is read in a later round. Each round
+  reads at most about 10 ms of data. Time limits: DNS 12 s, connect 25 s, no data 15 s (then
+  the GET is sent again). The paced reads and the retries are here.
+- `FruitJamDownloadWin.cpp`: the menu window.
+- The build option `FJ_WIFI` (on by default) builds it into the Next image only.
+
+**Cost**: about 2 KB of RAM (the job state 0.5 KB, the result list 1 KB, the window) and 31 KB
+of flash. About 7.0 KB of RAM is free at the start (7,040 bytes, against 9,152 in next-jam-2).
+After the first load from the window, 624 bytes more are taken once (6,400 bytes free) and
+stay so: a second full round of the menu checks did not move it, so it is a one-time
+allocation, not a leak. Where it comes from was not found.
 
 ## The control port and tools/jamctl.py
 
@@ -119,11 +271,31 @@ port under `/sys/class/tty` (Linux). The commands most people need:
 | `jamctl.py status` | the board's state: clock, temperature, counters |
 | `jamctl.py reset 48` | a plain 48K (or `reset 128`) |
 | `jamctl.py help` | the list of all the board's commands |
+| `jamctl.py hangclear` | (Next image) clears the record of a hang of the main loop. The record stays in the RAM over restarts (not over power-off), so clear it before a check. |
+| `jamctl.py wifi join` | joins the network of `wifi.cfg` again |
+| `jamctl.py wifi join <name> <password> save` | joins a network and writes it to `wifi.cfg`. Type it by hand: do not keep a password in a script or a shell history. |
+| `jamnet.py wifi status` | the WiFi state (`ver`, `mac`, `scan`, `leave`, `abort` too) |
+| `jamnet.py wifi stats` | the counters: jobs, SPI commands and errors, bytes, the longest step of the network code in the main loop (`poll_max_us`), free RAM, `misframed_replies`, `longest_reply_us`; `stats reset` sets them to 0 |
+| `jamnet.py wifi resolve <host>` | a DNS lookup |
+| `jamnet.py wifi get <host[:port]> <path> [file]` | any HTTP GET, to the count or to a card file (for tests); it prints `tries n`, the number of times the GET was sent |
+| `jamnet.py wifi pins`, `wifi raw`, `wifi ready` | checks of the SPI link to the ESP |
+| `jamnet.py dl search <words> [page]` | a search on the service |
+| `jamnet.py dl get <id> [name]` | downloads one result to the card |
+| `jamnet.py dl list` | the results of the last search |
+| `jamnet.py dl host [<host> [port] [save]]` | shows or sets the service |
 
 A file sent with `upload` while the board runs shows up in the menu after 5 (refresh) in its
 list. Several commands can go in one call, split by `--`, for example
 `jamctl.py reset 48 -- wait 3 -- type "PRINT 1\n" -- dump a.png`. `jamctl.py --help` lists the
 rest: typing, keys, the pad.
+
+`tools/jamnet.py` sends one network command and waits for its end (60 s, or `-t <secs>`). It
+hides the network names in its output (`-show` prints them), so its output can be kept in logs.
+It does not send `wifi join`; use `jamctl.py` for that. While a network job of the control
+port runs, the port takes only `wifi leave`, `wifi abort` and `wifi stats`. While a job of the
+menu window runs, `upload`, `download` and `bench` are refused. `status` has a line
+`dlwin mode .. job .. try .. msg ..` with the state of the window (never the network name or the
+password).
 
 ## What was tested, and how
 
@@ -204,6 +376,63 @@ The sink for all of these was a USB HDMI capture card: its frames and its USB au
   - Off to On with no key for 10 s goes back to Off; a key keeps it and saves it.
   - A restart comes up as last chosen.
 
+### WiFi and the downloader (next-jam-3)
+
+On one network with one access point, on 21 December, with the release image (md5 `a0eef4d3…`)
+unless it says otherwise:
+
+- **Large downloads** from the PC's test server to the card, each file read back over the
+  control port and compared byte for byte, then removed:
+  - 300 KB with a length: 60 of 60 saved and right, 58 of them at the first try (2 retries),
+    no failed job, 2.4 s each;
+  - 300 KB in chunks: 20 of 20, all at the first try;
+  - 300 KB to the close: 10 of 10;
+  - so **90 of 90 large downloads saved and right, 87 of them at the first try**;
+  - a short body ends as an error after 3 tries, and its file is removed; an empty body to a
+    card file is an error and leaves no file.
+- **The real service**: 10 larger files (42 to 120 KB, 10 different ids): 9 saved, the same
+  bytes as `curl` gets, all at the first try. Id 92277 answers 200 with no data (`curl` gets
+  nothing too), and the board reports it as an error.
+- **Misframed NINA replies** in all of it: 0.
+- **The first builds of this release, for comparison**: 4 to 6 of 20 GETs of 300 KB came short.
+- **The pacing table above** was measured with a measuring build (it checks every byte as it
+  comes), not the release image.
+- **`test/net/step2.py` against the PC test server** (the test paths of `test/net/server.py`):
+  19 of 19. These are `Content-Length`, chunked, to the close, empty, a short body, a 404, a
+  stall (45 s now: three tries of 15 s), an unknown host, a closed port and no route. After each one the main loop ran on, with no
+  hang record (cleared with `hangclear` first) and no partial file.
+- **`test/net/run.sh`** on the PC: `test_jobs.c` 16 of 16 (the GET job and the SPI steps with a
+  fake ESP that loses a segment in some tries, holds the tail at the close, sends a short or
+  empty body, or a reply with garbage lengths, fast or slow), and the HTTP and list readers 130
+  passes.
+- **The menu checks** (0 fails):
+  - a download from the menu while a game is paused, then the game again: 0 early lines,
+    0 sound underruns, 50 frames a second before and after;
+  - 20 searches and 10 downloads of 48 KB: the free RAM the same before and after, and the
+    first and the last file the same to the byte;
+  - a wrong host, and `wifi leave` in the middle of a slow download, end with an error; the
+    partial file is removed, and the board joins again;
+  - downloads of 300 KB with HDMI sound on, off, on: right, and 0 underruns;
+  - five rounds of search, download, "Enter: load it" and F1 back to the window; Esc and F1
+    during a search and during a download, then a new search: the window never stayed on
+    "Searching..." or "Stopping...". No hang record after it.
+- **The test set with WiFi joined and idle**: 10 of 10 games at 0 early lines, 49.99 to 50.06
+  frames a second; Dizzy 1 gave 7 of 7 pictures. Early lines in the first 10 s after a start,
+  and after them: New Zealand Story 0/0, R-Type 54/101, Alien 8 0/0, Chase H.Q. (the OP variant)
+  0/221. In next-jam-2 they were 0/0, 0/94, 104/70 and 0/194. The first 10 s vary from run to
+  run.
+- **The longest main-loop step** of the network code: up to 95 ms in a download to the card (a
+  card write, or a late reply of the ESP waited for; the emulator is paused then).
+- **The other images**: the four Pico 1 images and the plain Fruit Jam image are the same to
+  the byte as before (the plain image built with the date of next-jam-2).
+- **Measured on a first build of this release only**, not again on the release image:
+  - downloads from the service the same bytes as `curl`: 4,311 bytes in 0.34 s, 48,016 bytes in
+    0.64 s, 55,403 bytes in 0.65 s;
+  - a wrong password: the board starts as usual and says "not connected"; the menu says "Not
+    joined: check the name ..." after 20 s; a join with the right password (menu, Tab) then
+    joins in about 2 s;
+  - the main loop started 0.44 s after power-up with a good, a wrong or no `wifi.cfg`.
+
 ## Not tested
 
 - A real USB keyboard and a real USB pad with the games. The input for the tests came through
@@ -213,6 +442,14 @@ The sink for all of these was a USB HDMI capture card: its frames and its USB au
 - Listening to the sound on headphones (only the samples were measured).
 - HDMI sound on a monitor's or a TV's own speakers. The only sink was one USB capture card.
 - Any board other than the one Fruit Jam.
+- HTTPS: the downloader has none, and the service is plain HTTP.
+- `.nex` files and `.z80` snapshots downloaded through the window were not loaded on the board.
+  Only tapes were. A `.nex` from the window goes through the menu's own `.nex` load, as from the
+  file list.
+- Only one WiFi network with one access point was tried. Other kinds of network security
+  (open networks, enterprise logins) and other access points were not tried.
+- Another server with the zxdb-dl API than the service and the PC test server.
+- NINA firmware 3.2 or later, and the update of the ESP's firmware.
 
 ## Known issues and open points
 
@@ -241,6 +478,24 @@ The sink for all of these was a USB HDMI capture card: its frames and its USB au
   Ejecting the tape after the load avoids it.
 - **White** is about 3 % darker than 255 (RGB565 out).
 - **One unexplained restart** was seen once, on an earlier test build, and not since.
+- **A sound gap at a second join**: a join after an earlier join resets the ESP and the audio
+  codec (they share a reset line), and the sound stops for about 1 s.
+- **The WiFi password is stored in clear text** in `/zxspectrum/wifi.cfg` on the card.
+- **No HTTPS.** Requests and files go over the network as plain HTTP.
+- **NINA 3.1.0 loses a TCP segment now and then** (see
+  [the NINA 3.1.0 fault](#the-downloader-wifi)). The paced reads and the retries handle it:
+  90 of 90 large downloads were right, 3 of them on a second try. A retry fetches the whole
+  file again (no resume). NINA 3.2 or later should not need it, but was not tried.
+- **A body that ends at the close** (no length, no chunks) cannot be proven complete: a lost
+  piece there is not seen. The zxdb-dl service always sends a length or chunks.
+- **A tape plays from when it goes in**, so a loader started much later finds it at its end.
+  Start the loader first, or load the tape again from the window while the loader waits.
+  (Putting the tape in paused would need a change in the tape traps for all tapes; not done.)
+- **An empty reply**: id 92277 of the service answers with no data; the board reports an error.
+- **624 bytes taken once** after the first load from the window. It is not a leak, but where it
+  comes from was not found.
+- **Free RAM** is down to about 7.0 KB at the start (7,040 bytes; 9,152 in next-jam-2), and
+  6,400 bytes after the first load from the window.
 
 ## Building
 
@@ -256,7 +511,7 @@ needs these:
 Then:
 
     export PICO_SDK_PATH=... PICO_EXTRAS_PATH=.../pico-extras
-    export SOURCE_DATE_EPOCH=1797768000
+    export SOURCE_DATE_EPOCH=1797854400
     cmake -DPICO_PLATFORM=rp2350-arm-s -DPICO_BOARD=adafruit_fruit_jam -DPICO_COPY_TO_RAM=0 \
           -DPICO_PIO_USB_PATH=$PWD/../Pico-PIO-USB -S . -B build-jam
     make -C build-jam ZxSpectrumFruitJam_720x576x50Hz_next ZxSpectrumFruitJam_720x576x50Hz
@@ -267,18 +522,36 @@ A host test of the HDMI sound blocks (gcc and Python 3) builds `FruitJamHdmiAudi
 decodes whole frames of its output as a sink would, and checks that single flipped bits are
 found: `sh test/hdmiaudio/run.sh`.
 
-The menu shows the build date (`__DATE__`). The compiler takes `SOURCE_DATE_EPOCH` as UTC.
-`SOURCE_DATE_EPOCH=1797768000` (20 December 2026, 12:00 UTC) gives "Dec 20 2026", the date in
-both released images. Without it, `build.sh` takes the time of the last commit, and an image
-built by hand takes the day it is built; such images differ in those bytes only.
+A host test of the downloader (gcc and Python 3, no board and no network): `sh test/net/run.sh`
+(port 8791, or `PORT=...`). It builds `FruitJamNet.c`, `FruitJamWifi.c` and `FruitJamHttp.c`
+for the PC and runs the GET job against a fake ESP at the SPI bytes (`test_jobs.c`, 16 cases),
+then feeds the HTTP and list readers canned replies in random pieces, and real replies of a
+local test server through a socket (`test_net.c`, 130 checks). The test
+server `test/net/server.py` serves small test files made by `test/net/maketaps.py`;
+`test/net/step2.py` runs the HTTP checks on the board against it.
+
+The menu shows the build date (`__DATE__`), and the SDK puts the same date in the image's
+binary info. The compiler takes `SOURCE_DATE_EPOCH` as UTC. Without it, `build.sh` takes the
+time of the last commit, and an image built by hand takes the day it is built. Build each
+release from clean (a new build folder) with its date. Do not reuse a build folder for it:
+`make` rebuilds only what changed, so the image can end up with objects of two dates.
+
+| Release | `SOURCE_DATE_EPOCH` | Date in the menu |
+|---|---|---|
+| next-jam-3 | `1797854400` (21 December 2026, 12:00 UTC) | Dec 21 2026 |
+| next-jam-2, next-jam-1 | `1797768000` (20 December 2026, 12:00 UTC) | Dec 20 2026 |
 
 Built this way with the versions listed below, each release's tag gives its image byte for byte:
 
 | Image | Release | md5 |
 |---|---|---|
+| `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-3 (tag `next-jam-3`), the downloader | `a0eef4d39bc61a25aedf52aabff43055` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-2 (tag `next-jam-2`), HDMI sound | `1bb62726f5d70a058da8f8bd95162e96` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-1 (tag `next-jam-1`) | `edbbc5cefe29db09f7e74a9cc574337d` |
-| `ZxSpectrumFruitJam_720x576x50Hz.uf2` (plain) | both | `5cc30c31f9f3f88bd4dec341b74ccd38` |
+| `ZxSpectrumFruitJam_720x576x50Hz.uf2` (plain) | all three, built with `1797768000` | `5cc30c31f9f3f88bd4dec341b74ccd38` |
+
+The plain image has not changed since next-jam-1, but its md5 depends on the date it is built
+with: with the next-jam-3 date (`1797854400`) it is `874e06532a6e17b9e103b28fde74911e`.
 
 The versions:
 
@@ -298,9 +571,29 @@ The files of this fork are MIT, as pico-zxspectrum is, with these exceptions:
 | `src/ZxNextZ80Asm.S` | LGPL-3.0-or-later | the run loop of the same Z80 in Thumb-2 assembly, made by `tools/z80asm_gen.py` from the instructions of `sources/Z80.c` |
 | `tools/z80asm_gen.py` | LGPL-3.0-or-later | the generator of the file above |
 | `src/fruitjam/audio_i2s128.pio` | BSD-3-Clause | `audio_i2s.pio` of pico-extras (Raspberry Pi (Trading) Ltd., its notice kept), changed to 4 PIO cycles a bit for exactly 48,000 Hz |
+| `src/fruitjam/FruitJamWifi.c` | MIT | the order of the SPI steps of the NINA protocol is adapted from `spi_drv.cpp` of the esp32spi driver of [pimoroni-pico](https://github.com/pimoroni/pimoroni-pico): Copyright (c) 2021 Pimoroni Ltd, MIT. Its notice is kept in the file. |
 | `patches/pico-hid-host-fruitjam.patch`, `patches/Pico-PIO-USB-fruitjam.patch` | MIT, as the projects they change | changes to those projects |
 
 Each of these files carries its SPDX line and says where it comes from.
+
+The notice of pimoroni-pico, for `src/fruitjam/FruitJamWifi.c`:
+
+> Copyright (c) 2021 Pimoroni Ltd
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software
+> and associated documentation files (the "Software"), to deal in the Software without
+> restriction, including without limitation the rights to use, copy, modify, merge, publish,
+> distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
+> Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or
+> substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING
+> BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+> NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+> DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 `src/fruitjam/FruitJamHdmiAudio.c` (MIT) follows the packet coding of the HDMI audio in the
 author's own Neo6502 firmware, written again for the HSTX. The LGPL files are
 built into the Next image only, in place of the library's own `Z80.c`. The plain Fruit Jam image
@@ -312,7 +605,8 @@ and the Pico 1 images use the Z80 library as it is.
 - the Z80 library and Zeta, and the two LGPL files above (LGPL-3.0-or-later);
 - the Pico SDK and pico-extras, and `audio_i2s128.pio` from pico-extras' `audio_i2s.pio`
   (BSD-3-Clause);
-- TinyUSB, Pico-PIO-USB, pico-hid-host, pico-nespad and pimoroni-pico's SD card driver (MIT);
+- TinyUSB, Pico-PIO-USB, pico-hid-host, pico-nespad and pimoroni-pico's SD card driver (MIT),
+  and `FruitJamWifi.c` with its pimoroni-pico notice (MIT);
 - FatFs (its own BSD-style licence);
 - pico-emu-utils and pico-dvi-menu (fruit-bat; the copies used have no licence file), as in
   upstream's images.

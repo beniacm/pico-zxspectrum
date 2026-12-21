@@ -22,6 +22,9 @@
 class FruitJamJoystick : public ZxSpectrumJoystick {
   ZxSpectrumHidJoystick _hid;   // For its decoding of other pads
 public:
+#if ZX_SPECTRUM_NEXT
+  FruitJamJoystick();   // (FruitJamInput.cpp keeps a pointer to it, for the pad test)
+#endif
   // Pads 0 and 1 (left and right)
   uint8_t joy(uint32_t pad);
   uint8_t extra();
@@ -53,6 +56,45 @@ public:
 #define FJ_PAD_B_ONLY 2
 void fj_input_pad_b(uint8_t mode);
 uint8_t fj_input_pad_b();
+
+// The joystick type "Keys" (next9): each control of the DragonRise pad presses the Spectrum key of
+// a table (FruitJamPad.h, FJ_PAD_KEYS entries, FJ_KEY codes); nothing goes to the joystick ports
+// from that pad then. Not in the menu. The table is changed in place; then call ..._changed().
+void fj_input_pad_keys_on(bool on);
+bool fj_input_pad_keys_on();
+uint8_t* fj_input_pad_table();
+void fj_input_pad_table_changed();
+// The controls (FJ_CTL_...) of the DragonRise pads and the reports of the control port, together
+uint16_t fj_input_pad_controls();
+// Once a frame from the main loop: the keys that the pad presses (the type Keys, or Select = Enter
+// and L = Space), and L and R as Page Up and Page Down while the menu is shown
+void fj_input_pad_update(bool menu);
+// A screen of the menu has the pad (FruitJamPadWin.h): L and R are not page keys then
+void fj_input_pad_screen(bool on);
+bool fj_input_pad_screen();
+
+// What the menu's "Pad test" shows of pad 0 (the pad of the menu and of Kempston)
+#define FJ_VIEW_NONE       0
+#define FJ_VIEW_DRAGONRISE 1   // the DragonRise pad, or a report sent by the control port
+#define FJ_VIEW_GENERIC    2   // another USB pad, through the generic HID code
+#define FJ_VIEW_KEMPSTON   0   // type: the game reads Kempston
+#define FJ_VIEW_SINCLAIR_1 1   //   Sinclair, keys 1-5
+#define FJ_VIEW_SINCLAIR_6 2   //   Sinclair, keys 6-0
+#define FJ_VIEW_KEYS       3   //   the type Keys
+typedef struct {
+  uint8_t kind;       // FJ_VIEW_NONE ...
+  uint16_t vid, pid;  // the USB id (0 when there is no USB pad)
+  uint8_t len;        // bytes in raw (0: no report yet)
+  uint8_t raw[8];     // the last report from USB, as it came
+  uint8_t simLen;     // bytes in simRaw (0: none since the start)
+  uint8_t simRaw[8];  // the last report from the control port ("hid pad")
+  uint8_t hat;        // the hat of the report: 0 up, clockwise; 8 or more none
+  uint8_t type;       // FJ_VIEW_KEMPSTON ...
+  uint8_t game;       // the FJ_JOY_ bits the game gets from pad 0 (not for Keys)
+  uint16_t controls;  // FJ_CTL_ (for another pad only the directions)
+  uint8_t rows[8];    // Keys: the rows of the Spectrum keyboard that the pad presses (0 bits)
+} fj_pad_view_t;
+void fj_input_pad_view(fj_pad_view_t* v);
 #endif
 
 // The second keyboard of the Spectrum: keys of the control port and of the pad
@@ -94,8 +136,10 @@ void fj_input_init(FruitJamKeys* keys, fj_kbd_handler_t handler);
 void fj_input_real_kbd_report(const hid_keyboard_report_t* report);
 // Once a frame: typing and timed joystick bits
 void fj_input_frame();
+#if !ZX_SPECTRUM_NEXT
 // The keys of the Spectrum that the buttons Select and L of the pad press (not in the menu)
 void fj_input_pad_keys(uint8_t extra, bool menu);
+#endif
 
 // ---- What there is to see
 // One line for each USB device: address, VID:PID, and what it is

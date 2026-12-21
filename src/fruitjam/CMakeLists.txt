@@ -153,6 +153,8 @@ endif()
 # The card: writes only inside /zxspectrum, and the .dcache of the menu's lists made again when the
 # folder changed (FruitJamFsGuard.c, by wrapping the FatFs calls that write)
 target_sources(ZxSpectrumFruitJam_720x576x50Hz_next PRIVATE FruitJamFsGuard.c)
+# The menu's screens "Pad test" and "Keys" (the joystick type Keys) in one window (next9, MIT)
+target_sources(ZxSpectrumFruitJam_720x576x50Hz_next PRIVATE FruitJamPadWin.cpp)
 # The sound in the HDMI signal (FruitJamHdmiAudio.c, MIT, from the core job; switched on and off in
 # the menu, off by default): data islands in the blanking of each line (FruitJamHstx.c), and the
 # I2S at exactly 48,000 samples a second (audio_i2s128.pio)

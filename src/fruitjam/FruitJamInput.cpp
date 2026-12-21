@@ -118,7 +118,7 @@ static hid_keyboard_report_t fj_kbd_real;
 static hid_keyboard_report_t fj_kbd_sim;
 static hid_keyboard_report_t fj_kbd_prev;
 #if ZX_SPECTRUM_NEXT
-// The pad's L and R as Page Up and Page Down while the menu is shown (fj_input_pad_keys)
+// The pad's L and R as Page Up and Page Down while the menu is shown (fj_input_pad_update)
 static hid_keyboard_report_t fj_kbd_pad;
 #define FJ_KBD_SOURCES 3
 #else
@@ -302,6 +302,17 @@ struct FjPad {
   fj_pad_state_t s;
 };
 static FjPad fj_pads[FJ_PADS];
+#if ZX_SPECTRUM_NEXT
+// The last report of each pad for the menu's "Pad test" (from USB or from the control port)
+// [0] from USB, [1] from the control port (a real pad keeps sending, so they are kept apart)
+static uint8_t fj_view_raw[2][FJ_PADS][8];
+static uint8_t fj_view_len[2][FJ_PADS];
+static void fj_view_keep(uint32_t p, const uint8_t* r, uint32_t len, bool sim) {
+  const uint32_t n = len < 8 ? len : 8;
+  memcpy(fj_view_raw[sim][p], r, n);
+  fj_view_len[sim][p] = (uint8_t)n;
+}
+#endif
 
 // Simulated
 static fj_pad_state_t fj_sim_report[FJ_PADS];
@@ -330,6 +341,9 @@ extern "C" void __not_in_flash_func(hid_app_report_hook)(uint8_t dev_addr, uint8
   if (p < 0) return;
   fj_pads[p].dev = dev_addr;
   fj_dragonrise_decode(report, len, &fj_pads[p].s);
+#if ZX_SPECTRUM_NEXT
+  fj_view_keep(p, report, len, false);
+#endif
 }
 
 static bool fj_dev_is_dragonrise(uint8_t dev) {
@@ -363,13 +377,41 @@ uint8_t fj_input_pad_b() { return fj_pad_b_mode; }
 uint8_t zx_pad_b_get() { return fj_pad_b_mode; }
 void zx_pad_b_set(uint8_t mode) { fj_input_pad_b(mode); }
 
-// The bits of one DragonRise state for the game, with the setting
+// The type Keys: on or off, and the key of each control (FruitJamPad.h; saved by the menu)
+static bool fj_pad_keys_flag;
+static uint8_t fj_pad_table[FJ_PAD_KEYS] = {
+  FJ_KEY(2,0), FJ_KEY(1,0), FJ_KEY(5,1), FJ_KEY(5,0), FJ_KEY(7,0), 0, 0, 0, FJ_KEY(7,0), 0, FJ_KEY(6,0)
+};
+static bool fj_pad_keys_dirty = true;   // fj_input_pad_update works the keys out again
+static bool fj_pad_screen_on;           // a screen of the menu has the pad
+void fj_input_pad_keys_on(bool on) { fj_pad_keys_flag = on; fj_pad_keys_dirty = true; }
+bool fj_input_pad_keys_on() { return fj_pad_keys_flag; }
+uint8_t* fj_input_pad_table() { return fj_pad_table; }
+void fj_input_pad_table_changed() { fj_pad_keys_dirty = true; }
+void fj_input_pad_screen(bool on) { fj_pad_screen_on = on; fj_pad_keys_dirty = true; }
+bool fj_input_pad_screen() { return fj_pad_screen_on; }
+// The hooks of ZxSpectrumMenu (the settings file): the type and the table
+bool zx_pad_keys_get(uint8_t* table) {
+  memcpy(table, fj_pad_table, FJ_PAD_KEYS);
+  return fj_pad_keys_flag;
+}
+void zx_pad_keys_set(bool on, const uint8_t* table) {
+  for (uint32_t c = 0; c < FJ_PAD_KEYS; ++c) fj_pad_table[c] = fj_pad_key_valid(table[c]) ? table[c] : FJ_KEY_NONE;
+  fj_input_pad_keys_on(on);
+}
+
+static FruitJamJoystick* fj_joystick_self;   // the one of main.cpp
+FruitJamJoystick::FruitJamJoystick() { fj_joystick_self = this; }
+
+// The bits of one DragonRise state for the game, with the setting; none with the type Keys
 static inline uint8_t fj_pad_game(const fj_pad_state_t& s) {
+  if (fj_pad_keys_flag) return 0;
+  if (fj_pad_b_mode == FJ_PAD_B_FIRE) return s.joy;
   return fj_pad_b_mode == FJ_PAD_B_ONLY ? fj_pad_b_only(s.joy, s.ab) : fj_pad_b_up(s.joy, s.ab);
 }
 
 uint8_t FruitJamJoystick::joyGame(uint32_t pad) {
-  if (fj_pad_b_mode == FJ_PAD_B_FIRE) return joy(pad);
+  if (fj_pad_b_mode == FJ_PAD_B_FIRE && !fj_pad_keys_flag) return joy(pad);
   uint8_t j = 0;
   if (pad < FJ_PADS) {
     if (fj_pads[pad].dev && tuh_mounted(fj_pads[pad].dev)) j |= fj_pad_game(fj_pads[pad].s);
@@ -424,6 +466,9 @@ void fj_input_sim_joy(uint32_t pad, uint8_t joy, uint32_t ms) {
 
 bool fj_input_sim_pad_report(uint32_t pad, const uint8_t* r, uint32_t len) {
   if (pad >= FJ_PADS) return false;
+#if ZX_SPECTRUM_NEXT
+  if (len >= 7) fj_view_keep(pad, r, len, true);
+#endif
   return fj_dragonrise_decode(r, len, &fj_sim_report[pad]);
 }
 
@@ -469,6 +514,7 @@ int fj_input_usb_report(char* buf, int n) {
   return o < n ? o : n - 1;
 }
 
+#if !ZX_SPECTRUM_NEXT
 // The pad's own keys of the Spectrum: Select is ENTER, L is SPACE (see README-fruitjam.txt)
 void fj_input_pad_keys(uint8_t extra, bool menu) {
   for (uint32_t l = 0; l < 8; ++l) fj_zx_pad[l] = 0xff;
@@ -477,15 +523,105 @@ void fj_input_pad_keys(uint8_t extra, bool menu) {
     if (extra & FJ_PAD_L) fj_zx_pad[7] &= ~0x01;
   }
   fj_keys_apply();
-#if ZX_SPECTRUM_NEXT
-  // In the menu L and R are the keyboard's Page Up and Page Down (the file lists page with them,
-  // with the key repeat of the keyboard); in a game they are not keys of the keyboard
+}
+#else
+// The controls of the DragonRise pads (and of the reports of the control port), together
+uint16_t fj_input_pad_controls() {
+  uint16_t c = 0;
+  for (uint32_t p = 0; p < FJ_PADS; ++p) {
+    if (fj_pads[p].dev && tuh_mounted(fj_pads[p].dev)) c |= fj_pad_controls(&fj_pads[p].s);
+    c |= fj_pad_controls(&fj_sim_report[p]);
+  }
+  return c;
+}
+
+// The keys of the Spectrum that the pad presses, worked out again when something changed:
+//   - in a game, the type Keys: the key of each control held (FruitJamPad.h fj_pad_keys_rows);
+//     else Select is ENTER and L is SPACE, as before;
+//   - in the menu no key of the Spectrum; L and R are the keyboard's Page Up and Page Down (the
+//     file lists page with them, with the key repeat of the keyboard), but not while a screen of
+//     the menu has the pad (FruitJamPadWin.h).
+// They go into the second keyboard of the Spectrum, which is ANDed with the keyboard's own, so a
+// key held on both is just down, and two controls on one key press it once.
+void fj_input_pad_update(bool menu) {
+  static uint16_t lastC = 0xffff;
+  static uint8_t lastM = 0xff;
+  const uint16_t c = fj_input_pad_controls();
+  const uint8_t m = (uint8_t)((menu ? 1 : 0) | (fj_pad_screen_on ? 2 : 0) | (fj_pad_keys_flag ? 4 : 0));
+  if (c == lastC && m == lastM && !fj_pad_keys_dirty) return;
+  lastC = c;
+  lastM = m;
+  fj_pad_keys_dirty = false;
+  uint8_t rows[8];
+  for (uint32_t l = 0; l < 8; ++l) rows[l] = 0xff;
+  if (!menu) {
+    if (fj_pad_keys_flag) {
+      fj_pad_keys_rows(c, fj_pad_table, rows);
+    }
+    else {
+      if (c & FJ_CTL_SELECT) rows[6] &= ~0x01;
+      if (c & FJ_CTL_L) rows[7] &= ~0x01;
+    }
+  }
+  memcpy(fj_zx_pad, rows, sizeof(rows));
+  fj_keys_apply();
   memset(&fj_kbd_pad, 0, sizeof(fj_kbd_pad));
-  if (menu) {
+  if (menu && !fj_pad_screen_on) {
     uint32_t n = 0;
-    if (extra & FJ_PAD_L) fj_kbd_pad.keycode[n++] = 0x4B;   // HID Page Up
-    if (extra & FJ_PAD_R) fj_kbd_pad.keycode[n++] = 0x4E;   // HID Page Down
+    if (c & FJ_CTL_L) fj_kbd_pad.keycode[n++] = 0x4B;   // HID Page Up
+    if (c & FJ_CTL_R) fj_kbd_pad.keycode[n++] = 0x4E;   // HID Page Down
   }
   fj_kbd_update();
-#endif
 }
+
+// What the menu's "Pad test" shows of pad 0
+void fj_input_pad_view(fj_pad_view_t* v) {
+  memset(v, 0, sizeof(*v));
+  v->hat = 15;
+  const uint32_t p = 0;
+  const bool real = fj_pads[p].dev && tuh_mounted(fj_pads[p].dev);
+  if (real || fj_view_len[1][p]) {
+    v->kind = FJ_VIEW_DRAGONRISE;
+    if (real) {
+      tuh_vid_pid_get(fj_pads[p].dev, &v->vid, &v->pid);
+      v->len = fj_view_len[0][p];
+      memcpy(v->raw, fj_view_raw[0][p], v->len);
+    }
+    v->simLen = fj_view_len[1][p];
+    memcpy(v->simRaw, fj_view_raw[1][p], v->simLen);
+    // The hat: of the USB report, else of the control port's
+    if (v->len >= 6) v->hat = v->raw[5] & 0x0f;
+    if (v->hat >= 8 && v->simLen >= 6) v->hat = v->simRaw[5] & 0x0f;
+    v->controls = (uint16_t)((real ? fj_pad_controls(&fj_pads[p].s) : 0) | fj_pad_controls(&fj_sim_report[p]));
+  }
+  else {
+    // Another pad: its USB id, and its directions as the generic code reads them
+    tusb_hid_simple_joystick_t* js[4];
+    const uint32_t n = tuh_hid_get_simple_joysticks(js, 4);
+    for (uint32_t i = 0; i < n && !v->kind; ++i) {
+      const uint8_t d = js[i]->key.elements.dev_addr;
+      if (fj_dev_is_dragonrise(d) || !js[i]->has_values) continue;
+      v->kind = FJ_VIEW_GENERIC;
+      tuh_vid_pid_get(d, &v->vid, &v->pid);
+    }
+  }
+  FruitJamJoystick* j = fj_joystick_self;
+  if (v->kind == FJ_VIEW_GENERIC && j) {
+    const uint8_t b = j->joy(p);
+    if (b & FJ_JOY_UP) v->controls |= FJ_CTL_UP;
+    if (b & FJ_JOY_DOWN) v->controls |= FJ_CTL_DOWN;
+    if (b & FJ_JOY_LEFT) v->controls |= FJ_CTL_LEFT;
+    if (b & FJ_JOY_RIGHT) v->controls |= FJ_CTL_RIGHT;
+  }
+  if (fj_pad_keys_flag) {
+    v->type = FJ_VIEW_KEYS;
+    fj_pad_keys_rows(v->controls, fj_pad_table, v->rows);
+  }
+  else if (j) {
+    const ZxSpectrumJoystickMode mode = j->mode();
+    v->type = mode == ZxSpectrumJoystickModeSinclairLR ? FJ_VIEW_SINCLAIR_1
+            : mode == ZxSpectrumJoystickModeSinclairRL ? FJ_VIEW_SINCLAIR_6 : FJ_VIEW_KEMPSTON;
+    v->game = j->joyGame(p);
+  }
+}
+#endif

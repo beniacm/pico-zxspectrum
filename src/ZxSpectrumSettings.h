@@ -28,6 +28,13 @@ typedef struct {
   // saves, it writes back the bytes it read from a 16-byte file; after a shorter file they hold
   // what was on its stack, hence two bytes: the chance that they match by accident is 1 in 65536.
   uint8_t padBOnly[2];
+  // Not used: padding in next7 and next8, so it may hold anything in a file they saved
+  uint8_t reserved15;
+  // Added in next9, after the 16 bytes that next7 and next8 read (they read a longer file as
+  // their 16 bytes; when they save, the file is 16 bytes again and these go back to the defaults)
+  uint8_t padKeys;         // 1: the joystick type Keys (the pad presses Spectrum keys), 0: off
+  uint8_t padKeyTable[11]; // The key of each control of the pad (FruitJamPad.h FJ_KEY, 0 none):
+                           // up, down, left, right, A, B, X, Y, L, R, Select
 #endif
 } ZxSpectrumSettingValues;
 
@@ -39,6 +46,8 @@ typedef struct {
 // padBOnly for "Up, stick up off" (values that bytes of padding are not likely to hold)
 #define ZX_SPECTRUM_PAD_B_ONLY_1 0xA5
 #define ZX_SPECTRUM_PAD_B_ONLY_2 0x5A
+// The size of the settings that next7 and next8 saved (before padKeys)
+#define ZX_SPECTRUM_SETTINGS_SIZE_3 offsetof(ZxSpectrumSettingValues, padKeys)
 #endif
 
 class ZxSpectrumSettings {

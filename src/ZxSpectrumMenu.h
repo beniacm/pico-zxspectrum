@@ -27,6 +27,9 @@
 #ifdef ZX_MENU_WIFI
 #include "FruitJamDownloadWin.h"
 #endif
+#if ZX_SPECTRUM_NEXT
+#include "FruitJamPadWin.h"
+#endif
 class FatFsSpiInputStream;
 
 class ZxSpectrum;
@@ -121,6 +124,9 @@ private:
 #if ZX_SPECTRUM_NEXT
   // The pad's B button for games: fire or up (the setting "Pad B", saved at once)
   PicoOption _padBOp;
+  // The joystick type Keys and the screen of its keys; the pad test (FruitJamPadWin.h)
+  PicoOption _padKeysOp;
+  PicoOption _padTestOp;
 #endif
 
   PicoSelect _mouse;
@@ -176,6 +182,11 @@ private:
   PicoOption _wifiOp;
   FjDownloadWin _download;
 #endif
+#if ZX_SPECTRUM_NEXT
+  FjPadWin _padWin;
+  void padKeysType(bool on);   // the type Keys on or off, saved at once
+  void savePadKeys();
+#endif
    
   void ejectTape();
   
@@ -225,6 +236,12 @@ public:
 #ifdef ZX_MENU_WIFI
   // From the main loop while the menu shows: follows the jobs of the download window
   void downloadPoll() { _download.poll(); }
+#endif
+#if ZX_SPECTRUM_NEXT
+  // The screens "Pad test" and "Keys" have the pad while they are open: main.cpp gives them its
+  // controls (FJ_CTL_...) instead of moving the menu with it
+  bool padWinOpen() const { return _padWin.isOpen(); }
+  void padWinPoll(uint16_t controls);
 #endif
   const char* tapeName() { return _tapeName.c_str(); }
   

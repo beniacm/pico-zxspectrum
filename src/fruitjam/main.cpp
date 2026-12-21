@@ -189,12 +189,18 @@ static void __not_in_flash_func(process_joystick)() {
   const uint8_t extra = joystick.extra();
   const uint8_t pressed = extra & ~fj_last_extra;
 #if ZX_SPECTRUM_NEXT
-  // Also when the menu opens or closes: L and R are Page Up and Down only while it is shown
-  static bool fj_last_menu;
-  if (extra != fj_last_extra || showMenu != fj_last_menu) {
-    fj_last_extra = extra;
-    fj_last_menu = showMenu;
-    fj_input_pad_keys(extra, showMenu);
+  // The keys that the pad presses (the type Keys, Select, L) and L and R as page keys in the menu
+  fj_last_extra = extra;
+  fj_input_pad_update(showMenu);
+  // A screen of the menu that has the pad ("Pad test", "Keys"): the pad does not move the menu,
+  // and Start does not close it; the screen says when it is to be left
+  if (showMenu && picoRootWin.padWinOpen()) {
+    // The menu's own pad state follows the pad meanwhile (it acts on nothing here), so a button
+    // still held as the screen is left is no press for the menu (A that leaves "Keys" would
+    // choose the item again)
+    picoWinHidKeyboard.processJoystickMenuEnter((joy & 0x0f) | (joy & (FJ_JOY_FIRE | FJ_JOY_FIRE2) ? FJ_JOY_RIGHT : 0));
+    picoRootWin.padWinPoll(fj_input_pad_controls());
+    return;
   }
 #else
   if (extra != fj_last_extra) {

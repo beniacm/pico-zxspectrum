@@ -114,6 +114,9 @@ void ZxSpectrumMenu::setWizLayout(int32_t margin, int32_t cols1, int32_t cols2, 
 #ifdef ZX_MENU_WIFI
    _download.move(0, 0, _wizCols, _download.wh());
 #endif
+#if ZX_SPECTRUM_NEXT
+   _padWin.move(0, 0, _wizCols, _padWin.wh());
+#endif
    _reset.move(0, 0, _wizCols, _reset.wh());
    _joystick.move(0, 0, _wizCols, _joystick.wh());
    _mouse.move(0, 0, _wizCols, _mouse.wh());
@@ -128,6 +131,9 @@ void ZxSpectrumMenu::setWizLayout(int32_t margin, int32_t cols1, int32_t cols2, 
 // 0 fire, 1 up, 2 up and the pad's own up left out ("Up, stick up off")
 uint8_t __attribute__((weak)) zx_pad_b_get() { return 0; }
 void __attribute__((weak)) zx_pad_b_set(uint8_t) {}
+// The joystick type Keys: on or off, and the table of keys (ZxSpectrumSettings.h padKeyTable)
+bool __attribute__((weak)) zx_pad_keys_get(uint8_t* table) { return false; }
+void __attribute__((weak)) zx_pad_keys_set(bool on, const uint8_t* table) {}
 // The setting in the settings file (padB, padBOnly) and back
 static uint8_t zx_pad_b_of(const ZxSpectrumSettingValues& s) {
   if (s.padB != 1) return 0;
@@ -237,6 +243,9 @@ ZxSpectrumMenu::ZxSpectrumMenu(
 #ifdef ZX_MENU_WIFI
   , _kW('w'),
   _download(0, 0, _wizCols, _explorerRows * _explorerRowsPerFile)
+#endif
+#if ZX_SPECTRUM_NEXT
+  , _padWin(0, 0, _wizCols, _explorerRows * _explorerRowsPerFile)
 #endif
 { 
   _zxSpectrum->tapeFiles(this);
@@ -528,6 +537,10 @@ ZxSpectrumMenu::ZxSpectrumMenu(
         default: m = "N/A" ; break;
       }
     }
+#if ZX_SPECTRUM_NEXT
+    uint8_t t[11];
+    if (zx_pad_keys_get(t)) m = "Keys";
+#endif
     pen->printAtF(0, 0, false,"%-*s[ %-*s]", _wizCol1Width, "Joystick", _wizCol2Width, m);
   });
   _joystickOp.toggle([=]() {
@@ -690,6 +703,8 @@ ZxSpectrumMenu::ZxSpectrumMenu(
   _joystick.addOption(_joystickSinclairRLOp.addQuickKey(&_k3));
 #if ZX_SPECTRUM_NEXT
   _joystick.addOption(_padBOp.addQuickKey(&_k4));
+  _joystick.addOption(_padKeysOp.addQuickKey(&_k5));
+  _joystick.addOption(_padTestOp.addQuickKey(&_k6));
 #endif
   _joystick.enableQuickKeys();
 #if ZX_SPECTRUM_NEXT
@@ -700,7 +715,16 @@ ZxSpectrumMenu::ZxSpectrumMenu(
     pen->clear();
     static const char* const names[3] = { "Fire", "Up", "Up, stick up off" };
     const uint8_t m = zx_pad_b_get();
-    pen->printAtF(0, 0, false, "%-*s[ %-*s]", _wizCol1Width, "Pad B", _wizCol2Width, names[m < 3 ? m : 0]);
+    uint8_t t[11];
+    if (zx_pad_keys_get(t)) {
+      // Not used with the type Keys (each button has its own key there)
+      char b[40];
+      snprintf(b, sizeof(b), "%s (not with Keys)", names[m < 3 ? m : 0]);
+      pen->printAtF(0, 0, false, "%-*s[ %-*s]", _wizCol1Width, "Pad B", _wizCol2Width, b);
+    }
+    else {
+      pen->printAtF(0, 0, false, "%-*s[ %-*s]", _wizCol1Width, "Pad B", _wizCol2Width, names[m < 3 ? m : 0]);
+    }
   });
   _padBOp.toggle([=]() {
     zx_pad_b_set((uint8_t)((zx_pad_b_get() + 1) % 3));
@@ -709,24 +733,62 @@ ZxSpectrumMenu::ZxSpectrumMenu(
     zx_pad_b_to(settings, zx_pad_b_get());
     _zxSpectrumSettings->save(&settings);
   });
+  // "Keys": the joystick type Keys (the pad presses Spectrum keys). Choosing it turns it on (saved
+  // at once) and opens the screen of the keys; Kempston or Sinclair turn it off again.
+  _padKeysOp.onPaint([=](PicoPen *pen){
+    pen->clear();
+    uint8_t t[11];
+    const bool on = zx_pad_keys_get(t);
+    pen->printAtF(0, 0, false, "%-*s[ %-*s]", _wizCol1Width, "Keys", _wizCol2Width, on ? "On: define the keys" : "Off (the pad as keys)");
+  });
+  _padKeysOp.toggle([=]() {
+    padKeysType(true);
+    _wiz.push(
+      &_padWin,
+      [](PicoPen *pen){ pen->printAt(0, 0, false, "Keys: the pad as keys"); },
+      true);
+    _padWin.opened(FjPadWin::KEYS);
+  });
+  // "Pad test": what the pad sends and what the game gets, live
+  _padTestOp.onPaint([=](PicoPen *pen){
+    pen->clear();
+    pen->printAtF(0, 0, false, "%-*s[ %-*s]", _wizCol1Width, "Pad test", _wizCol2Width, "live view of the pad");
+  });
+  _padTestOp.toggle([=]() {
+    _wiz.push(
+      &_padWin,
+      [](PicoPen *pen){ pen->printAt(0, 0, false, "Pad test"); },
+      true);
+    _padWin.opened(FjPadWin::TEST);
+  });
+  _padWin.onChanged([=]() { savePadKeys(); });
 #endif
 
   _joystickKempstonOp.toggle([=]() {
     if (_zxSpectrum->joystick()) {
       _zxSpectrum->joystick()->mode(ZxSpectrumJoystickModeKempston);
     }
+#if ZX_SPECTRUM_NEXT
+    padKeysType(false);
+#endif
     _wiz.pop(true);
   });
   _joystickSinclairLROp.toggle([=]() {
     if (_zxSpectrum->joystick()) {
       _zxSpectrum->joystick()->mode(ZxSpectrumJoystickModeSinclairLR);
     }
+#if ZX_SPECTRUM_NEXT
+    padKeysType(false);
+#endif
     _wiz.pop(true);
   });
   _joystickSinclairRLOp.toggle([=]() {
     if (_zxSpectrum->joystick()) {
       _zxSpectrum->joystick()->mode(ZxSpectrumJoystickModeSinclairRL);
     }
+#if ZX_SPECTRUM_NEXT
+    padKeysType(false);
+#endif
     _wiz.pop(true);
   });
 
@@ -1022,6 +1084,27 @@ void __attribute__((weak)) zx_next_nex_path(const char*) {}
 #endif
 
 #if ZX_SPECTRUM_NEXT
+// The type Keys on or off: saved at once when it changes (as "Pad B"; the other joystick types
+// are saved with Settings, Save)
+void ZxSpectrumMenu::padKeysType(bool on) {
+  uint8_t t[11];
+  if (zx_pad_keys_get(t) == on) return;
+  zx_pad_keys_set(on, t);
+  savePadKeys();
+}
+
+// The type Keys and its table into the settings file (the rest as it is in the file)
+void ZxSpectrumMenu::savePadKeys() {
+  ZxSpectrumSettingValues settings;
+  _zxSpectrumSettings->load(&settings);
+  settings.padKeys = zx_pad_keys_get(settings.padKeyTable) ? 1 : 0;
+  _zxSpectrumSettings->save(&settings);
+}
+
+void ZxSpectrumMenu::padWinPoll(uint16_t controls) {
+  if (_padWin.poll(controls)) _wiz.pop(true);
+}
+
 bool ZxSpectrumMenu::loadPending() {
   if (_nexPending.empty()) return false;
   std::string path;
@@ -1221,6 +1304,7 @@ void ZxSpectrumMenu::saveSettings() {
   settings.tapeTraps = _zxSpectrum->tapeTraps() ? 1 : 0;
 #if ZX_SPECTRUM_NEXT
   zx_pad_b_to(settings, zx_pad_b_get());
+  settings.padKeys = zx_pad_keys_get(settings.padKeyTable) ? 1 : 0;
 #endif
   settings.audioDriverDefault[_videoDriverIndex] = 
     zx_spectrum_audio_driver_index(_zxSpectrum->getAudioDriver());
@@ -1247,6 +1331,7 @@ void ZxSpectrumMenu::loadSettings() {
   _zxSpectrum->tapeTraps(settings.tapeTraps != 0);
 #if ZX_SPECTRUM_NEXT
   zx_pad_b_set(zx_pad_b_of(settings));
+  zx_pad_keys_set(settings.padKeys == 1, settings.padKeyTable);
 #endif
   _zxSpectrum->setAudioDriver(&_zx_spectrum_audio_drivers[settings.audioDriverDefault[_videoDriverIndex]]);
 }

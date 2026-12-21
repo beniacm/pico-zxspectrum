@@ -108,6 +108,106 @@ static inline uint8_t fj_pad_b_up(uint8_t joy, uint8_t ab) {
 static inline uint8_t fj_pad_b_only(uint8_t joy, uint8_t ab) {
   return fj_pad_b_up((uint8_t)(joy & ~FJ_JOY_UP), ab);
 }
+
+// ---- The joystick type "Keys" (next9): each control of the pad presses one Spectrum key
+
+// The controls (bits of a uint16_t), in the order of the table of keys
+#define FJ_CTL_UP     0x0001
+#define FJ_CTL_DOWN   0x0002
+#define FJ_CTL_LEFT   0x0004
+#define FJ_CTL_RIGHT  0x0008
+#define FJ_CTL_A      0x0010
+#define FJ_CTL_B      0x0020
+#define FJ_CTL_X      0x0040
+#define FJ_CTL_Y      0x0080
+#define FJ_CTL_L      0x0100
+#define FJ_CTL_R      0x0200
+#define FJ_CTL_SELECT 0x0400
+#define FJ_CTL_START  0x0800   // the menu: never a key
+#define FJ_PAD_KEYS   11       // the controls that have a key (all but Start)
+
+// The controls of one decoded report (the stick and the hat as one: FJ_JOY_ bits of the decode)
+static inline uint16_t fj_pad_controls(const fj_pad_state_t* s) {
+  uint16_t c = 0;
+  if (s->joy & FJ_JOY_UP) c |= FJ_CTL_UP;
+  if (s->joy & FJ_JOY_DOWN) c |= FJ_CTL_DOWN;
+  if (s->joy & FJ_JOY_LEFT) c |= FJ_CTL_LEFT;
+  if (s->joy & FJ_JOY_RIGHT) c |= FJ_CTL_RIGHT;
+  if (s->ab & FJ_PAD_A) c |= FJ_CTL_A;
+  if (s->ab & FJ_PAD_B) c |= FJ_CTL_B;
+  if (s->joy & FJ_JOY_FIRE2) c |= FJ_CTL_X;
+  if (s->joy & FJ_JOY_FIRE3) c |= FJ_CTL_Y;
+  if (s->extra & FJ_PAD_L) c |= FJ_CTL_L;
+  if (s->extra & FJ_PAD_R) c |= FJ_CTL_R;
+  if (s->extra & FJ_PAD_SELECT) c |= FJ_CTL_SELECT;
+  if (s->extra & FJ_PAD_START) c |= FJ_CTL_START;
+  return c;
+}
+
+// A key of the table: 0 none, else 1 + (line << 3 | bit) of the keyboard matrix
+// (line 0: Caps Shift Z X C V ... line 7: Space Symbol Shift M N B, as FruitJamInput.cpp)
+#define FJ_KEY(line, bit) ((uint8_t)(1 + (((line) << 3) | (bit))))
+#define FJ_KEY_NONE 0
+
+static inline bool fj_pad_key_valid(uint8_t k) {
+  return k == FJ_KEY_NONE || (k <= 64 && ((k - 1) & 7) < 5);
+}
+
+// The rows of the keyboard matrix for the controls held (0 bits: pressed). Two controls on one
+// key press it once; the rows are ANDed with the keyboard's own, so a key held on both is down.
+static inline void fj_pad_keys_rows(uint16_t controls, const uint8_t* table, uint8_t* rows) {
+  for (uint32_t l = 0; l < 8; ++l) rows[l] = 0xff;
+  for (uint32_t c = 0; c < FJ_PAD_KEYS; ++c) {
+    const uint8_t k = table[c];
+    if (!(controls & (1u << c)) || k == FJ_KEY_NONE || !fj_pad_key_valid(k)) continue;
+    rows[(k - 1) >> 3] &= (uint8_t)~(1u << ((k - 1) & 7));
+  }
+}
+
+// The names of the keys, as on the Spectrum
+static inline const char* fj_pad_key_name(uint8_t k) {
+  static const char* const names[8][5] = {
+    {"Caps Shift", "Z", "X", "C", "V"}, {"A", "S", "D", "F", "G"}, {"Q", "W", "E", "R", "T"},
+    {"1", "2", "3", "4", "5"}, {"0", "9", "8", "7", "6"}, {"P", "O", "I", "U", "Y"},
+    {"Enter", "L", "K", "J", "H"}, {"Space", "Symbol Shift", "M", "N", "B"}
+  };
+  if (k == FJ_KEY_NONE || !fj_pad_key_valid(k)) return "-";
+  return names[(k - 1) >> 3][(k - 1) & 7];
+}
+
+// The next key (dir 1) or the one before (dir -1) in the order none, A-Z, 0-9, Space, Enter,
+// Caps Shift, Symbol Shift (round)
+static inline uint8_t fj_pad_key_step(uint8_t k, int32_t dir) {
+  static const uint8_t order[41] = {
+    FJ_KEY_NONE,
+    FJ_KEY(1,0), FJ_KEY(7,4), FJ_KEY(0,3), FJ_KEY(1,2), FJ_KEY(2,2), FJ_KEY(1,3), FJ_KEY(1,4),  // A B C D E F G
+    FJ_KEY(6,4), FJ_KEY(5,2), FJ_KEY(6,3), FJ_KEY(6,2), FJ_KEY(6,1), FJ_KEY(7,2), FJ_KEY(7,3),  // H I J K L M N
+    FJ_KEY(5,1), FJ_KEY(5,0), FJ_KEY(2,0), FJ_KEY(2,3), FJ_KEY(1,1), FJ_KEY(2,4), FJ_KEY(5,3),  // O P Q R S T U
+    FJ_KEY(0,4), FJ_KEY(2,1), FJ_KEY(0,2), FJ_KEY(5,4), FJ_KEY(0,1),                           // V W X Y Z
+    FJ_KEY(4,0), FJ_KEY(3,0), FJ_KEY(3,1), FJ_KEY(3,2), FJ_KEY(3,3), FJ_KEY(3,4),              // 0 1 2 3 4 5
+    FJ_KEY(4,4), FJ_KEY(4,3), FJ_KEY(4,2), FJ_KEY(4,1),                                        // 6 7 8 9
+    FJ_KEY(7,0), FJ_KEY(6,0), FJ_KEY(0,0), FJ_KEY(7,1)                                         // Space Enter CS SS
+  };
+  int32_t i = 0;
+  for (int32_t j = 0; j < 41; ++j) if (order[j] == k) i = j;
+  i = (i + (dir < 0 ? 40 : 1)) % 41;
+  return order[i];
+}
+
+// The presets: the whole table at once (up, down, left, right, A, B, X, Y, L, R, Select)
+#define FJ_PAD_PRESETS 2
+static inline const char* fj_pad_preset_name(uint32_t p) {
+  return p == 0 ? "QAOP + Space" : "Cursor (5 6 7 8, 0)";
+}
+static inline void fj_pad_preset(uint32_t p, uint8_t* table) {
+  static const uint8_t t[FJ_PAD_PRESETS][FJ_PAD_KEYS] = {
+    // Q, A, O, P, Space; B X Y none; L Space; R none; Select Enter (as before the type Keys)
+    { FJ_KEY(2,0), FJ_KEY(1,0), FJ_KEY(5,1), FJ_KEY(5,0), FJ_KEY(7,0), 0, 0, 0, FJ_KEY(7,0), 0, FJ_KEY(6,0) },
+    // The cursor keys of the Spectrum: 7 up, 6 down, 5 left, 8 right, 0 fire
+    { FJ_KEY(4,3), FJ_KEY(4,4), FJ_KEY(3,4), FJ_KEY(4,2), FJ_KEY(4,0), 0, 0, 0, FJ_KEY(7,0), 0, FJ_KEY(6,0) },
+  };
+  for (uint32_t c = 0; c < FJ_PAD_KEYS; ++c) table[c] = t[p < FJ_PAD_PRESETS ? p : 0][c];
+}
 #endif
 
 // The Sinclair joystick port (the keys 1 to 5 or 6 to 0, as they read: 0 is pressed) for these bits.

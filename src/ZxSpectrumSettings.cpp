@@ -3,6 +3,9 @@
 #include "ZxSpectrumSettings.h"
 #include "ZxSpectrumAudioDriver.h"
 #include "ZxSpectrumVideoDriver.h"
+#if ZX_SPECTRUM_NEXT
+#include "FruitJamPad.h"   // the keys of the type Keys (the Fruit Jam Next image)
+#endif
 
 ZxSpectrumSettings::ZxSpectrumSettings()
 {
@@ -67,6 +70,11 @@ void ZxSpectrumSettings::sanitise(ZxSpectrumSettingValues *values) {
       values->padBOnly[0] = 0;
       values->padBOnly[1] = 0;
     }
+    // The type Keys and its table: a key that is not one of the 40 is none
+    if (values->padKeys > 1) values->padKeys = 0;
+    for (uint32_t c = 0; c < sizeof(values->padKeyTable); ++c) {
+      if (!fj_pad_key_valid(values->padKeyTable[c])) values->padKeyTable[c] = FJ_KEY_NONE;
+    }
 #endif
 
     // Audio output
@@ -121,6 +129,9 @@ void ZxSpectrumSettings::defaults(ZxSpectrumSettingValues *values) {
   values->padB = 0;
   values->padBOnly[0] = 0;
   values->padBOnly[1] = 0;
+  values->reserved15 = 0;
+  values->padKeys = 0;
+  fj_pad_preset(0, values->padKeyTable);   // Q A O P, Space; L Space, Select Enter
 #endif
   for(uint32_t i = 0; i < (uint32_t)ZX_SPECTRUM_VIDEO_DRIVER_COUNT; ++i) {
     zx_spectrum_video_driver_t* videoDriver = getZxSpectrumVideoDriver((zx_spectrum_video_driver_enum_t)i);

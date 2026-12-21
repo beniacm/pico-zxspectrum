@@ -253,6 +253,115 @@ void test_pad_b_only(void) {
   TEST_ASSERT_EQUAL_HEX8((uint8_t)~0x08, fj_joy_sinclair(b_only(r), true));
 }
 
+// The joystick type Keys (next9): the controls of a report, and the keys of the table
+void test_pad_controls(void) {
+  uint8_t r[8];
+  rest(r);
+  fj_pad_state_t s0 = decode(r);
+  TEST_ASSERT_EQUAL_HEX16(0, fj_pad_controls(&s0));
+  r[0] = 0xff; r[1] = 0x00;                       // the stick up-right
+  fj_pad_state_t s = decode(r);
+  TEST_ASSERT_EQUAL_HEX16(FJ_CTL_UP | FJ_CTL_RIGHT, fj_pad_controls(&s));
+  rest(r);
+  r[5] = 0x05;                                     // the hat down-left
+  s = decode(r);
+  TEST_ASSERT_EQUAL_HEX16(FJ_CTL_DOWN | FJ_CTL_LEFT, fj_pad_controls(&s));
+  rest(r);
+  r[5] = 0xff;                                     // X A B Y, no hat
+  r[6] = 0x33;                                     // L R Select Start
+  s = decode(r);
+  TEST_ASSERT_EQUAL_HEX16(FJ_CTL_A | FJ_CTL_B | FJ_CTL_X | FJ_CTL_Y | FJ_CTL_L | FJ_CTL_R | FJ_CTL_SELECT | FJ_CTL_START,
+                          fj_pad_controls(&s));
+  rest(r);
+  r[5] = 0x2f; s = decode(r);
+  TEST_ASSERT_EQUAL_HEX16(FJ_CTL_A, fj_pad_controls(&s));
+  r[5] = 0x4f; s = decode(r);
+  TEST_ASSERT_EQUAL_HEX16(FJ_CTL_B, fj_pad_controls(&s));
+}
+
+static uint32_t pressed_count(const uint8_t rows[8]) {
+  uint32_t n = 0;
+  for (uint32_t l = 0; l < 8; ++l) for (uint32_t b = 0; b < 5; ++b) n += !(rows[l] & (1 << b));
+  return n;
+}
+
+void test_pad_keys_table(void) {
+  uint8_t t[FJ_PAD_KEYS], rows[8];
+  fj_pad_preset(0, t);   // Q A O P, Space; L Space; Select Enter
+  fj_pad_keys_rows(0, t, rows);
+  TEST_ASSERT_EQUAL_UINT32(0, pressed_count(rows));
+  fj_pad_keys_rows(FJ_CTL_UP, t, rows);            // Q: line 2 bit 0
+  TEST_ASSERT_EQUAL_HEX8(0xfe, rows[2]);
+  TEST_ASSERT_EQUAL_UINT32(1, pressed_count(rows));
+  fj_pad_keys_rows(FJ_CTL_DOWN, t, rows);          // A: line 1 bit 0
+  TEST_ASSERT_EQUAL_HEX8(0xfe, rows[1]);
+  fj_pad_keys_rows(FJ_CTL_LEFT, t, rows);          // O: line 5 bit 1
+  TEST_ASSERT_EQUAL_HEX8(0xfd, rows[5]);
+  fj_pad_keys_rows(FJ_CTL_RIGHT, t, rows);         // P: line 5 bit 0
+  TEST_ASSERT_EQUAL_HEX8(0xfe, rows[5]);
+  fj_pad_keys_rows(FJ_CTL_UP | FJ_CTL_RIGHT, t, rows);   // a diagonal: Q and P
+  TEST_ASSERT_EQUAL_HEX8(0xfe, rows[2]);
+  TEST_ASSERT_EQUAL_HEX8(0xfe, rows[5]);
+  TEST_ASSERT_EQUAL_UINT32(2, pressed_count(rows));
+  fj_pad_keys_rows(FJ_CTL_A | FJ_CTL_L, t, rows);  // two controls on Space: pressed once
+  TEST_ASSERT_EQUAL_HEX8(0xfe, rows[7]);
+  TEST_ASSERT_EQUAL_UINT32(1, pressed_count(rows));
+  fj_pad_keys_rows(FJ_CTL_SELECT, t, rows);        // Enter: line 6 bit 0
+  TEST_ASSERT_EQUAL_HEX8(0xfe, rows[6]);
+  fj_pad_keys_rows(FJ_CTL_B | FJ_CTL_X | FJ_CTL_Y | FJ_CTL_R, t, rows);   // none
+  TEST_ASSERT_EQUAL_UINT32(0, pressed_count(rows));
+  fj_pad_keys_rows(FJ_CTL_START, t, rows);         // Start is never a key
+  TEST_ASSERT_EQUAL_UINT32(0, pressed_count(rows));
+  t[5] = FJ_KEY(0, 7);                             // not a key of the Spectrum: nothing
+  fj_pad_keys_rows(FJ_CTL_B, t, rows);
+  TEST_ASSERT_EQUAL_UINT32(0, pressed_count(rows));
+  t[5] = FJ_KEY(7, 1);                             // Symbol Shift
+  fj_pad_keys_rows(FJ_CTL_B, t, rows);
+  TEST_ASSERT_EQUAL_HEX8(0xfd, rows[7]);
+  // Cursor: 7 up, 6 down, 5 left, 8 right, 0 fire
+  fj_pad_preset(1, t);
+  fj_pad_keys_rows(FJ_CTL_UP, t, rows);   TEST_ASSERT_EQUAL_HEX8((uint8_t)~0x08, rows[4]);
+  fj_pad_keys_rows(FJ_CTL_DOWN, t, rows); TEST_ASSERT_EQUAL_HEX8((uint8_t)~0x10, rows[4]);
+  fj_pad_keys_rows(FJ_CTL_LEFT, t, rows); TEST_ASSERT_EQUAL_HEX8((uint8_t)~0x10, rows[3]);
+  fj_pad_keys_rows(FJ_CTL_RIGHT, t, rows); TEST_ASSERT_EQUAL_HEX8((uint8_t)~0x04, rows[4]);
+  fj_pad_keys_rows(FJ_CTL_A, t, rows);    TEST_ASSERT_EQUAL_HEX8((uint8_t)~0x01, rows[4]);
+  TEST_ASSERT_EQUAL_STRING("7", fj_pad_key_name(t[0]));
+  TEST_ASSERT_EQUAL_STRING("0", fj_pad_key_name(t[4]));
+}
+
+void test_pad_keys_names_and_steps(void) {
+  // Stepping from none goes through all 40 keys once and back to none, each one a valid key with
+  // its own name; stepping back is the other way round
+  uint8_t seen[65] = {0};
+  uint8_t k = FJ_KEY_NONE;
+  for (uint32_t i = 0; i < 40; ++i) {
+    const uint8_t n = fj_pad_key_step(k, 1);
+    TEST_ASSERT_TRUE(fj_pad_key_valid(n));
+    TEST_ASSERT_NOT_EQUAL(FJ_KEY_NONE, n);
+    TEST_ASSERT_EQUAL_UINT8(k, fj_pad_key_step(n, -1));
+    TEST_ASSERT_EQUAL_UINT8(0, seen[n]);
+    seen[n] = 1;
+    k = n;
+  }
+  TEST_ASSERT_EQUAL_UINT8(FJ_KEY_NONE, fj_pad_key_step(k, 1));
+  TEST_ASSERT_EQUAL_STRING("A", fj_pad_key_name(fj_pad_key_step(FJ_KEY_NONE, 1)));
+  TEST_ASSERT_EQUAL_STRING("Symbol Shift", fj_pad_key_name(fj_pad_key_step(FJ_KEY_NONE, -1)));
+  TEST_ASSERT_EQUAL_STRING("Caps Shift", fj_pad_key_name(FJ_KEY(0, 0)));
+  TEST_ASSERT_EQUAL_STRING("Enter", fj_pad_key_name(FJ_KEY(6, 0)));
+  TEST_ASSERT_EQUAL_STRING("Space", fj_pad_key_name(FJ_KEY(7, 0)));
+  TEST_ASSERT_EQUAL_STRING("-", fj_pad_key_name(FJ_KEY_NONE));
+  // Valid: none and the 40 keys only
+  uint32_t valid = 0;
+  for (uint32_t v = 0; v < 256; ++v) valid += fj_pad_key_valid((uint8_t)v) ? 1 : 0;
+  TEST_ASSERT_EQUAL_UINT32(41, valid);
+  // The presets hold valid keys only
+  uint8_t t[FJ_PAD_KEYS];
+  for (uint32_t p = 0; p < FJ_PAD_PRESETS; ++p) {
+    fj_pad_preset(p, t);
+    for (uint32_t c = 0; c < FJ_PAD_KEYS; ++c) TEST_ASSERT_TRUE(fj_pad_key_valid(t[c]));
+  }
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_rest);
@@ -265,5 +374,8 @@ int main(void) {
   RUN_TEST(test_sinclair);
   RUN_TEST(test_pad_b_up);
   RUN_TEST(test_pad_b_only);
+  RUN_TEST(test_pad_controls);
+  RUN_TEST(test_pad_keys_table);
+  RUN_TEST(test_pad_keys_names_and_steps);
   return UNITY_END();
 }

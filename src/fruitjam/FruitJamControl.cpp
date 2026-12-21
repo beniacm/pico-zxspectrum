@@ -1220,7 +1220,7 @@ static void fj_cmd_help() {
 #endif
 #if ZX_SPECTRUM_NEXT
     "load <file.nex> | pause | run | frames <n> | nexstate | nexmem [pages|test [n]|dma|cpu|reset] | dcache [limit <n>]\n"
-    "esx [log|reset] | padb [fire|up|only]\n"
+    "esx [log|reset] | padb [fire|up|only] | padkeys [on|off|preset n|<control> <key>]\n"
 #endif
     );
   fj_ok();
@@ -1635,6 +1635,40 @@ static void fj_command(char* s) {
     else if (w) { fj_err("padb [fire|up|only]"); return; }
     static const char* const names[3] = { "fire", "up", "only" };
     fj_printf("padb %s\n", names[fj_input_pad_b()]);
+    fj_ok();
+  }
+  else if (!strcmp(cmd, "padkeys")) {
+    // The joystick type Keys for this run (the menu saves it):
+    //   padkeys [on|off] | padkeys preset 0|1 | padkeys <control> <key|none>
+    // controls: up down left right a b x y l r select; keys as zxkey (a, 1, enter, space, caps, sym)
+    static const char* const ctl[FJ_PAD_KEYS] = { "up", "down", "left", "right", "a", "b", "x", "y", "l", "r", "select" };
+    char* w = fj_next(&s);
+    if (w && !strcmp(w, "on")) fj_input_pad_keys_on(true);
+    else if (w && !strcmp(w, "off")) fj_input_pad_keys_on(false);
+    else if (w && !strcmp(w, "preset")) {
+      char* n = fj_next(&s);
+      if (!n || n[0] < '0' || n[0] >= '0' + FJ_PAD_PRESETS) { fj_err("padkeys preset 0|1"); return; }
+      fj_pad_preset((uint32_t)(n[0] - '0'), fj_input_pad_table());
+      fj_input_pad_table_changed();
+    }
+    else if (w) {
+      int32_t c = -1;
+      for (int32_t i = 0; i < FJ_PAD_KEYS; ++i) if (!strcmp(w, ctl[i])) c = i;
+      char* k = fj_next(&s);
+      uint8_t line, mask;
+      if (c < 0 || !k) { fj_err("padkeys [on|off] | preset 0|1 | <control> <key|none>"); return; }
+      if (!strcmp(k, "none")) fj_input_pad_table()[c] = FJ_KEY_NONE;
+      else if (fj_zx_key(k, &line, &mask)) {
+        uint8_t bit = 0;
+        while (bit < 5 && !(mask & (1 << bit))) ++bit;
+        fj_input_pad_table()[c] = FJ_KEY(line, bit);
+      }
+      else { fj_err("no such key"); return; }
+      fj_input_pad_table_changed();
+    }
+    fj_printf("padkeys %s screen %s:", fj_input_pad_keys_on() ? "on" : "off", fj_input_pad_screen() ? "open" : "closed");
+    for (uint32_t i = 0; i < FJ_PAD_KEYS; ++i) fj_printf(" %s=%s", ctl[i], fj_pad_key_name(fj_input_pad_table()[i]));
+    fj_printf("\n");
     fj_ok();
   }
 #endif

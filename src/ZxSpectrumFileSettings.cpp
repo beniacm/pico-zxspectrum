@@ -13,8 +13,10 @@ ZxSpectrumFileSettings::ZxSpectrumFileSettings(SdCardFatFsSpi* sdCard, const cha
 }
 
 #if ZX_SPECTRUM_NEXT
-// next7 saves and reads 16 bytes: padBOnly lives in what was padding there
-static_assert(sizeof(ZxSpectrumSettingValues) == 16, "the settings file of next7 is 16 bytes");
+// next7 and next8 save and read 16 bytes: padBOnly lives in what was padding there, and the
+// fields of next9 start after them
+static_assert(offsetof(ZxSpectrumSettingValues, padKeys) == 16, "the settings file of next7 is 16 bytes");
+static_assert(sizeof(ZxSpectrumSettingValues) == 28, "next9 saves 28 bytes");
 #endif
 
 bool ZxSpectrumFileSettings::onSave(ZxSpectrumSettingValues *values) {
@@ -33,8 +35,8 @@ bool ZxSpectrumFileSettings::onLoad(ZxSpectrumSettingValues *values) {
   // A file saved before tapeTraps was added is shorter, the rest keeps the defaults
   const int32_t n = is.read((uint8_t*)values, sizeof(ZxSpectrumSettingValues));
 #if ZX_SPECTRUM_NEXT
-  // (and one saved before padB was added)
-  if (n == (int32_t)ZX_SPECTRUM_SETTINGS_SIZE_2) return true;
+  // (and one saved before padB was added, and one of next7 or next8)
+  if (n == (int32_t)ZX_SPECTRUM_SETTINGS_SIZE_2 || n == (int32_t)ZX_SPECTRUM_SETTINGS_SIZE_3) return true;
 #endif
   return n == (int32_t)sizeof(ZxSpectrumSettingValues) || n == (int32_t)ZX_SPECTRUM_SETTINGS_SIZE_1;
 }

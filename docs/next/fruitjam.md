@@ -6,7 +6,9 @@ PSRAM, HDMI out and an SD card slot. The image has the "Jam tier" of the core:
 
 - **Enhanced ZX Spectrum games made by [nxc](https://github.com/jattree/nxc)** run on it.
   These are `.nex` files of Spectrum games with the colour clash fixed, and often Enhanced
-  colour sets.
+  colour sets. Since next-jam-6 the Painted scenery of the newer nxc patches works too: the
+  game reads its pictures from a `.nxb` pack on the card (see
+  [Painted scenery](#painted-scenery-the-nxb-picture-packs)).
 - It has the parts of the ZX Spectrum Next that such `.nex` games use: the Z80N, 2 MB of
   memory, Layer 2, sprites, the tilemap, the copper, the DMA, the alternate ROM and esxDOS file
   calls.
@@ -42,6 +44,7 @@ The image reads and writes only inside the folder `/zxspectrum`:
 | Path | What |
 |---|---|
 | `/zxspectrum/nex/` | `.nex` files (any name ending in `.nex`, subfolders allowed). Files that a game reads at run time go next to its `.nex`. |
+| `/zxspectrum/nxc/<folder>/<name>.nxb` | the picture packs of nxc patches with Painted scenery, in folders named as on a Next's card (see [Painted scenery](#painted-scenery-the-nxb-picture-packs)) |
 | `/zxspectrum/snapshots/` | `.z80` snapshots |
 | `/zxspectrum/tapes/` | `.tap` and `.tzx` tapes |
 | `/zxspectrum/fruitjam.cfg` | settings that the board writes: `sound=` (sound out), `video=`, `hdmi=on` or `hdmi=off` (HDMI sound) |
@@ -53,13 +56,16 @@ The image reads and writes only inside the folder `/zxspectrum`:
 deletes only inside `/zxspectrum`, and never with `..` in a path. The FatFs calls that write are
 wrapped (`src/fruitjam/FruitJamFsGuard.c`), and anything outside is refused, whether it comes
 from the menu, a game's esxDOS calls or the control port. A game that reads files at run time
-reads them next to its `.nex`; a name that starts with `/` is under `/zxspectrum`.
+reads them next to its `.nex`; a name that starts with `/` is under `/zxspectrum`, and a drive
+such as `C:` is dropped. A name with `..` is refused, so a game's reads stay under
+`/zxspectrum` too.
 
 ## Making the games
 
 See [nxc-build.md](nxc-build.md): `tools/nxc_build.py` runs nxc's converter over your own game
 files and writes the `.nex` files. Copy them to `/zxspectrum/nex`. If the board is running,
-press 5 in the file list to read the folder again.
+press 5 in the file list to read the folder again. A build with Painted scenery is made with
+nxc's own converter and needs its `.nxb` pack on the card; nxc-build.md has the steps.
 
 ## Using it
 
@@ -101,6 +107,93 @@ press 5 in the file list to read the folder again.
   [The downloader](#the-downloader-wifi).
 - **The control port**: the USB-C port is a serial port with text commands; see
   [The control port and tools/jamctl.py](#the-control-port-and-toolsjamctlpy).
+
+## Painted scenery: the .nxb picture packs
+
+The nxc patches of nxc's main branch (tested at commit c89d925) can keep a game's painted
+scenery in a separate file next to the patch, a `.nxb` picture pack. A `.nex` built with the
+patch's "Painted scenery" toggle on reads its pictures from the pack while it runs, through
+esxDOS calls (F_OPEN, F_SEEK, F_READ of up to 8 KB a call, F_CLOSE). nxc's loader writes the
+pack's path into the game, for example `C:/nxc/Game/Game.nxb` for a patch in `C:/nxc/Game` on a
+Next. How to build such a `.nex` on a PC: [nxc-build.md](nxc-build.md).
+
+**Where the pack goes.** The Jam drops the drive and takes `/` as `/zxspectrum`. So the pack of
+the example goes to `/zxspectrum/nxc/Game/Game.nxb`, in a folder named as on the Next's card.
+The `.nex` can go anywhere under `/zxspectrum/nex`, for example:
+
+    /zxspectrum/nxc/Game/Game.nxb
+    /zxspectrum/nex/painted/Game__Painted.nex
+
+The same `.nex` then works on a Next (where the path is the one the loader wrote) and on the
+Jam. A pack in another place is not found, and a missing pack is not an error for the game: it
+shows its own scenery instead.
+
+**The esxDOS calls** take their registers as the NextZXOS API describes them ("NextZXOS and
+esxDOS APIs"):
+
+- A program gives the name or the address in IX and the seek mode in IXL. (A dot command gives
+  them in HL and L; the Jam runs no dot commands.) Up to next-jam-5 the Jam took HL from a
+  program too, so a painted game got a wrong name and kept its own scenery. BraveStarr worked
+  because it sets IX and HL to the same value.
+- F_READ gives BC and DE the bytes read and HL the address after them. F_CLOSE gives A = 0.
+- An error sets the carry flag and A to the number of the esxDOS list: 5 no such file, 6 I/O
+  error, 7 invalid name, 12 too many files open, 13 bad file number, 21 path too long (a name
+  longer than 255 bytes).
+- A seek past the start or the end stops there, without an error. It no longer makes a file
+  that is open for writing longer.
+- Up to 4 files can be open at a time. The files a program left open are closed before the next
+  `.nex` loads (next-jam-6). Before, a game that keeps its pack open (That Sinking Feeling) took
+  one of the 4 handles at each start, and the fifth start had no painted scenery.
+
+**What the reads cost.** Each read of a pack is a card read inside one emulated instruction. The
+Z80 and the main loop wait for it; core 1 goes on drawing the picture. The games read at their
+start or when play begins, in bursts of up to four 8 KB reads in one frame. An 8 KB read takes
+6.5 to 7.5 ms (about 1.2 MB a second); an open takes 2 to 3 ms. Each game ran freely twice with
+the same key script and the same build: once with its pack, and once with the pack's path
+cleared in the game (`tools/packrun.py --nopack`). The figures are for the whole run (20 to 43
+s):
+
+| Game (build) | calls | bytes | longest call | largest burst in one frame | longest turn of the main loop | early lines, pack / none | missed lines, pack / none | sound underruns, pack / none |
+|---|---|---|---|---|---|---|---|---|
+| 3D Stock Car Championship (Enhanced Painted) | 14 | 71,463 | 7.1 ms | 31.5 ms | 29.5 ms | 1,148 / 104 | 189 / 0 | 12 / 3 |
+| Army Moves (Enhanced Painted) | 13 | 66,080 | 7.2 ms | 32.6 ms | 30.5 ms | 1,239 / 10 | 0 / 0 | 13 / 2 |
+| Cobra (Enhanced Painted) | 5 | 8,002 | 6.2 ms | 9.2 ms | 20.1 ms (1) | 951 / 0 | 0 / 0 | 5 / 1 |
+| Game Over (Enhanced Painted) | 13 | 66,080 | 7.2 ms | 33.0 ms | 30.6 ms | 1,010 / 30 | 0 / 0 | 9 / 0 |
+| Gauntlet (Painted) | 14 | 26,234 | 6.9 ms | 10.1 ms | 8.1 ms | 623 / 32 | 0 / 0 | 6 / 2 |
+| Green Beret (Enhanced Painted) | 10 | 17,278 | 6.5 ms | 11.3 ms | 12.4 ms | 448 / 56 | 0 / 0 | 3 / 3 |
+| Match Day (Enhanced Painted) | 7 | 24,445 | 7.1 ms | 23.3 ms | 15.8 ms | 1,204 / 11 | 0 / 0 | 11 / 1 |
+| The New Zealand Story (Painted) | 13 | 9,360 | 2.8 ms | 4.9 ms | 16.0 ms (1) | 332 / 25 | 124 / 0 (1) | 2 / 1 |
+| Nodes of Yesod (Enhanced Painted) | 7 | 3,446 | 2.8 ms | 5.0 ms | 5.9 ms | 112 / 27 | 0 / 0 | 2 / 1 |
+| Super Tank Simulator (Enhanced Painted) | 7 | 17,142 | 7.2 ms | 18.3 ms | 15.0 ms | 343 / 24 | 0 / 0 | 5 / 0 |
+| That Sinking Feeling (Enhanced Painted) | 30 | 141,363 | 7.5 ms | 20.0 ms | 19.7 ms | 1,987 / 40 | 0 / 0 | 15 / 1 |
+
+(1) Not at a read: Cobra's longest turn and New Zealand Story's missed lines came in frames with
+no esxDOS call.
+
+Frames a second over a run: 49.50 to 49.94 with the pack, 49.86 to 49.96 without.
+
+What this means:
+
+- **A short hiccup at a burst.** The Z80 stops for up to 33 ms (two frames). Core 1 then draws
+  the lines of those frames from the registers of the last line it had: these are the early
+  lines above, all in the frames of the reads. The Z80 catches up within a few frames, so no
+  frame of the game is lost over a run. What shows is the picture of that moment held for one
+  or two frames, while the game sets up its screen. This is accepted for now
+  ([issue 1](https://github.com/beniacm/pico-zxspectrum/issues/1)). Reading in slices over
+  several frames would remove the bursts; that is not a small change, and on a real Next the
+  read takes the Z80's time too.
+- **Sound.** The codec (headphones and speaker) misses a few blocks of 5.3 ms at the bursts, 10
+  to 75 ms in all, mostly while the game is still silent at its start. The HDMI sound was
+  recorded in every run: no gap of 3 ms or more near a read that the run without the pack does
+  not also have (`tools/wavgaps.py`).
+- **Missed lines** (the display shows a line twice because core 1 was late): only in 3D Stock
+  Car, at its first burst (four 8 KB reads right after the start). In two of three runs 189 and
+  148 lines, in the third none: about one frame with half lines at the start.
+- **The watchdog**: the longest call was 7.5 ms and the longest turn of the main loop 33 ms, far
+  below the 3 s of the hang check and the 8 s of the watchdog. No hang record and no restart in
+  any run.
+- **Memory**: free RAM after every run, and after ten starts of That Sinking Feeling in a row,
+  was 6,464 bytes, with one file open (the game's pack).
 
 ## Sound in the HDMI signal
 
@@ -341,6 +434,7 @@ port under `/sys/class/tty` (Linux). The commands most people need:
 | `jamctl.py reset 48` | a plain 48K (or `reset 128`) |
 | `jamctl.py help` | the list of all the board's commands |
 | `jamctl.py dcache` | (Next image, next-jam-5) the last file list the menu made: entries, card reads, time, sorted or not. `dcache limit <n>` (for tests) leaves folders of more than n entries unsorted; `dcache limit 0` goes back to the heap's limit |
+| `jamctl.py esx` | (Next image, next-jam-6) the esxDOS calls of the program: the calls of each kind, the bytes, the errors, the total time and the longest call (its code, bytes and frame), the files open now, the longest turn of the main loop and the free RAM. `esx log` adds the last 32 calls (frame, code, bytes, time, result); `esx reset` sets the figures to 0 |
 | `jamctl.py hangclear` | (Next image) clears the record of a hang of the main loop. The record stays in the RAM over restarts (not over power-off), so clear it before a check. |
 | `jamctl.py wifi join` | joins the network of `wifi.cfg` again |
 | `jamctl.py wifi join <name> <password> save` | joins a network and writes it to `wifi.cfg`. Type it by hand: do not keep a password in a script or a shell history. |
@@ -358,6 +452,14 @@ A file sent with `upload` while the board runs shows up in the menu after 5 (ref
 list. Several commands can go in one call, split by `--`, for example
 `jamctl.py reset 48 -- wait 3 -- type "PRINT 1\n" -- dump a.png`. `jamctl.py --help` lists the
 rest: typing, keys, the pad.
+
+`tools/packrun.py` (Next image) starts a `.nex` on the board with a key script and takes the
+figures of `status`, `nexstate` and `esx` once a second: the frames, the early and missed
+lines, the sound underruns, and the esxDOS calls and their time. With `--nopack BANK:OFF` it
+first clears the first byte of the pack's path in the game, so the same build runs without its
+pack. With `--hdmi SECONDS` it records the HDMI sound with ffmpeg (from the PulseAudio source
+in `PACKRUN_PULSE`), and `tools/wavgaps.py file.wav` lists the gaps in it. The figures of
+[Painted scenery](#painted-scenery-the-nxb-picture-packs) were taken this way.
 
 `tools/jamnet.py` sends one network command and waits for its end (60 s, or `-t <secs>`). It
 hides the network names in its output (`-show` prints them), so its output can be kept in logs.
@@ -416,6 +518,72 @@ frame.
     no fault, the display never ran dry, and the chip stayed at 39 to 42.7 degrees C.
   - The Chase H.Q. soak had 24 sound underruns and 831 early lines in the 20 minutes, at stage
     starts and crashes.
+
+### Painted scenery and the esxDOS calls (next-jam-6)
+
+- **The builds.** nxc at c89d925 has 12 patches with a pack. 11 were built (17 `.nex` files):
+  3D Stock Car Championship (Painted, Enhanced Painted), Army Moves (Enhanced Painted), Cobra
+  (both), Game Over (Enhanced Painted), Gauntlet (Painted), Green Beret (both), Match Day
+  (both), The New Zealand Story (Painted), Nodes of Yesod (both), Super Tank Simulator (both)
+  and That Sinking Feeling (Enhanced Painted). The patch refuses Painted scenery without
+  Enhanced for Army Moves, Game Over and That Sinking Feeling. La Abadia del Crimen was not
+  built: its original game was not at hand.
+- **The card.** The packs went to `/zxspectrum/nxc/<folder>/`, the 17 builds to their own
+  folder under `/zxspectrum/nex`. All files were read back over the control port with the same
+  md5 as on the PC.
+- **Pictures**, frame by frame against the PC harness: the 17 builds at two fixed frames, and 5
+  games with play scripts into play (Army Moves, Cobra, Game Over, Green Beret, Match Day). The
+  painted scenery shows in all of them, no picture is black, and there was no hang record. 48 of
+  57 pictures are the same to the pixel. The other 9 differ only in moving figures (17 to 1,702
+  pixels; the scenery is the same). That does not come from the pack reads: Nodes of Yesod with
+  the pack's path cleared (no esxDOS call at all) differs from the harness in the same way, and
+  a second run on the board gives the same pixels as the first. The older builds of these games
+  without packs match the harness to the pixel. This was not looked into further.
+- **The cost of the reads**: the table in
+  [Painted scenery](#painted-scenery-the-nxb-picture-packs).
+- **A missing pack**: Cobra (Enhanced Painted) with its pack removed from the card. F_OPEN gets
+  error 5 (1.9 ms), the game goes on with its own scenery, and there was no hang, no restart and
+  no file left open. The pack was put back and checked by md5.
+- **The open files**: ten starts of That Sinking Feeling in a row. After each, one file is open
+  (its pack) and free RAM is the same, 6,464 bytes. On the image before the fix the fifth start
+  got error 12 and showed no painted scenery.
+- **BraveStarr**, which reads its own `.nex` the same way: both pictures the same as the harness
+  to the pixel; it seeks, reads 256 bytes and closes its handle.
+- **Seven games rebuilt from nxc c89d925** without packs (among them Atic Atac, Fantasy World
+  Dizzy, Exolon and Seymour at the Movies) were checked on the board.
+- **The release image** (built twice from clean to the same bytes):
+  - `test/menu/menucheck.py`: 17 of 17. The deepest point of the stack in that run: 3,136 of
+    4,096 bytes.
+  - The test set at 336 MHz: 10 of 10 games at 49.97 to 50.06 frames a second, 0 early lines in
+    9 of them and 2 in R-Type.
+  - Dizzy 1, seven pictures: 7 of 7 the same as the PC harness.
+  - 20 downloads of 300 KB to the card, all right at the first try; a short body refused and its
+    file removed.
+  - That Sinking Feeling with its pack: both pictures the same as the harness to the pixel, 22
+    reads, 141,363 bytes, the longest call 7.1 ms.
+  - Cobra with its pack missing: error 5 and its own scenery.
+  - No hang record after any part. Free RAM 6,464 bytes at the start (next-jam-5: 7,040; the
+    `esx` figures take 452 bytes), 6,368 after the downloads.
+- **`test/menu/menucheck.py` against next-jam-4** fails as it should: 4 checks of the page keys
+  fail, then the board restarts by the watchdog while the big folder is made again, and the
+  script stops. (It goes to the big folder by its letter, as next-jam-4 has no Home key.)
+- **The stack of core 0** while a list is made, the deepest point after each step, measured on
+  the next-jam-5 image and on a build with the sort's two entries on the heap (the change that
+  is in next-jam-6):
+
+  | Step | next-jam-5 | entries on the heap |
+  |---|---|---|
+  | the start, the menu, the nex list | 1,880 | 1,936 |
+  | PgDn, End, Home | 1,944 | 1,936 |
+  | a letter jump | 2,696 | 2,696 |
+  | refresh (5) of the nex list (21 entries) | 3,272 | 3,112 |
+  | Enter on a big folder with no `.dcache` | 3,616 to 3,640 | 3,432 |
+
+  The stack is 4,096 bytes, so about 660 are left on the deepest path. What is left on it is
+  upstream's (an entry of 288 bytes in the file list's key handler, FatFs's folder objects).
+- **PC**: host tests of the esxDOS calls in `test/host/test_next.cpp`: the program form (IX,
+  IXL), the dot command form (HL, L), the returns of F_READ and F_SEEK, the error numbers, and
+  RST 8 without the divMMC automap (no call).
 
 ### The menu's file lists and the volume (next-jam-5)
 
@@ -589,9 +757,15 @@ On one network with one access point, on 21 December, with the next-jam-3 releas
 
 ## Not tested
 
-- A real USB keyboard on the next-jam-5 image. The file list fixes were tested with keys sent
-  through the control port, which take the same path as a keyboard's (the HID usage goes into
-  the keyboard report). The faults were found with a real keyboard on next-jam-4.
+- **La Abadia del Crimen** with Painted scenery: nxc has a pack for it, but its original game was
+  not at hand, so there is no build.
+- **The painted `.nex` files and their packs on a real Next.** The path they hold is the one
+  nxc's loader writes there, but that was not seen on a Next. A loader that gave the path in 8.3
+  short names would not match the folder names on the Jam's card.
+- **A real USB keyboard on the next-jam-6 image** (and on next-jam-5). The file list fixes of
+  next-jam-5 were tested with keys sent through the control port, which take the same path as a
+  keyboard's (the HID usage goes into the keyboard report). The faults were found with a real
+  keyboard on next-jam-4.
 - The file list fixes in the plain Fruit Jam image and the Pico 1 images: they do not have them.
 - A real USB keyboard and a real USB pad with the games. The input for the tests came through
   the control port. The pad code maps a DragonRise pad (0079:0006) to Kempston and has host
@@ -614,61 +788,100 @@ On one network with one access point, on 21 December, with the next-jam-3 releas
 - `.nex` loads from a card much slower than the board's own: the watchdog is now fed during a
   load, but no slow card was tried.
 
+The hardware and set-ups not tried yet are kept in
+[issue 13](https://github.com/beniacm/pico-zxspectrum/issues/13).
+
 ## Known issues and open points
 
-- **The plain Fruit Jam image still has both file list faults.** It has the same 8 s watchdog,
-  so opening a big folder that is nearly in order restarts it in the same way, and its PgUp and
-  PgDn still wrap. The fixes are in the Next image only, so that the plain image stays the same
-  to the byte. The Pico 1 images have no watchdog: they wait instead, about 22 s for a folder of
-  255 entries nearly in order (estimated from the count of card reads).
-- **The stack while a list is made**: the deepest point of core 0 is 3,328 to 3,640 of its
-  4,096 bytes. That is upstream's path (the key, the sort, FatFs, the card); the fix added 8
-  bytes. It leaves little room: an open point.
-- **Chase H.Q. Orig pace on the road** has 0 to 58 early lines in a run, varying from run to run
-  (the same on next-jam-4).
+The open points are also issues of this fork, linked by number below.
 
-- **Cisco Heat**: the board and the PC harness part somewhere between frames 40 and 790. The
-  point where they part depends on the host, so it was not found. In the rerun its second
-  picture differed by 281 pixels.
-- **Trantor**: 850 to 1,260 lines drawn early in its 12 s window. The game asks for more than
-  the board gives in its heaviest frames.
-- **Alien 8 Enhanced**: 242 early lines in 13 s of walking in play. Its batch window is clean.
-- **Lines drawn early.** When the Z80 falls behind in a heavy frame, a line is drawn from the
-  registers of the line before it. A sprite that moved can then show where it was, and a split
-  or copper effect can come a few lines late.
-- **A burst of early lines at a start.** In the first half second after the Z80 is set running
-  from a pause, there were 27 to 127 early lines and a few sound underruns. In the first 4 s
-  after a `.nex` load there were 0 to 129 early lines and about 90 underruns, because the sound
-  ring runs empty while the file loads. These vary from run to run, and are the same with HDMI
-  sound on or off.
-- **The HDMI sound soak** had 31 sound underruns and 1,678 early lines in 20 minutes, against
-  24 and 831 in the soak of next-jam-1 without it. This was not explained. The test set showed
-  no such difference.
-- **Treble**: the sample repeat that brings the sound to 48,000 Hz loses a little of the highs
-  (see above). Linear interpolation was tried and kept off.
-- **The tape after a trap load**: after a tape loads with the traps, it stays in the player and
-  runs on while the game runs, and a game can read it. Deathchase then took another course of
-  the game than in the PC harness. Which of the two behaviours is right was not looked into.
-  Ejecting the tape after the load avoids it.
-- **White** is about 3 % darker than 255 (RGB565 out).
+- **A short hiccup at a pack read** ([issue 1](https://github.com/beniacm/pico-zxspectrum/issues/1)):
+  a burst of pack reads stops the Z80 for up to 33 ms. The picture is held for one or two
+  frames, with early lines in those frames, and the codec misses a few sound blocks. In 3D Stock
+  Car the first burst also gave missed display lines in two of three runs. See
+  [Painted scenery](#painted-scenery-the-nxb-picture-packs). It is accepted for now.
+- **The plain Fruit Jam image and the Pico 1 images still have both file list faults**
+  ([issue 2](https://github.com/beniacm/pico-zxspectrum/issues/2)). The plain image has the same
+  8 s watchdog, so opening a big folder that is nearly in order restarts it in the same way, and
+  its PgUp and PgDn still wrap. The fixes are in the Next image only, so that the plain image
+  stays the same to the byte. The Pico 1 images have no watchdog: they wait instead, about 22 s
+  for a folder of 255 entries nearly in order (estimated from the count of card reads).
+- **The stack while a list is made**
+  ([issue 3](https://github.com/beniacm/pico-zxspectrum/issues/3)): the deepest point of core 0
+  is 3,432 of its 4,096 bytes in next-jam-6 (3,616 to 3,640 in next-jam-5), so about 660 bytes
+  are left. What is left on that path is upstream's (the key handler, FatFs, the card). A bigger
+  stack would have to move to the main RAM: not done.
+- **The tape** ([issue 4](https://github.com/beniacm/pico-zxspectrum/issues/4)):
+  - A tape plays from when it goes in, so a loader started much later finds it at its end.
+    Start the loader first, or load the tape again from the window while the loader waits.
+    (Putting the tape in paused would need a change in the tape traps for all tapes; not done.)
+  - After a tape loads with the traps, it stays in the player and runs on while the game runs,
+    and a game can read it. Deathchase then took another course of the game than in the PC
+    harness. Which of the two behaviours is right was not looked into. Ejecting the tape after
+    the load avoids it.
+- **The downloader: no HTTPS, and the password in clear text**
+  ([issue 5](https://github.com/beniacm/pico-zxspectrum/issues/5)): requests and files go over
+  the network as plain HTTP, and the WiFi password is stored in clear text in
+  `/zxspectrum/wifi.cfg` on the card.
+- **The downloader: other points** ([issue 6](https://github.com/beniacm/pico-zxspectrum/issues/6)):
+  - **Retries.** NINA 3.1.0 loses a TCP segment now and then (see
+    [the downloader](#the-downloader-wifi)); below 3.2.0 the paced reads and the retries handle
+    it: in next-jam-3, 90 of 90 large downloads were right, 3 of them on a second try. On 3.4.0
+    the ESP sends an error byte to the count question now and then, about once in 100
+    downloads; next-jam-4 asks it again, so that costs no retry. No lost data was seen on 3.4.0
+    in 360 downloads of 300 KB at four pacings. A retry fetches the whole file again (no
+    resume).
+  - **A body that ends at the close** (no length, no chunks) cannot be proven complete: a lost
+    piece there is not seen. The zxdb-dl service always sends a length or chunks.
+  - **A sound gap at a second join, below NINA 3.4.0**: a join after an earlier join resets the
+    ESP and the audio codec (they share a reset line), and the sound stops for about 1 s. On
+    3.4.0 there is no reset and no gap.
+  - **An empty reply**: id 92277 of the service answers with no data; the board reports an
+    error.
+  - The paths that were not tested (see [Not tested](#not-tested)).
+- **624 bytes taken once** after the first load from the window
+  ([issue 7](https://github.com/beniacm/pico-zxspectrum/issues/7)). It is not a leak, but where
+  it comes from was not found.
+- **The sound mix clips on loud AY music** at the default volume
+  ([issue 8](https://github.com/beniacm/pico-zxspectrum/issues/8)): at 192, Chase H.Q.'s title
+  music still has 0.056 % of its samples at full scale; only 128 keeps it clean (see the volume
+  table in [Using it](#using-it)).
+- **HDMI sound** ([issue 9](https://github.com/beniacm/pico-zxspectrum/issues/9)):
+  - The HDMI sound soak had 31 sound underruns and 1,678 early lines in 20 minutes, against 24
+    and 831 in the soak of next-jam-1 without it. This was not explained. The test set showed
+    no such difference.
+  - **Treble**: the sample repeat that brings the sound to 48,000 Hz loses a little of the highs
+    (see above). Linear interpolation was tried and kept off.
+- **Cisco Heat** ([issue 10](https://github.com/beniacm/pico-zxspectrum/issues/10)): the board
+  and the PC harness part somewhere between frames 40 and 790. The point where they part
+  depends on the host, so it was not found. In the rerun its second picture differed by 281
+  pixels.
+- **Lines drawn early** ([issue 11](https://github.com/beniacm/pico-zxspectrum/issues/11)). When
+  the Z80 falls behind in a heavy frame, a line is drawn from the registers of the line before
+  it. A sprite that moved can then show where it was, and a split or copper effect can come a
+  few lines late.
+  - **Trantor**: 850 to 1,260 lines drawn early in its 12 s window. The game asks for more than
+    the board gives in its heaviest frames.
+  - **Alien 8 Enhanced**: 242 early lines in 13 s of walking in play. Its batch window is
+    clean.
+  - **Chase H.Q. Orig pace on the road** has 0 to 58 early lines in a run, varying from run to
+    run (the same on next-jam-4).
+  - **A burst of early lines at a start.** In the first half second after the Z80 is set
+    running from a pause, there were 27 to 127 early lines and a few sound underruns. In the
+    first 4 s after a `.nex` load there were 0 to 129 early lines and about 90 underruns,
+    because the sound ring runs empty while the file loads. These vary from run to run, and
+    are the same with HDMI sound on or off.
+- **White** is about 3 % darker than 255 (RGB565 out)
+  ([issue 12](https://github.com/beniacm/pico-zxspectrum/issues/12)).
+- **Hardware and set-ups not tried yet**
+  ([issue 13](https://github.com/beniacm/pico-zxspectrum/issues/13)): see
+  [Not tested](#not-tested).
+- **A screen dump stops the Z80 for about 7 s**
+  ([issue 14](https://github.com/beniacm/pico-zxspectrum/issues/14)), so the sound is silent
+  while it runs. Do not judge the sound during dumps.
+- **The Pico 1 images** (round 4b): the hardware test and the Next demo on a real Next are still
+  to be done ([issue 15](https://github.com/beniacm/pico-zxspectrum/issues/15)).
 - **One unexplained restart** was seen once, on an earlier test build, and not since.
-- **A sound gap at a second join, below NINA 3.4.0**: a join after an earlier join resets the
-  ESP and the audio codec (they share a reset line), and the sound stops for about 1 s. On
-  3.4.0 there is no reset and no gap.
-- **The WiFi password is stored in clear text** in `/zxspectrum/wifi.cfg` on the card.
-- **No HTTPS.** Requests and files go over the network as plain HTTP.
-- **Retries.** NINA 3.1.0 loses a TCP segment now and then (see
-  [the downloader](#the-downloader-wifi)); below 3.2.0 the paced reads and the retries handle
-  it: in next-jam-3, 90 of 90 large downloads were right, 3 of them on a second try. On 3.4.0
-  the ESP sends an error byte to the count question now and then, about once in 100 downloads;
-  next-jam-4 asks it again, so that costs no retry. No lost data was seen on 3.4.0 in 360
-  downloads of 300 KB at four pacings. A retry fetches the whole file again (no resume).
-- **A body that ends at the close** (no length, no chunks) cannot be proven complete: a lost
-  piece there is not seen. The zxdb-dl service always sends a length or chunks.
-- **A tape plays from when it goes in**, so a loader started much later finds it at its end.
-  Start the loader first, or load the tape again from the window while the loader waits.
-  (Putting the tape in paused would need a change in the tape traps for all tapes; not done.)
-- **An empty reply**: id 92277 of the service answers with no data; the board reports an error.
 - **Corrected (next-jam-4): there was no main-loop stall.** The next-jam-3 notes listed "one
   main-loop stall, not explained", in the read of an ESP reply. That record came from the hang
   check itself. At 336 MHz its 60 ms tick does not fit the 24-bit SysTick, so its "3 s" check
@@ -680,10 +893,9 @@ On one network with one access point, on 21 December, with the next-jam-3 releas
   1.7 to 1.8 MB). Up to next-jam-3, a card about 8 times slower than the board's own could have
   made the 8 s watchdog restart the board during a load. next-jam-4 feeds the watchdog for each
   piece it reads.
-- **624 bytes taken once** after the first load from the window. It is not a leak, but where it
-  comes from was not found.
-- **Free RAM** is down to about 7.0 KB at the start (7,072 bytes; 9,152 in next-jam-2). In
-  next-jam-3 it was 6,400 bytes after the first load from the window (624 bytes taken once).
+- **Free RAM** is about 6.5 KB at the start in next-jam-6 (6,464 bytes; 7,040 in next-jam-5,
+  9,152 in next-jam-2). The `esx` figures of the control port take 452 bytes. It was 6,368
+  bytes after the downloads of the release check.
 
 ## Building
 
@@ -695,7 +907,8 @@ needs these:
   `patches/Pico-PIO-USB-fruitjam.patch` applied.
 - pico-hid-host with `patches/pico-hid-host-fruitjam.patch` applied.
 - pico-dvi-menu at commit 66ca27c and pico-emu-utils at commit f989ab8, each with its patch
-  (the file list fixes of next-jam-5; they change the Next image only). These two patches are
+  (the file list fixes of next-jam-5 and the sort's entries on the heap of next-jam-6; they
+  change the Next image only). These two patches are
   in git's zero-context form and must be applied to exactly these commits:
 
       git -C pico-dvi-menu checkout 66ca27c
@@ -714,6 +927,12 @@ Then:
     make -C build-jam ZxSpectrumFruitJam_720x576x50Hz_next ZxSpectrumFruitJam_720x576x50Hz
 
 The images are in `build-jam/bin/fruitjam/`.
+
+The host tests of the core (`test/host`; cmake and gcc, with Unity, Z80, Zeta and
+pico-emu-utils in the folder beside pico-zxspectrum) include the esxDOS calls of the Next image:
+the program form (IX, IXL), the dot command form (HL, L), the returns and the error numbers:
+
+    cmake -S test/host -B build/host && make -C build/host && (cd build/host && ctest)
 
 A host test of the HDMI sound blocks (gcc and Python 3) builds `FruitJamHdmiAudio.c` for the PC,
 decodes whole frames of its output as a sink would, and checks that single flipped bits are
@@ -742,22 +961,23 @@ release from clean (a new build folder) with its date. Do not reuse a build fold
 
 | Release | `SOURCE_DATE_EPOCH` | Date in the menu |
 |---|---|---|
-| next-jam-5, next-jam-4, next-jam-3 | `1797854400` (21 December 2026, 12:00 UTC) | Dec 21 2026 |
+| next-jam-6, next-jam-5, next-jam-4, next-jam-3 | `1797854400` (21 December 2026, 12:00 UTC) | Dec 21 2026 |
 | next-jam-2, next-jam-1 | `1797768000` (20 December 2026, 12:00 UTC) | Dec 20 2026 |
 
 Built this way with the versions listed below, each release's tag gives its image byte for byte:
 
 | Image | Release | md5 |
 |---|---|---|
+| `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-6 (tag `next-jam-6`), Painted scenery (the esxDOS calls, the open files), `esx` | `a26e2dc59d678df34cc2fd908c111534` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-5 (tag `next-jam-5`), the file lists of the menu, volume 192 | `f235892785dab1655e3684b1f3ce6f6d` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-4 (tag `next-jam-4`), the NINA versions and two fixes | `9d8e1fc6048f63b73ffba9de123da3f4` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-3 (tag `next-jam-3`), the downloader | `a0eef4d39bc61a25aedf52aabff43055` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-2 (tag `next-jam-2`), HDMI sound | `1bb62726f5d70a058da8f8bd95162e96` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-1 (tag `next-jam-1`) | `edbbc5cefe29db09f7e74a9cc574337d` |
-| `ZxSpectrumFruitJam_720x576x50Hz.uf2` (plain) | all five, built with `1797768000` | `5cc30c31f9f3f88bd4dec341b74ccd38` |
+| `ZxSpectrumFruitJam_720x576x50Hz.uf2` (plain) | all six, built with `1797768000` | `5cc30c31f9f3f88bd4dec341b74ccd38` |
 
 The plain image has not changed since next-jam-1, but its md5 depends on the date it is built
-with: with the date of next-jam-3 to next-jam-5 (`1797854400`) it is
+with: with the date of next-jam-3 to next-jam-6 (`1797854400`) it is
 `874e06532a6e17b9e103b28fde74911e`.
 
 The versions:
@@ -783,6 +1003,7 @@ The files of this fork are MIT, as pico-zxspectrum is, with these exceptions:
 | `patches/pico-dvi-menu-fruitjam.patch` | MIT (our added lines) | a change to pico-dvi-menu, whose repository has no licence statement. Zero-context form for commit 66ca27c: our lines and, of the library, only file names, blob ids and line numbers; no line of its text. The library is not redistributed here and remains its author's. |
 | `patches/pico-emu-utils-fruitjam.patch` | MIT (our added lines) | a change to pico-emu-utils, whose repository has no licence statement. Zero-context form for commit f989ab8, the same way as the row above. |
 | `test/menu/menucheck.py`, `test/menu/sortreads.py` | MIT | new: the file list check on the board, and the count of the sort's card reads on the PC |
+| `tools/packrun.py`, `tools/wavgaps.py` | MIT | new: the figures of a `.nex` run on the board, and the gaps in a recorded sound |
 
 Each of these files carries its SPDX line and says where it comes from.
 

@@ -1,6 +1,7 @@
 Fruit Jam change to pico-emu-utils (https://github.com/fruit-bat/pico-emu-utils), for the
-Fruit Jam Next image only: every added line is under ZX_SPECTRUM_NEXT, so the other images
-build as before.
+Fruit Jam Next image only: every added line but one is under ZX_SPECTRUM_NEXT, so the other
+images build as before. The one other line is "#include <cstdlib>" in FatFsDirCacheSorter.cpp
+(for malloc and free); it changes nothing in the other images.
 
 1. The folder sort of the file lists (FatFsDirCacheSorter) takes the median of the first,
    middle and last entries as its pivot and sorts the smaller part first. Its pivot was the
@@ -10,6 +11,8 @@ build as before.
    src/fruitjam/FruitJamFsGuard.c), which feeds the watchdog for at most 60 s.
 3. The index of the sort is made only when the heap has room for it. A bigger folder is listed
    in the order of the card.
+4. The two entries the sort holds (2 x 288 bytes) are on the heap, not on the stack: the sort
+   runs deep in the stack of the menu. The room check of point 3 counts them in.
 
 Applies to commit f989ab8 with git's zero-context form. In the pico-emu-utils clone:
     git checkout f989ab8
@@ -61,10 +64,12 @@ index a7011ab..7cdb44c 100644
 +  fj_dcache_end(ok);
 +#endif
 diff --git a/src/FatFsDirCacheSorter.cpp b/src/FatFsDirCacheSorter.cpp
-index fbe9049..6ea9d16 100644
+index fbe9049..23d67f0 100644
 --- a/src/FatFsDirCacheSorter.cpp
 +++ b/src/FatFsDirCacheSorter.cpp
-@@ -12,0 +13,8 @@
+@@ -2,0 +3 @@
++#include <cstdlib>
+@@ -12,0 +14,8 @@
 +#if ZX_SPECTRUM_NEXT
 +// Fruit Jam Next image only (FruitJamFsGuard.c): the sort may take a few seconds on the card, so
 +// each read tells the board that the work goes on (the watchdog); and the index of the sort is
@@ -73,20 +78,37 @@ index fbe9049..6ea9d16 100644
 +extern "C" bool fj_dcache_room(uint32_t entries);
 +#endif
 +
-@@ -21,0 +30,4 @@
+@@ -21,0 +31,4 @@
 +#if ZX_SPECTRUM_NEXT
 +  if (!fj_dcache_room(l)) return; // no room for the index; sort() will fail
 +  _stack.reserve(64);
 +#endif
-@@ -30,0 +43,3 @@
+@@ -30,0 +44,3 @@
 +#if ZX_SPECTRUM_NEXT
 +      _index.size() == _is->size() &&
 +#endif
-@@ -42,0 +58,3 @@
+@@ -42,0 +59,3 @@
 +#if ZX_SPECTRUM_NEXT
 +  fj_dcache_step();
 +#endif
-@@ -117,0 +136,23 @@
+@@ -94,0 +114,4 @@
++#if ZX_SPECTRUM_NEXT
++// The two entries the sort holds (576 bytes) are on the heap, not on the stack: the sort runs deep
++// in the stack of the menu (a key, the file list, FatFs and the card under it); fj_dcache_room
++// counts them in
+@@ -95,0 +119,11 @@
++  FILINFO* const two = (FILINFO*)malloc(2 * sizeof(FILINFO));
++  if (!two) return false;
++  const bool r = lampSort(two[0], two[1]);
++  free(two);
++  return r;
++}
++
++bool FatFsDirCacheSorter::lampSort(FILINFO& pivot, FILINFO& a) {
++#else
++bool FatFsDirCacheSorter::lampSort() {
++#endif
+@@ -115,0 +150,22 @@
 +#if ZX_SPECTRUM_NEXT
 +      // The pivot is the middle one of the first, middle and last entries (the last alone makes
 +      // a folder that is nearly in order cost n*n/2 reads of the card: 31,500 for 255 entries).
@@ -94,7 +116,6 @@ index fbe9049..6ea9d16 100644
 +      // time (each is 288 bytes on the stack of the menu), so the first may be read twice.
 +      {
 +        const int32_t mid = low + (span >> 1);
-+        FILINFO a;
 +        if (!(read(low, &a) && read(mid, &pivot))) return false;
 +        const bool lowFirst = compare(&a, &pivot) <= 0;         // low <= mid
 +        if (!read(high, &a)) return false;
@@ -110,9 +131,15 @@ index fbe9049..6ea9d16 100644
 +        if (m != high) swap(m, high);
 +      }
 +#else
-@@ -118,0 +160 @@
+@@ -118,0 +175 @@
 +#endif
-@@ -130,0 +173,10 @@
+@@ -121,0 +179,3 @@
++#if ZX_SPECTRUM_NEXT
++        FILINFO& jth = a;
++#else
+@@ -122,0 +183 @@
++#endif
+@@ -130,0 +192,10 @@
 +#if ZX_SPECTRUM_NEXT
 +      // The bigger part is pushed first, so the smaller is done first and the stack stays short
 +      // (at most about 2 * log2(n) spans)
@@ -123,5 +150,20 @@ index fbe9049..6ea9d16 100644
 +        if (!(push(min(pi + 1, high), high) && push(low, max(low, pi - 1)))) return false;
 +      }
 +#else
-@@ -131,0 +184 @@
+@@ -131,0 +203 @@
++#endif
+@@ -134,0 +207,4 @@
++#if ZX_SPECTRUM_NEXT
++      FILINFO& low_info = pivot;
++      FILINFO& high_info = a;
++#else
+@@ -135,0 +212 @@
++#endif
+diff --git a/src/FatFsDirCacheSorter.h b/src/FatFsDirCacheSorter.h
+index 4e38cde..334e730 100644
+--- a/src/FatFsDirCacheSorter.h
++++ b/src/FatFsDirCacheSorter.h
+@@ -35,0 +36,3 @@
++#if ZX_SPECTRUM_NEXT
++  bool lampSort(FILINFO& pivot, FILINFO& a);
 +#endif

@@ -50,3 +50,44 @@ Copy the `.nex` files to the folder `/zxspectrum/nex` on the SD card of the Frui
 board is running, press 5 in the file list after copying to read the folder again.
 
 The `.nex` files are made from your games: keep them for your own use and do not share them.
+
+## Painted scenery (.nxb picture packs)
+
+Newer nxc patches (nxc's main branch; tested at commit c89d925) can show painted scenery. The
+pictures are not in the patch but in a picture pack beside it, `NAME.nxb`. The game reads the
+pack from the card while it runs, by the path that nxc's loader writes into it. The Fruit Jam's
+Next image reads such packs since next-jam-6 ([fruitjam.md](fruitjam.md#painted-scenery-the-nxb-picture-packs)).
+
+`tools/nxc_build.py` does not make these builds. Use nxc's own converter for each one:
+
+1. See what the patch offers. With only the patch, nxc.py lists it: its colour sets, its
+   toggles, and its pack and the toggle the pack is for (usually "Painted scenery"):
+
+       python3 PATH/TO/nxc/tools/nxc.py PATH/TO/NAME.nxc
+
+2. Choose the folder the patch would have on a Next's card under `C:/nxc`, for example `Game`.
+   The pack's path is then `C:/nxc/Game/NAME.nxb`.
+3. Build the `.nex` with the toggle on and that path written in:
+
+       python3 PATH/TO/nxc/tools/nxc.py PATH/TO/NAME.nxc YOUR/GAME.tap --bare \
+           --toggle "Painted scenery" --pack-path "C:/nxc/Game/NAME.nxb" -o NAME__Painted.nex
+
+   - For Enhanced colours as well, add `--colours Enhanced` (or `--toggle "Enhanced colours"`,
+     as the list of step 1 shows). Some patches refuse Painted scenery without Enhanced.
+   - A game of several files takes `--also` for each further file, in order.
+   - nxc.py checks the game file: the patch only opens with the right game.
+4. Put the files on the Fruit Jam's card. The Jam drops the drive and takes `/` as
+   `/zxspectrum`, so:
+
+       /zxspectrum/nxc/Game/NAME.nxb      the pack, copied from beside the patch in nxc
+       /zxspectrum/nex/painted/NAME__Painted.nex   the .nex (any folder under /zxspectrum/nex)
+
+   The pack's folder and name must be exactly those of the path given to `--pack-path`. On a
+   Next the same `.nex` finds the pack at `C:/nxc/Game/NAME.nxb`.
+
+Without its pack (not found, or in another folder) the game shows its own scenery. The reads
+of a pack make a short hiccup at the start of a game or of play; see
+[fruitjam.md](fruitjam.md#painted-scenery-the-nxb-picture-packs).
+
+The packs are part of nxc; the `.nex` files are made from your games. Keep them for your own use
+and do not share them.

@@ -18,9 +18,11 @@
 >   SD card patch for the Pimoroni library
 >
 > On the **Adafruit Fruit Jam** (RP2350B, 8 MB PSRAM, HDMI) a Next image
-> runs enhanced ZX Spectrum games made by nxc (`.nex`), besides the plain
-> 48K and 128K Spectrum. It can send its sound in the HDMI signal and fetch
-> files over WiFi from a zxdb-dl server: see **[docs/next/fruitjam.md](docs/next/fruitjam.md)**
+> runs enhanced ZX Spectrum games made by nxc (`.nex`), with the Painted
+> scenery of the newer nxc patches (`.nxb` picture packs, since next-jam-6),
+> besides the plain 48K and 128K Spectrum. It can send its sound in the HDMI
+> signal and fetch files over WiFi from a zxdb-dl server: see
+> **[docs/next/fruitjam.md](docs/next/fruitjam.md)**
 > and [docs/next/nxc-build.md](docs/next/nxc-build.md). Its build needs small patches to four
 > libraries (pico-dvi-menu, pico-emu-utils, pico-hid-host, Pico-PIO-USB) at pinned versions:
 > see [patches/README.md](patches/README.md).

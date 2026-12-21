@@ -284,9 +284,7 @@ Jam file of a [nina-fw release](https://github.com/adafruit/nina-fw/releases)
 
 What was done on the one board of this project, on 21 December 2026, from 3.1.0 to 3.4.0:
 
-- On that day the guide's first method carried a note from Adafruit that it was not currently
-  working (the note was no longer on the page at a later check), so the guide's other route
-  was used: its passthrough UF2 on the RP2350, which passes
+- The guide's passthrough route was used: its passthrough UF2 on the RP2350, which passes
   the USB serial port through to the ESP32-C6, and `esptool` on the PC (version 5.7.0).
 - First `chip_id` (an ESP32-C6 with 4 MB of flash) and `flash_id`, then a full backup of the
   4 MB flash with `read_flash`, read twice to the same hash. Its bootloader, partition table

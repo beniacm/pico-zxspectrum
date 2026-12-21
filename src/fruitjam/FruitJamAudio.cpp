@@ -23,6 +23,9 @@
 #include "ZxSpectrumAudioVol.h"
 #include "ZxSpectrumAudio16BitStereo.h"
 #include "audio_i2s.pio.h"
+#if FJ_WIFI
+#include "FruitJamWifi.h"
+#endif
 #if ZX_SPECTRUM_NEXT
 #include "audio_i2s128.pio.h"
 #endif
@@ -239,6 +242,12 @@ static void codec_data_path(bool unmuted) {
 }
 
 static bool codec_init() {
+#if FJ_WIFI
+  // The reset line resets the ESP32-C6 too: its SPI pins (chip select high) are set first, as the
+  // NINA firmware wants them when it starts (FruitJamWifi.c). fruitJamAudioResetShared resets the
+  // ESP again for a new join (about 150 ms; the codec is set up again as it was)
+  fj_nina_init();
+#endif
   gpio_init(FJ_CODEC_RESET);
   gpio_set_dir(FJ_CODEC_RESET, GPIO_OUT);
   gpio_put(FJ_CODEC_RESET, 0);
@@ -393,6 +402,12 @@ void i2s_audio_init() {
   sleep_ms(5);
   fj_codec_ok = codec_init();
 }
+
+#if FJ_WIFI
+extern "C" void fruitJamAudioResetShared() {
+  fj_codec_ok = codec_init();
+}
+#endif
 
 #if FJ_HDMI_AUDIO
 // For the HDMI sound (FruitJamHstx.c): the ring the I2S DMA sends, its words, and the channel

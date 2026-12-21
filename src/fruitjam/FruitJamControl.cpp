@@ -7,6 +7,9 @@
 // "ERR <why>". Binary data (upload, download, dump) is sent as a line that gives its length,
 // the bytes, and a line with the CRC-32 of the bytes (the one of zlib).
 
+#ifndef FJ_NET_DIAG
+#define FJ_NET_DIAG 0   // see FruitJamNet.c
+#endif
 #include "FruitJamControl.h"
 #include "FruitJamUsb.h"
 #include "FruitJamInput.h"
@@ -25,6 +28,10 @@
 extern "C" uint32_t hstx_check(uint32_t *fifoStat);
 #if ZX_SPECTRUM_NEXT
 #include "FruitJamNext.h"
+#endif
+#if FJ_WIFI
+#include "FruitJamNet.h"
+#include "FruitJamWifi.h"
 #endif
 #include "ff.h"
 #include "hardware/xip_cache.h"
@@ -119,7 +126,14 @@ static void fj_make_folders(const char* path) {
 
 // ---- The state of the transfers
 
+#if FJ_WIFI
+enum FjMode { FJ_LINE, FJ_UPLOAD, FJ_DOWNLOAD, FJ_DUMP, FJ_NET };
+// Lines are read as commands (in FJ_NET only a few are taken)
+#define FJ_READS_LINES(m) ((m) == FJ_LINE || (m) == FJ_NET)
+#else
 enum FjMode { FJ_LINE, FJ_UPLOAD, FJ_DOWNLOAD, FJ_DUMP };
+#define FJ_READS_LINES(m) ((m) == FJ_LINE)
+#endif
 static FjMode fj_mode = FJ_LINE;
 static FIL fj_file;
 static uint32_t fj_left, fj_total, fj_xcrc, fj_crc_want;
@@ -344,7 +358,16 @@ static void fj_cmd_status() {
   const fj_psram_info_t* p = fj_psram_info();
   const uint32_t tps = c->tstatesPerSecond;
   fj_printf("machine %s\n", fj_machine());
+#if ZX_MENU_WIFI
+  fj_printf("menu %s%s\n", *c->showMenu ? "shown" : "hidden", *c->showMenu && fj_dlwin_typing() ? " typing" : "");
+  {
+    char d[120];
+    fj_dlwin_state(d, sizeof(d));
+    if (d[0]) fj_printf("%s\n", d);
+  }
+#else
   fj_printf("menu %s\n", *c->showMenu ? "shown" : "hidden");
+#endif
   fj_printf("video %s fps %lu frames %lu\n", v.mode ? "720x480x60" : "720x576x50", (unsigned long)c->framesPerSecond, (unsigned long)v.frames);
   fj_printf("tstates_per_second %lu speed %lu.%lu%% of 3.5 MHz moderate %lu cpu_speed_reg %lu\n",
     (unsigned long)tps, (unsigned long)(tps / 35000), (unsigned long)((tps / 3500) % 10),
@@ -438,6 +461,9 @@ static void fj_cmd_upload(char* args) {
   if (!c) { fj_err("no crc"); return; }
   crc = strtoul(c, 0, 16);
   if (!fj_writable(path)) { fj_err("only inside /zxspectrum"); return; }
+#if FJ_WIFI
+  if (fj_net_busy()) { fj_err("busy with the network"); return; }
+#endif
   fj_make_folders(path);
   if (f_open(&fj_file, path, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) { fj_err("cannot write the file"); return; }
   fj_mode = FJ_UPLOAD;
@@ -450,6 +476,13 @@ static void fj_cmd_upload(char* args) {
 }
 
 static void fj_cmd_download(const char* path) {
+#if FJ_WIFI
+  // The WiFi password is in wifi.cfg: it is not given out
+  const char* base = strrchr(path, '/');
+  base = base ? base + 1 : path;
+  if (!strcasecmp(base, "wifi.cfg")) { fj_err("wifi.cfg is private"); return; }
+  if (fj_net_busy()) { fj_err("busy with the network"); return; }
+#endif
   if (f_open(&fj_file, path, FA_READ) != FR_OK) { fj_err("cannot read the file"); return; }
   fj_mode = FJ_DOWNLOAD;
   fj_left = fj_total = f_size(&fj_file);
@@ -1116,7 +1149,11 @@ static void fj_cmd_nexmem(char* args) {
 
 static void fj_cmd_help() {
   fj_puts(
+#if FJ_WIFI
+    "status | hangclear | usb | menu | reset 48|128|rom <n> | load <path> | tape status|play|pause|eject|traps [on|off]\n"
+#else
     "status | usb | menu | reset 48|128|rom <n> | load <path> | tape status|play|pause|eject|traps [on|off]\n"
+#endif
     "type <text> | typetiming <hold> <gap> | zxkey <key> down|up|tap | hidkey <usage> down|up|tap\n"
     "hidmod <bits> down|up | hid kbd <hex> | hid pad [0|1] <hex> | joy [pad 0|1] <bits|names> [ms]\n"
     "ls <path> | upload <path> <len> <crc> | download <path> | mkdir <path> | rm <path>\n"
@@ -1124,6 +1161,10 @@ static void fj_cmd_help() {
     "dump | speed normal|fast|max|turbo <n> | volume [n] | clock | speaker on|off | phones on|off | sound [off|speaker|phones|both] | stereo on|off\n"
     "codec <page> <reg> [value] | codecdump | video 576|480 | psram | quicksave <n> | quickload <n>\n"
     "bootsel | reboot | bench | hw | audiosteps | beepfreq\n"
+#if FJ_WIFI
+    "wifi status|ver|mac|scan|join <ssid> <password> [save]|leave|resolve <host>|get <host[:port]> <path> [file]|stats|abort\n"
+    "dl search <term> [page] | dl get <id> [name] | dl list | dl host [<host> [port] [save]]\n"
+#endif
 #if ZX_SPECTRUM_NEXT
     "load <file.nex> | pause | run | frames <n> | nexstate | nexmem [pages|test [n]|dma|cpu|reset]\n"
 #endif
@@ -1171,12 +1212,289 @@ static void __attribute__((noinline)) fj_cmd_fsguard() {
 }
 #endif
 
+
+#if FJ_WIFI
+// ---- WiFi and downloads (FruitJamNet.c). The work of a job runs in fj_control_poll; the port
+// answers when it has ended. The password is never printed.
+
+// (A screen dump uses neither the buffer nor the file, so it may run during a job)
+extern "C" uint8_t* fj_control_net_buffer(uint32_t* size) {
+  if (fj_mode == FJ_UPLOAD || fj_mode == FJ_DOWNLOAD) return 0;
+  *size = sizeof(fj_buf);
+  return fj_buf;
+}
+
+extern "C" void* fj_control_net_file(void) {
+  if (fj_mode == FJ_UPLOAD || fj_mode == FJ_DOWNLOAD) return 0;
+  return &fj_file;
+}
+
+extern "C" uint32_t fj_control_crc(uint32_t crc, const uint8_t* p, uint32_t n) {
+  return fj_crc(crc, p, n);
+}
+
+static void fj_ip_text(uint32_t ip, char* t) {
+  sprintf(t, "%u.%u.%u.%u", (unsigned)(ip & 255), (unsigned)((ip >> 8) & 255), (unsigned)((ip >> 16) & 255), (unsigned)(ip >> 24));
+}
+
+static void fj_net_header_line(void*, const char* line) {
+  fj_printf("H %s\n", line);
+}
+
+static void __attribute__((noinline)) fj_net_print_list() {
+  const FjZxdb* z = fj_net_list();
+  for (uint32_t i = 0; i < z->n; ++i) {
+    const FjZxdbItem* it = &z->item[i];
+    fj_printf("%lu %lu %u %s %s | %s\n", (unsigned long)it->id, (unsigned long)it->size, (unsigned)it->year,
+      it->machine == '1' ? "128K" : it->machine == '4' ? "48K" : "?", it->title, it->file);
+  }
+  fj_printf("list term %s page %lu items %u%s\n", fj_net_list_term(), (unsigned long)fj_net_list_page(), (unsigned)z->n,
+    z->n == FJ_ZXDB_PAGE ? " more" : "");
+}
+
+// A job of the port has ended
+static void __attribute__((noinline)) fj_net_report() {
+  const FjNetResult* r = fj_net_result();
+  char ip[16];
+  switch (r->kind) {
+    case FJ_NET_SCAN:
+      for (int i = 0; i < r->scanCount; ++i) {
+        int32_t rssi;
+        uint32_t l;
+        const char* n = fj_net_scan_ssid(i, &rssi, &l);
+        char t[34];
+        uint32_t k = 0;
+        while (n && k < l && k < 32) { t[k] = n[k] >= 32 && n[k] < 127 ? n[k] : '?'; ++k; }
+        t[k] = 0;
+        fj_printf("net %ld %s\n", (long)rssi, t);
+      }
+      break;
+    case FJ_NET_RESOLVE:
+      fj_ip_text(r->ip, ip);
+      if (!r->err) fj_printf("ip %s ms %lu\n", ip, (unsigned long)r->ms);
+      break;
+    case FJ_NET_GET:
+      fj_ip_text(r->ip, ip);
+      fj_printf("get status %d length %ld chunked %u bytes %lu crc %08lx ms %lu ip %s tries %u\n", r->status, (long)r->length,
+        (unsigned)r->chunked, (unsigned long)r->bytes, (unsigned long)r->crc, (unsigned long)r->ms, ip, (unsigned)r->tries);
+      if (!r->err && r->sink == FJ_NET_LIST) fj_net_print_list();
+      if (!r->err && r->sink == FJ_NET_FILE) fj_printf("saved %s\n", fj_net_saved());
+      break;
+    default:
+      break;
+  }
+  if (r->err) fj_err(r->why ? r->why : "failed");
+  else fj_ok();
+}
+
+static void fj_net_started(bool ok, const char* why) {
+  if (ok) fj_mode = FJ_NET;
+  else fj_err(why);
+}
+
+// host or host:port
+static uint16_t fj_host_port(char* h, uint16_t def) {
+  char* c = strchr(h, ':');
+  if (!c) return def;
+  *c = 0;
+  const long p = strtol(c + 1, 0, 10);
+  return p > 0 && p < 65536 ? (uint16_t)p : def;
+}
+
+static void __attribute__((noinline)) fj_cmd_wifi(char* s) {
+  char* w = fj_next(&s);
+  const char* why = "?";
+  if (!w || !strcmp(w, "status")) {
+    uint8_t st;
+    char ssid[34];
+    uint32_t ip;
+    int32_t rssi;
+    if (!fj_net_status(&st, ssid, sizeof(ssid), &ip, &rssi)) { fj_err(fj_net_busy() ? "busy" : "the ESP does not answer"); return; }
+    char t[16];
+    fj_ip_text(ip, t);
+    fj_printf("wifi %s ssid %s ip %s rssi %ld configured %u host %s:%u\n", fj_net_state_name(st), ssid[0] ? ssid : "-", t, (long)rssi,
+      (unsigned)fj_net_configured(), fj_net_host(), (unsigned)fj_net_port());
+    fj_ok();
+  }
+  else if (!strcmp(w, "ver")) {
+    char v[24];
+    if (fj_net_version(v, sizeof(v))) { fj_printf("nina %s\n", v); fj_ok(); }
+    else fj_err("the ESP does not answer");
+  }
+  else if (!strcmp(w, "mac")) {
+    uint8_t m[6];
+    if (fj_net_mac(m)) { fj_printf("mac %02x:%02x:%02x:%02x:%02x:%02x\n", m[0], m[1], m[2], m[3], m[4], m[5]); fj_ok(); }
+    else fj_err("the ESP does not answer");
+  }
+  else if (!strcmp(w, "scan")) { const bool ok = fj_net_scan(&why); fj_net_started(ok, why); }
+  else if (!strcmp(w, "join")) {
+    char* ssid = fj_next(&s);
+    char* pass = fj_next(&s);
+    char* save = fj_next(&s);
+    if (!ssid) {
+      // The network of wifi.cfg again
+      const bool ok = fj_net_join_cfg(&why);
+      fj_net_started(ok, why);
+      return;
+    }
+    if (!pass) pass = (char*)"";
+    if (save && !strcmp(save, "save")) {
+      const int r = fj_net_save(ssid, pass);
+      if (r) { memset(pass, 0, strlen(pass)); fj_err("cannot write wifi.cfg"); return; }
+    }
+    const bool ok = fj_net_join(ssid, pass, &why);
+    memset(pass, 0, strlen(pass));
+    fj_net_started(ok, why);
+  }
+  else if (!strcmp(w, "leave")) { fj_net_leave(); fj_ok(); }
+  else if (!strcmp(w, "abort")) { fj_net_abort(); fj_ok(); }
+  else if (!strcmp(w, "resolve")) {
+    char* h = fj_next(&s);
+    const bool ok = fj_net_resolve(h, &why);
+    fj_net_started(ok, why);
+  }
+  else if (!strcmp(w, "get")) {
+    char* h = fj_next(&s);
+    char* path = fj_next(&s);
+    char* file = fj_next(&s);
+    if (!h || !path) { fj_err("wifi get <host[:port]> <path> [card file]"); return; }
+    const uint16_t port = fj_host_port(h, 80);
+    const bool ok = fj_net_get(h, port, path, file, fj_net_header_line, &why);
+    fj_net_started(ok, why);
+  }
+  else if (!strcmp(w, "stats")) {
+    uint32_t jobs, cmds, errors, bytes;
+    int last;
+    fj_net_stats(&jobs, &cmds, &errors, &last, &bytes);
+    char* r = fj_next(&s);
+    extern uint32_t fj_main_loop_ms;
+    fj_printf("wifi boot_ms %lu jobs %lu spi_commands %lu spi_errors %lu last_error %d bytes %lu busy %u poll_max_us %lu free_ram %lu\n",
+      (unsigned long)fj_main_loop_ms, (unsigned long)jobs,
+      (unsigned long)cmds, (unsigned long)errors, last, (unsigned long)bytes, (unsigned)fj_net_busy(),
+      (unsigned long)fj_net_poll_max(r && !strcmp(r, "reset")), (unsigned long)fj_free_ram());
+    uint32_t misframed, longestUs;
+    fj_nina_reply_stats(&misframed, &longestUs, r && !strcmp(r, "reset"));
+    fj_printf("wifi misframed_replies %lu longest_reply_us %lu\n", (unsigned long)misframed, (unsigned long)longestUs);
+#if FJ_NET_DIAG
+    extern char fj_net_diag[];
+    if (fj_net_diag[0]) fj_printf("diag %s\n", fj_net_diag);
+    if (r && !strcmp(r, "reset")) fj_net_diag[0] = 0;
+#endif
+    fj_ok();
+  }
+#if FJ_NET_DIAG
+  else if (!strcmp(w, "pace")) {
+    // wifi pace <mode> <gap_us> <steady_us> (diagnostic builds)
+    extern uint32_t fj_net_pace_mode, fj_net_pace_gap_us, fj_net_pace_steady_us, fj_net_reads;
+    uint32_t a;
+    if (fj_num(fj_next(&s), &a)) fj_net_pace_mode = a;
+    if (fj_num(fj_next(&s), &a)) fj_net_pace_gap_us = a;
+    if (fj_num(fj_next(&s), &a)) fj_net_pace_steady_us = a;
+    fj_printf("pace mode %lu gap_us %lu steady_us %lu reads %lu\n", (unsigned long)fj_net_pace_mode, (unsigned long)fj_net_pace_gap_us,
+      (unsigned long)fj_net_pace_steady_us, (unsigned long)fj_net_reads);
+    fj_ok();
+  }
+#endif
+  else if (!strcmp(w, "pins")) {
+    uint32_t r[12];
+    fj_nina_pins(r);
+    fj_printf("pins ready %lu up %lu down %lu reset %lu func %lu out %lu cs_high %lu/%lu cs %lu cs_func %lu sck_func %lu irq23 %lu\n",
+      (unsigned long)r[0], (unsigned long)r[1], (unsigned long)r[2], (unsigned long)r[3], (unsigned long)r[4], (unsigned long)r[5],
+      (unsigned long)r[6], (unsigned long)r[7], (unsigned long)r[8], (unsigned long)r[9], (unsigned long)r[10], (unsigned long)r[11]);
+    fj_ok();
+  }
+  else if (!strcmp(w, "raw")) {
+    uint8_t cmd, b[24];
+    const uint32_t n = fj_nina_last_raw(&cmd, b, sizeof(b));
+    fj_printf("raw cmd %02x bytes %lu:", cmd, (unsigned long)n);
+    for (uint32_t i = 0; i < n && i < sizeof(b); ++i) fj_printf(" %02x", b[i]);
+    fj_puts("\n");
+    fj_ok();
+  }
+  else if (!strcmp(w, "ready")) {
+    fj_printf("ready_line %u\n", (unsigned)!fj_nina_ready());
+    fj_ok();
+  }
+  else fj_err("wifi status|ver|mac|scan|join <ssid> <password> [save]|leave|resolve <host>|get <host[:port]> <path> [file]|stats|abort");
+}
+
+static void __attribute__((noinline)) fj_cmd_dl(char* s) {
+  char* w = fj_next(&s);
+  const char* why = "?";
+  if (w && !strcmp(w, "search")) {
+    // The words of the term; a number after them is the page
+    char t[64];
+    uint32_t n = 0, page = 0, words = 0;
+    char* last = 0;
+    t[0] = 0;
+    for (char* p; (p = fj_next(&s));) {
+      if (words && fj_num(p, &page) && !*s) { last = p; break; }
+      const uint32_t l = strlen(p);
+      if (n + l + 2 > sizeof(t)) break;
+      if (n) t[n++] = ' ';
+      memcpy(t + n, p, l);
+      n += l;
+      t[n] = 0;
+      ++words;
+    }
+    (void)last;
+    const bool ok = fj_net_search(t, page, &why);
+    fj_net_started(ok, why);
+  }
+  else if (w && !strcmp(w, "get")) {
+    uint32_t id;
+    if (!fj_num(fj_next(&s), &id)) { fj_err("dl get <id> [name]"); return; }
+    char* name = fj_next(&s);
+    const bool ok = fj_net_download(id, name, &why);
+    fj_net_started(ok, why);
+  }
+  else if (w && !strcmp(w, "list")) { fj_net_print_list(); fj_ok(); }
+  else if (w && !strcmp(w, "host")) {
+    char* h = fj_next(&s);
+    if (h) {
+      uint32_t port = 80;
+      char* p = fj_next(&s);
+      char* save = p && !strcmp(p, "save") ? p : fj_next(&s);
+      if (p && p != save && (!fj_num(p, &port) || port == 0 || port > 65535)) { fj_err("dl host <host> [port] [save]"); return; }
+      if (fj_net_busy()) { fj_err("busy"); return; }
+      fj_net_set_host(h, (uint16_t)port);
+      if (save && !strcmp(save, "save") && fj_net_save(0, 0)) { fj_err("cannot write wifi.cfg"); return; }
+    }
+    fj_printf("dl host %s port %u\n", fj_net_host(), (unsigned)fj_net_port());
+    fj_ok();
+  }
+  else fj_err("dl search <term> [page]|get <id> [name]|list|host [<host> [port] [save]]");
+}
+#endif
+
 static void fj_command(char* s) {
   char* cmd = fj_next(&s);
   if (!cmd) return;
   FruitJamControlContext* c = fj_ctx;
+#if FJ_WIFI
+  // While a job of the port runs, only these
+  if (fj_mode == FJ_NET) {
+    char* w = fj_next(&s);
+    const bool word = !strcmp(cmd, "wifi") && w && (!strcmp(w, "leave") || !strcmp(w, "abort") || !strcmp(w, "stats"));
+    if (word) { if (!strcmp(w, "leave")) fj_net_leave(); else if (!strcmp(w, "abort")) fj_net_abort(); else { char st[] = "stats"; fj_cmd_wifi(st); return; } fj_ok(); }
+    else fj_err("busy with the network (wifi abort)");
+    return;
+  }
+#endif
   if (!strcmp(cmd, "help")) fj_cmd_help();
   else if (!strcmp(cmd, "status")) { fj_cmd_status(); fj_ok(); }
+#if FJ_WIFI
+  else if (!strcmp(cmd, "hangclear")) {
+    // The record of a hang stays in the RAM over restarts (not over power-off): cleared before a
+    // check, so an old one does not count
+    extern uint32_t fj_hang_info[16];
+    fj_hang_info[0] = 0;
+    fj_ok();
+  }
+#endif
+#if FJ_WIFI
+  else if (!strcmp(cmd, "bench") && fj_net_busy()) fj_err("busy with the network");
+#endif
   else if (!strcmp(cmd, "bench")) fj_cmd_bench();
   else if (!strcmp(cmd, "hw")) fj_cmd_hw();
   else if (!strcmp(cmd, "audiosteps")) fj_cmd_audiosteps();
@@ -1242,6 +1560,10 @@ static void fj_command(char* s) {
   else if (!strcmp(cmd, "joy")) fj_cmd_joy(s);
   else if (!strcmp(cmd, "ls")) { char* p = fj_next(&s); fj_cmd_ls(p ? p : "/"); }
   else if (!strcmp(cmd, "upload")) fj_cmd_upload(s);
+#if FJ_WIFI
+  else if (!strcmp(cmd, "wifi")) fj_cmd_wifi(s);
+  else if (!strcmp(cmd, "dl")) fj_cmd_dl(s);
+#endif
   else if (!strcmp(cmd, "download")) { char* p = fj_next(&s); if (p) fj_cmd_download(p); else fj_err("download <path>"); }
   else if (!strcmp(cmd, "mkdir")) {
     char* p = fj_next(&s);
@@ -1572,6 +1894,14 @@ void fj_control_init(FruitJamControlContext* ctx) {
 }
 
 bool fj_control_poll() {
+#if FJ_WIFI
+  fj_net_poll();
+  if (fj_mode == FJ_NET && !fj_net_busy()) {
+    fj_net_ended();
+    fj_mode = FJ_LINE;
+    fj_net_report();
+  }
+#endif
 #if FJ_HDMI_AUDIO
   fj_hdmi_trial_poll();
   fj_hdmi_save_poll();
@@ -1593,7 +1923,7 @@ bool fj_control_poll() {
   }
   uint8_t b[64];
   uint32_t n;
-  while (fj_mode == FJ_LINE && (n = fj_usb_read(b, sizeof(b)))) {
+  while (FJ_READS_LINES(fj_mode) && (n = fj_usb_read(b, sizeof(b)))) {
     for (uint32_t i = 0; i < n; ++i) {
       const char ch = b[i];
       if (ch == '\r') continue;
@@ -1601,7 +1931,7 @@ bool fj_control_poll() {
         fj_line[fj_line_n] = 0;
         fj_line_n = 0;
         fj_command(fj_line);
-        if (fj_mode != FJ_LINE) {
+        if (!FJ_READS_LINES(fj_mode)) {
           // Bytes after the command line belong to the upload
           if (fj_mode == FJ_UPLOAD && i + 1 < n) {
             const uint32_t m = n - i - 1 < fj_left ? n - i - 1 : fj_left;
@@ -1618,5 +1948,8 @@ bool fj_control_poll() {
       }
     }
   }
+#if FJ_WIFI
+  if (fj_net_holds()) return true;
+#endif
   return fj_mode != FJ_LINE;
 }

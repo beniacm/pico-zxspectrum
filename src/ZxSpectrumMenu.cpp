@@ -2,6 +2,10 @@
 // Copyright (c) 2026 fruit-bat
 #include <algorithm>
 #include "pico/bootrom.h"
+#ifdef ZX_MENU_WIFI
+#include "FruitJamNet.h"
+#include <strings.h>
+#endif
 #include "ZxSpectrumMenu.h"
 #include "ZxSpectrum.h"
 #include "PicoPen.h"
@@ -107,6 +111,9 @@ void ZxSpectrumMenu::setWizLayout(int32_t margin, int32_t cols1, int32_t cols2, 
 #if ZX_SPECTRUM_NEXT
    _chooseNex.move(0, 0, _wizCols, _chooseNex.wh());
 #endif
+#ifdef ZX_MENU_WIFI
+   _download.move(0, 0, _wizCols, _download.wh());
+#endif
    _reset.move(0, 0, _wizCols, _reset.wh());
    _joystick.move(0, 0, _wizCols, _joystick.wh());
    _mouse.move(0, 0, _wizCols, _mouse.wh());
@@ -147,7 +154,11 @@ ZxSpectrumMenu::ZxSpectrumMenu(
 
   _wiz(_wizLeftMargin, 6, _wizCols, _explorerRows * _explorerRowsPerFile),
   _wizUtils(&_wiz, _explorerRowsPerFile, &_k1, &_k2),
+#ifdef ZX_MENU_WIFI
+  _main(0, 0, _wizCols, 14, _menuRowsPerItem),
+#else
   _main(0, 0, _wizCols, 13, _menuRowsPerItem),
+#endif
   _audioOp("Audio"),
   _tapePlayer(0, 0, _wizCols, 8, _menuRowsPerItem),
 
@@ -205,6 +216,10 @@ ZxSpectrumMenu::ZxSpectrumMenu(
   , _pathNex(&_pathZxSpectrum, "nex"),
   _kN('n'),
   _chooseNex(&_wizUtils, sdCard, &_pathNex, 0, 0, _wizCols, _explorerRows, _explorerRowsPerFile)
+#endif
+#ifdef ZX_MENU_WIFI
+  , _kW('w'),
+  _download(0, 0, _wizCols, _explorerRows * _explorerRowsPerFile)
 #endif
 { 
   _zxSpectrum->tapeFiles(this);
@@ -290,6 +305,40 @@ ZxSpectrumMenu::ZxSpectrumMenu(
   _chooseNex.onToggle = [=](FILINFO *finfo, int32_t i, const char* path) {
     _nexPending = path;
   };
+#endif
+#ifdef ZX_MENU_WIFI
+  _main.addOption(_wifiOp.addQuickKey(&_kW));
+  _wifiOp.onPaint([=](PicoPen *pen){
+    pen->clear();
+    pen->printAtF(0, 0, false,"%-*s[ %-*s]", _wizCol1Width, "Download (WiFi)", _wizCol2Width,
+      fj_net_configured() ? "zxdb-dl" : "no network set up");
+  });
+  _wifiOp.toggle([=]() {
+    _download.opened();
+    _wiz.push(
+      &_download,
+      [=](PicoPen *pen){ pen->printAtF(0, 0, false, "%s", "Download (WiFi) from the zxdb-dl service"); },
+      true);
+  });
+  // Loaded from the main loop as a .nex chosen in the menu is (high in the stack)
+  _download.onLoad([=](const char* path) { _nexPending = path; });
+  // The list of that type is made again (the new file, and the new downloads folder above it)
+  _download.onSaved([=](const char* path) {
+    std::string folder(path);
+    folder.erase(folder.rfind('/'));
+    std::string parent(folder);
+    parent.erase(parent.rfind('/'));
+    PicoExplorer* e = 0;
+    if (strstr(folder.c_str(), "/tapes/")) e = &_chooseTape;
+    else if (strstr(folder.c_str(), "/snapshots/")) e = &_chooseSnap;
+#if ZX_SPECTRUM_NEXT
+    else if (strstr(folder.c_str(), "/nex/")) e = &_chooseNex;
+#endif
+    if (e) {
+      e->folderModified(folder.c_str());
+      e->folderModified(parent.c_str());
+    }
+  });
 #endif
 
   _main.enableQuickKeys();
@@ -939,7 +988,17 @@ bool ZxSpectrumMenu::loadPending() {
   if (_nexPending.empty()) return false;
   std::string path;
   path.swap(_nexPending);
+#ifdef ZX_MENU_WIFI
+  // A tape from the download window: put in the player, then the menu closes as after a snapshot
+  const char* e = fext(path.c_str());
+  const bool tape = !strcasecmp(e, "tap") || !strcasecmp(e, "tzx");
+  if (loadFile(path.c_str()) && tape && _snapLoadedListener) {
+    const char* n = strrchr(path.c_str(), '/');
+    _snapLoadedListener(n ? n + 1 : path.c_str());
+  }
+#else
   loadFile(path.c_str());
+#endif
   return true;
 }
 #endif

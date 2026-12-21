@@ -24,6 +24,9 @@
 #include "ZxSpectrumTape.h"
 #include "ZxNextConfig.h"
 
+#ifdef ZX_MENU_WIFI
+#include "FruitJamDownloadWin.h"
+#endif
 class FatFsSpiInputStream;
 
 class ZxSpectrum;
@@ -163,6 +166,12 @@ private:
   PicoWizExplorer _chooseNex;
   static bool isNex(const char* filename);
 #endif
+#ifdef ZX_MENU_WIFI
+  // "Download (WiFi)": the zxdb-dl service through the ESP32-C6 of the Fruit Jam
+  PicoQuickKeyAscii _kW;
+  PicoOption _wifiOp;
+  FjDownloadWin _download;
+#endif
    
   void ejectTape();
   
@@ -208,6 +217,10 @@ public:
   // keys of the menu (that went past 4K of stack). True if there was one.
   bool loadPending();
   bool nexPending() const { return !_nexPending.empty(); }
+#endif
+#ifdef ZX_MENU_WIFI
+  // From the main loop while the menu shows: follows the jobs of the download window
+  void downloadPoll() { _download.poll(); }
 #endif
   const char* tapeName() { return _tapeName.c_str(); }
   

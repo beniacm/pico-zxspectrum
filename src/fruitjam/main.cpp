@@ -53,6 +53,9 @@
 
 #include "FruitJamUsb.h"
 #include "FruitJamInput.h"
+#if FJ_WIFI
+#include "FruitJamNet.h"
+#endif
 #include "FruitJamControl.h"
 #include "FruitJamAudio.h"
 #include "FruitJamPsram.h"
@@ -374,6 +377,9 @@ void __not_in_flash_func(main_loop)() {
     else if (showMenu) {
       FJ_STAGE(0x106);
       picoWinHidKeyboard.processKeyRepeat();
+#if ZX_MENU_WIFI
+      picoRootWin.downloadPoll();
+#endif
       if (frames != _frames) {
         frames = _frames;
         FJ_STAGE(0x107);
@@ -469,6 +475,12 @@ extern "C" void __attribute__((naked)) isr_systick(void) {
     "mrsne r0, psp\n"
     "b fj_systick_c\n");
 }
+
+#if FJ_WIFI
+// When the main loop started (ms since the start): "wifi stats", for the check that wifi.cfg does
+// not hold up the start
+uint32_t fj_main_loop_ms;
+#endif
 
 static void fj_hang_check_start() {
   // 60 ms (16,200,000 cycles at 270 MHz), the highest priority
@@ -673,6 +685,10 @@ int main() {
 
     // The sound outputs as they were chosen
     fj_control_sound_load();
+#if FJ_WIFI
+    // wifi.cfg: the network is joined later, from the main loop, once the ESP has started
+    fj_net_boot();
+#endif
 
     // Load quick save slot 1 if present
     quickSave.load(&zxSpectrum, 0);
@@ -687,5 +703,8 @@ int main() {
   picoRootWin.removeMessage();
   FJ_STAGE(12);
   fj_hang_check_start();
+#if FJ_WIFI
+  fj_main_loop_ms = to_ms_since_boot(get_absolute_time());
+#endif
   main_loop();
 }

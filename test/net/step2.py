@@ -22,6 +22,8 @@ from server import data  # noqa: E402
 
 srv = sys.argv[1]
 j = Jam(timeout=60)
+# A hang record stays in the RAM until power-off: cleared first, so one from before is not counted here
+j.cmd('hangclear')
 fails = 0
 
 

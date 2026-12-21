@@ -14,6 +14,11 @@
    - a reply with a right start and command byte and then garbage (lengths that add up to more
      than NINA can send, or bytes that come slowly): the read stops within its bounds (4096
      bytes, 250 ms), it is counted, and the job sends the GET again.
+   - the NINA version (GET_FW_VERSION; not known, 3.1.0, 3.4.0): the reads paced (the count
+     standing still 8 ms) only below 3.2.0 or when not known; the ESP reset before a second join
+     only below 3.4.0; the retries in both;
+   - an error byte to the count or state question (3.4.0 sends one now and then): asked again,
+     one try; error bytes that go on still end the try (the GET again).
    test_jobs     (run.sh builds and runs it) */
 #include "FruitJamNet.h"
 #include "FruitJamWifi.h"
@@ -53,7 +58,8 @@ static FIL netfile;
 uint8_t* fj_control_net_buffer(uint32_t* size) { *size = sizeof(netbuf); return netbuf; }
 void* fj_control_net_file(void) { return &netfile; }
 uint32_t fj_control_crc(uint32_t crc, const uint8_t* p, uint32_t n) { return crc32(crc, p, n); }
-void fruitJamAudioResetShared(void) {}
+static int resets;   // of the ESP (and the codec: the same line)
+void fruitJamAudioResetShared(void) { ++resets; }
 
 // ---- One card file in the RAM
 
@@ -108,6 +114,17 @@ static struct {
 } esp;
 
 static uint8_t lastCmd;
+static const char* fakeVersion;   // the answer to GET_FW_VERSION (0: the command fails)
+static struct {
+  uint32_t lastAvail;     // the last count the ESP gave
+  uint64_t changedUs;     // when it last changed
+  uint64_t minSteady;     // the shortest time the count stood still before a GET_DATABUF
+  int joins;              // join commands (SET_PASSPHRASE, SET_NET) the ESP got
+  int errAvailAt;         // the n-th AVAIL_DATA_TCP of the first connection gets the error byte (0: none)
+  int errAvailOn;         // ...and every one after it in that connection
+  int errState;           // the first GET_CLIENT_STATE_TCP of the first connection gets the error byte
+  int avails;
+} fk;
 static uint8_t lastIn[2][256];
 static uint32_t lastInLen[2];
 
@@ -169,10 +186,12 @@ static int fake_answer(uint8_t cmd, uint8_t* out, uint32_t max) {
     case FJ_NINA_AVAIL_DATA_TCP: {
       esp_arrive();
       const uint32_t a = esp.freed ? 0 : esp.buffered;
+      if (a != fk.lastAvail) { fk.lastAvail = a; fk.changedUs = fake_us; }
       const uint8_t w[2] = { (uint8_t)a, (uint8_t)(a >> 8) };
       return put(out, max, w, 2);
     }
     case FJ_NINA_GET_DATABUF_TCP: {
+      if (fake_us - fk.changedUs < fk.minSteady) fk.minSteady = fake_us - fk.changedUs;
       uint32_t want = lastIn[1][0] | (lastIn[1][1] << 8);
       if (esp.freed) want = 0;
       if (want > esp.buffered) want = esp.buffered;
@@ -182,6 +201,11 @@ static int fake_answer(uint8_t cmd, uint8_t* out, uint32_t max) {
       return r;
     }
     case FJ_NINA_STOP_CLIENT_TCP: return put(out, max, &v, 1);
+    case FJ_NINA_GET_FW_VERSION:
+      if (!fakeVersion) return FJ_NINA_EFAIL;
+      return put(out, max, fakeVersion, (uint32_t)strlen(fakeVersion) + 1);
+    case FJ_NINA_SET_PASSPHRASE:
+    case FJ_NINA_SET_NET: ++fk.joins; return put(out, max, &v, 1);
     default: return FJ_NINA_EFAIL;
   }
 }
@@ -233,6 +257,16 @@ static void fake_command(void) {
   r[k++] = 0xe0;
   r[k++] = (uint8_t)(lastCmd | 0x80);
   if (lastCmd == FJ_NINA_START_CLIENT_TCP) wire.databufs = 0;
+  if ((lastCmd == FJ_NINA_AVAIL_DATA_TCP && esp.conns == 1 && fk.errAvailAt &&
+       (++fk.avails == fk.errAvailAt || (fk.errAvailOn && fk.avails > fk.errAvailAt))) ||
+      (lastCmd == FJ_NINA_GET_CLIENT_STATE_TCP && esp.conns == 1 && fk.errState && fk.errState--)) {
+    // NINA 3.4.0 answers this now and then with its error byte (seen on the board)
+    wire.reply[0] = 0xef;
+    wire.reply[1] = 0xee;
+    wire.replyN = 2;
+    wire.replyPos = 0;
+    return;
+  }
   if (lastCmd == FJ_NINA_GET_DATABUF_TCP && esp.conns <= wire.garbageTries && ++wire.databufs == wire.garbageAt) {
     // Garbage after a right start: 200 parameters; of 65535 bytes each (more than NINA can
     // send), or, when slow, of 16 bytes each (3,600 bytes in all, but at 100 us a byte)
@@ -350,6 +384,9 @@ static const FjNetResult* run(int kind, uint32_t n, uint32_t sent, uint32_t lose
   sc.loseAt = loseAt;
   sc.loseTries = loseTries;
   sc.step = step;
+  fk.lastAvail = 0;
+  fk.changedUs = fake_us;
+  fk.minSteady = (uint64_t)-1;
   const char* why = 0;
   if (!fj_net_get("example.test", 80, "/t/x", "/zxspectrum/downloads/x.tap", 0, &why)) {
     printf("cannot start: %s\n", why);
@@ -426,6 +463,69 @@ int main(void) {
     const FjNetResult* r = run(2, N, N, 50000, 1, 2920);
     check(r && r->err == 0 && r->bytes == N - 1436 && r->tries == 1, "close-delimited, a lost segment is not seen");
     if (r && r->err == 0 && r->bytes == N - 1436) printf("ok   close-delimited, a lost segment is not seen (bytes %u)\n", r->bytes);
+  }
+  // ---- The NINA version: the reads paced and the reset before a second join only on old ones
+  {
+    // Not known (the cases above: the ESP did not answer GET_FW_VERSION): as 3.1.0
+    check(fj_net_nina_num() == 0, "the version not known before it is asked");
+    const FjNetResult* r = run(0, N, N, 0, 0, 2920);
+    check(fk.minSteady >= 8000, "version not known: the reads are paced (8 ms steady)");
+    good("version not known, paced", r, N, 1);
+    // 3.1.0, asked by the poll once the ESP has started (no job running)
+    fakeVersion = "3.1.0";
+    for (int i = 0; i < 3000 && !fj_net_nina_num(); ++i) { fj_net_poll(); fake_us += 1000; }
+    check(fj_net_nina_num() == 301, "the poll asks the version at the start: 3.1.0 is 301");
+    printf("%s the poll asked the version: %u\n", fj_net_nina_num() == 301 ? "ok  " : "FAIL", (unsigned)fj_net_nina_num());
+  }
+  for (int v = 0; v < 2; ++v) {
+    char ver[12];
+    fakeVersion = v ? "3.4.0" : "3.1.0";
+    check(fj_net_version(ver, sizeof(ver)) && !strcmp(ver, fakeVersion) && fj_net_nina_num() == (v ? 304u : 301u), "the version read");
+    const char* name = v ? "NINA 3.4.0" : "NINA 3.1.0";
+    char t[160];
+    const FjNetResult* r = run(0, N, N, 0, 0, 2920);
+    snprintf(t, sizeof(t), "%s: reads %s (the count stood still at least %llu us before a read)", name, v ? "at once" : "paced",
+      (unsigned long long)fk.minSteady);
+    check(v ? fk.minSteady < 8000 : fk.minSteady >= 8000, t);
+    printf("%s %s\n", (v ? fk.minSteady < 8000 : fk.minSteady >= 8000) ? "ok  " : "FAIL", t);
+    good(v ? "NINA 3.4.0, no fault" : "NINA 3.1.0, no fault", r, N, 1);
+    // An error byte to the count question once in the middle of the body, and to the state
+    // question once: asked again, one try (every version)
+    fk.errAvailAt = 40;
+    fk.avails = 0;
+    good(v ? "NINA 3.4.0, an error byte to AVAIL: asked again" : "NINA 3.1.0, an error byte to AVAIL: asked again", run(0, N, N, 0, 0, 2920), N, 1);
+    fk.errAvailAt = 0;
+    fk.errState = 1;
+    good(v ? "NINA 3.4.0, an error byte to the state: asked again" : "NINA 3.1.0, an error byte to the state: asked again", run(0, N, N, 0, 0, 2920), N, 1);
+    fk.errState = 0;
+    // Error bytes that go on (the ESP has lost the socket): the try still ends after 2 s, the GET
+    // is sent again
+    {
+      fk.errAvailAt = 40;
+      fk.errAvailOn = 1;
+      fk.avails = 0;
+      const uint64_t t0 = fake_us;
+      const FjNetResult* r = run(0, N, N, 0, 0, 2920);
+      fk.errAvailAt = fk.errAvailOn = 0;
+      good(v ? "NINA 3.4.0, error bytes that go on: the GET again" : "NINA 3.1.0, error bytes that go on: the GET again", r, N, 2);
+      snprintf(t, sizeof(t), "%s: error bytes that go on end the try after %.1f s", name, (double)(fake_us - t0) / 1e6);
+      check(fake_us - t0 < 10000000, t);
+      printf("%s %s\n", fake_us - t0 < 10000000 ? "ok  " : "FAIL", t);
+    }
+    // The retries stay in both
+    good(v ? "NINA 3.4.0, a segment lost in try 1" : "NINA 3.1.0, a segment lost in try 1", run(0, N, N, 165000, 1, 2920), N, 2);
+    bad(v ? "NINA 3.4.0, a segment lost in every try" : "NINA 3.1.0, a segment lost in every try", run(0, N, N, 129000, 3, 2920), "the connection closed too early");
+    // Two joins: the ESP is reset before the second one only below 3.4.0
+    const char* why;
+    const int r0 = resets, j0 = fk.joins;
+    for (int k = 0; k < 2; ++k) {
+      check(fj_net_join("ExampleNet", "example-pass", &why), "a join starts");
+      for (int i = 0; i < 30000 && fj_net_busy(); ++i) { fj_net_poll(); fake_us += 1000; }
+    }
+    snprintf(t, sizeof(t), "%s: two joins, %d resets of the ESP, %d join commands", name, resets - r0, fk.joins - j0);
+    const int ok = resets - r0 == (v ? 0 : 1) && fk.joins - j0 == 2;
+    check(ok, t);
+    printf("%s %s\n", ok ? "ok  " : "FAIL", t);
   }
   printf("test_jobs: %d passed, %d failed\n", passes, fails);
   return fails ? 1 : 0;

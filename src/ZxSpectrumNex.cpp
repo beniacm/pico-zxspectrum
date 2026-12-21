@@ -55,6 +55,7 @@
 #include "ZxSpectrum.h"
 #if ZX_SPECTRUM_NEXT
 #include <string.h>
+#include "hardware/watchdog.h"
 
 static const uint8_t zx_nex_order_first[8] = { 5, 2, 0, 1, 3, 4, 6, 7 };
 
@@ -67,6 +68,10 @@ static bool __attribute__((noinline)) zxNexRead(InputStream* is, uint8_t* p, uin
     const uint32_t k = p ? n : (n < sizeof(skip) ? n : sizeof(skip));
     const int32_t r = is->read(p ? p : skip, k);
     if (r <= 0) return false;
+    // The main loop waits while a .nex loads (1.8 MB: about 0.9 s from the card of the board):
+    // the watchdog (8 s) is fed for each piece read, so a slower card does not restart the
+    // board; a read that never ends still does
+    watchdog_update();
     n -= r;
     if (p) p += r;
   }

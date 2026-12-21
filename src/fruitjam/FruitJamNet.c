@@ -97,6 +97,25 @@ static FjNetJob J;
 static FjHttp fj_http;
 static FjZxdb fj_list;
 
+// The NINA version of the ESP as major * 100 + minor (3.4.0: 304), 0 while not known. Asked once
+// the ESP has started; a version not known is taken as an old one (3.1.0, the first Fruit Jams)
+static uint16_t fj_nina_num;
+static uint8_t fj_nina_asks;
+static uint32_t fj_nina_ask_ms;
+
+static uint16_t fj_net_vnum(const char* v) {
+  // Read by hand: sscanf would bring in 364 bytes of RAM for the C library's locale
+  unsigned a = 0, b = 0;
+  if (*v < '0' || *v > '9') return 0;
+  while (*v >= '0' && *v <= '9' && a < 600) a = a * 10 + (unsigned)(*v++ - '0');
+  if (*v == '.') ++v;
+  while (*v >= '0' && *v <= '9' && b < 100) b = b * 10 + (unsigned)(*v++ - '0');
+  if (b > 99) b = 99;
+  return (uint16_t)(a * 100 + b);
+}
+
+uint32_t fj_net_nina_num(void) { return fj_nina_num; }
+
 static uint32_t fj_ms(void) { return to_ms_since_boot(get_absolute_time()); }
 
 static uint8_t* fj_net_buf(uint32_t* size) {
@@ -369,6 +388,11 @@ void fj_net_boot(void) {
 
 // ---- Jobs
 
+#if FJ_NET_DIAG
+// "wifi joinreset 0|1" of the measuring build: 0 = no reset of the ESP before a second join
+uint32_t fj_net_join_reset = 1;
+#endif
+
 static bool fj_net_join_send(const char* ssid, const char* pass) {
   J.joinSent = 1;
   const FjNinaParam p[2] = { { ssid, (uint16_t)strlen(ssid) }, { pass, (uint16_t)strlen(pass) } };
@@ -376,12 +400,22 @@ static bool fj_net_join_send(const char* ssid, const char* pass) {
   return fj_net_ask(FJ_NINA_SET_NET, p, 1, 0, J_JOIN_REPLY, 8000);
 }
 
+// The reset before a second join: below NINA 3.4.0, and while the version is not known
+static bool fj_net_join_resets(void) { return fj_nina_num < 304; }
+
 bool fj_net_join(const char* ssid, const char* pass, const char** why) {
   if (!ssid || !ssid[0] || strlen(ssid) > 32 || strlen(pass) > 63) { *why = "ssid of 1-32 and password of 0-63 characters"; return false; }
   if (!fj_net_begin(FJ_NET_JOIN, why)) return false;
-  if (J.joinSent) {
+#if FJ_NET_DIAG
+  if (J.joinSent && fj_net_join_reset && fj_net_join_resets()) {
+#else
+  if (J.joinSent && fj_net_join_resets()) {
+#endif
     // After a join that failed (a wrong password) NINA 3.1 takes no other network until it is
     // reset: so the ESP is reset first, and the join is sent from the poll once it is up again.
+    // NINA 3.4.0 stops a running connection attempt itself before a join (nina-fw PR 85):
+    // measured, a wrong password then the right one joins without the reset (and the sound of
+    // the codec, on the same reset line, does not stop for a second).
     // The name and the password wait in the network buffer (no upload or bench while a job runs).
     uint32_t size;
     char* b = (char*)fj_net_buf(&size);
@@ -616,14 +650,20 @@ char fj_net_diag[200];
 #endif
 #if FJ_NET_DIAG
 // "wifi pace <mode> <gap_us> <steady_us>" of the measuring build. mode 0: read what is there at
-// once; mode 1: paced as above. gap_us: no command for that long after a read.
-uint32_t fj_net_pace_mode = 1, fj_net_pace_gap_us = 0, fj_net_pace_steady_us = FJ_NET_STEADY_US;
+// once; mode 1: paced as above; mode 2: by the NINA version, as the release. gap_us: no command
+// for that long after a read.
+uint32_t fj_net_pace_mode = 2, fj_net_pace_gap_us = 0, fj_net_pace_steady_us = FJ_NET_STEADY_US;
 uint32_t fj_net_reads;
+#define fj_net_paced() (fj_net_pace_mode == 1 || (fj_net_pace_mode == 2 && fj_nina_num < 302))
 #else
-#define fj_net_pace_mode 1u
+// Paced below NINA 3.2.0 (and while the version is not known); 3.2.0 and later read at once
+#define fj_net_paced() (fj_nina_num < 302)
 #define fj_net_pace_steady_us FJ_NET_STEADY_US
 #endif
 static uint32_t fj_pace_last_avail, fj_pace_since, fj_busy_since;
+// Error bytes to the count or state question of a GET, asked again ("wifi stats")
+static uint32_t fj_net_asked_again;
+uint32_t fj_net_reasks(void) { return fj_net_asked_again; }
 #if FJ_NET_DIAG
 static uint32_t fj_pace_after;
 #endif
@@ -665,6 +705,8 @@ static void fj_net_retry(int err, const char* why) {
 // came short when every count was read at once. So a read waits until the count of the ESP has
 // stayed the same for FJ_NET_STEADY_US (the sender waits for the window, nothing is coming in):
 // 0 of 90 came short, 2 s for 300 KB. A body that still comes short is sent again (fj_net_retry).
+// NINA 3.2.0 and later take the lock (PR 74): measured on 3.4.0, 0 of 90 short with every count
+// read at once, 0.52 s for 300 KB. So only versions below 3.2.0 (or not known) are paced.
 static void fj_net_recv(void) {
   uint32_t size;
   uint8_t* b = fj_net_buf(&size);
@@ -678,15 +720,20 @@ static void fj_net_recv(void) {
     if (r <= 0) snprintf(fj_net_diag, sizeof(fj_net_diag), "noanswer avail r %d body %lu", r, (unsigned long)fj_http.body);
 #endif
     // A late answer (the ESP is busy with its WiFi for a moment) is read and dropped later, and
-    // the question asked again in the next round: only 2 s of that sends the GET again
-    if (r == FJ_NINA_EBUSY) {
+    // the question asked again in the next round: only 2 s of that sends the GET again.
+    // An error byte for an answer is asked again the same way: NINA 3.4.0 sends one now and then
+    // (measured: about once in 100 GETs of 300 KB, once in 1.3 million commands); the question
+    // reads nothing, so nothing is lost. A socket that is really gone still ends the try: the
+    // ESP answers 0 bytes and the state "closed", or the errors go on and the 2 s run out.
+    if (r == FJ_NINA_EBUSY || r == FJ_NINA_EERR) {
+      if (r == FJ_NINA_EERR) ++fj_net_asked_again;
       if (!fj_busy_since) fj_busy_since = fj_ms() | 1;
-      if (fj_ms() - fj_busy_since < 2000) return;
+      if ((int32_t)(fj_ms() - fj_busy_since) < 2000) return;   // signed: the first time, the mark can be 1 ms ahead
     }
     if (r <= 0) { fj_busy_since = 0; fj_net_retry(-1, "the ESP does not answer"); return; }
     fj_busy_since = 0;
     const int avail = fj_net_u16(o, r);
-    if (avail > 0 && fj_net_pace_mode == 1) {
+    if (avail > 0 && fj_net_paced()) {
       // Wait until the count stays the same (no segment coming in), then read
       const uint32_t now = time_us_32();
       if ((uint32_t)avail != fj_pace_last_avail) {
@@ -704,9 +751,10 @@ static void fj_net_recv(void) {
 #if FJ_NET_DIAG
       if (r <= 0) snprintf(fj_net_diag, sizeof(fj_net_diag), "noanswer state r %d body %lu", r, (unsigned long)fj_http.body);
 #endif
-      if (r == FJ_NINA_EBUSY) {
+      if (r == FJ_NINA_EBUSY || r == FJ_NINA_EERR) {
+        if (r == FJ_NINA_EERR) ++fj_net_asked_again;
         if (!fj_busy_since) fj_busy_since = fj_ms() | 1;
-        if (fj_ms() - fj_busy_since < 2000) return;
+        if ((int32_t)(fj_ms() - fj_busy_since) < 2000) return;   // signed: the first time, the mark can be 1 ms ahead
       }
       if (r <= 0) { fj_busy_since = 0; fj_net_retry(-1, "the ESP does not answer"); return; }
       fj_busy_since = 0;
@@ -789,6 +837,14 @@ static void fj_net_step(void) {
     return;
   }
   if (J.kind == FJ_NET_NONE) {
+    // The NINA version, once the ESP has started: once a second, at most 20 times
+    if (!fj_nina_num && fj_nina_asks < 20 && now - J.bootMs > 1500 && now - fj_nina_ask_ms >= 1000 && fj_nina_ready()) {
+      fj_nina_ask_ms = now;
+      ++fj_nina_asks;
+      char v[12];
+      fj_net_version(v, sizeof(v));   // sets fj_nina_num
+      return;
+    }
     // The join from wifi.cfg, once the ESP has started (it was reset with the codec at the start)
     if (J.autoJoin && now - J.bootMs > 1500) {
       if (now - J.bootMs > 20000) J.autoJoin = 0;
@@ -961,6 +1017,8 @@ bool fj_net_version(char* out, uint32_t max) {
   uint32_t k = 0;
   while (k < l && k + 1 < max && p[k] >= 32 && p[k] < 127) { out[k] = (char)p[k]; ++k; }
   out[k] = 0;
+  const uint16_t n = fj_net_vnum(out);
+  if (n) fj_nina_num = n;
   return true;
 }
 

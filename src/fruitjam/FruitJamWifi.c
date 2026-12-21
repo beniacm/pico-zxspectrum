@@ -118,10 +118,27 @@ static int fj_nina_fail(int e) {
   return e;
 }
 
+#ifndef FJ_NET_DIAG
+#define FJ_NET_DIAG 0
+#endif
+#if FJ_NET_DIAG
+// The measuring build: the last 8 errors (command byte, error code), for "wifi stats"
+uint8_t fj_nina_errlog[16];
+uint32_t fj_nina_errlog_n;
+static int fj_nina_errnote(uint8_t cmd, int e) {
+  fj_nina_errlog[(fj_nina_errlog_n % 8) * 2] = cmd;
+  fj_nina_errlog[(fj_nina_errlog_n % 8) * 2 + 1] = (uint8_t)-e;
+  ++fj_nina_errlog_n;
+  return e;
+}
+#else
+#define fj_nina_errnote(cmd, e) (e)
+#endif
+
 int fj_nina_send(uint8_t cmd, const FjNinaParam* in, int nin, uint32_t flags, uint32_t waitUs) {
   fj_nina_init();
   ++fj_nina_cmds;
-  if (!fj_nina_select(waitUs)) return fj_nina_fail(FJ_NINA_EBUSY);
+  if (!fj_nina_select(waitUs)) return fj_nina_fail(fj_nina_errnote(cmd, FJ_NINA_EBUSY));
   uint8_t h[3] = { FJ_NINA_START, (uint8_t)(cmd & ~FJ_NINA_REPLY), (uint8_t)nin };
   spi_write_blocking(FJ_WIFI_SPI, h, 3);
   uint32_t len = 3;
@@ -226,10 +243,10 @@ static int fj_nina_reply(uint8_t cmd, uint8_t* out, uint32_t max, uint32_t flags
 
 int fj_nina_recv(uint8_t cmd, uint8_t* out, uint32_t max, uint32_t flags, uint32_t waitUs) {
   fj_nina_init();
-  if (!fj_nina_select(waitUs)) return fj_nina_fail(FJ_NINA_EBUSY);
+  if (!fj_nina_select(waitUs)) return fj_nina_fail(fj_nina_errnote(cmd, FJ_NINA_EBUSY));
   const int r = fj_nina_reply(cmd, out, max, flags);
   fj_nina_deselect();
-  return r < 0 ? fj_nina_fail(r) : r;
+  return r < 0 ? fj_nina_fail(fj_nina_errnote(cmd, r)) : r;
 }
 
 int fj_nina_cmd(uint8_t cmd, const FjNinaParam* in, int nin, uint8_t* out, uint32_t max, uint32_t flags, uint32_t waitUs) {

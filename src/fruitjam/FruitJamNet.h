@@ -87,6 +87,10 @@ bool fj_net_configured(void);
 
 // Quick questions to the ESP (false when a job is waiting for it, or no answer)
 bool fj_net_version(char* out, uint32_t max);
+// The NINA version as major * 100 + minor (304 for 3.4.0), 0 while not known (taken as old)
+uint32_t fj_net_nina_num(void);
+// Error replies of the ESP to the count or state question of a GET that were asked again
+uint32_t fj_net_reasks(void);
 bool fj_net_mac(uint8_t mac[6]);
 // state (FJ_WL_*), ssid (out, may be 0), ip, rssi
 bool fj_net_status(uint8_t* state, char* ssid, uint32_t ssidMax, uint32_t* ip, int32_t* rssi);

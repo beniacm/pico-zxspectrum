@@ -1375,14 +1375,33 @@ static void __attribute__((noinline)) fj_cmd_wifi(char* s) {
     uint32_t misframed, longestUs;
     fj_nina_reply_stats(&misframed, &longestUs, r && !strcmp(r, "reset"));
     fj_printf("wifi misframed_replies %lu longest_reply_us %lu\n", (unsigned long)misframed, (unsigned long)longestUs);
+    // What the NINA version chose: paced reads below 3.2.0, the ESP reset before a second join below 3.4.0
+    const uint32_t nn = fj_net_nina_num();
+    fj_printf("wifi nina_num %lu paced_reads %u reset_before_join %u asked_again %lu\n", (unsigned long)nn, nn < 302 ? 1u : 0u,
+      nn < 304 ? 1u : 0u, (unsigned long)fj_net_reasks());
 #if FJ_NET_DIAG
     extern char fj_net_diag[];
     if (fj_net_diag[0]) fj_printf("diag %s\n", fj_net_diag);
+    extern uint8_t fj_nina_errlog[16];
+    extern uint32_t fj_nina_errlog_n;
+    if (fj_nina_errlog_n) {
+      fj_printf("diag errlog %lu:", (unsigned long)fj_nina_errlog_n);
+      for (uint32_t i = 0; i < 8 && i < fj_nina_errlog_n; ++i) fj_printf(" %02x/-%u", fj_nina_errlog[i * 2], fj_nina_errlog[i * 2 + 1]);
+      fj_printf("\n");
+    }
     if (r && !strcmp(r, "reset")) fj_net_diag[0] = 0;
 #endif
     fj_ok();
   }
 #if FJ_NET_DIAG
+  else if (!strcmp(w, "joinreset")) {
+    // wifi joinreset [0|1] (diagnostic builds): 0 = a second join without the reset of the ESP
+    extern uint32_t fj_net_join_reset;
+    uint32_t a;
+    if (fj_num(fj_next(&s), &a)) fj_net_join_reset = a ? 1 : 0;
+    fj_printf("joinreset %lu\n", (unsigned long)fj_net_join_reset);
+    fj_ok();
+  }
   else if (!strcmp(w, "pace")) {
     // wifi pace <mode> <gap_us> <steady_us> (diagnostic builds)
     extern uint32_t fj_net_pace_mode, fj_net_pace_gap_us, fj_net_pace_steady_us, fj_net_reads;

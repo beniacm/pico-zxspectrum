@@ -434,11 +434,21 @@ extern "C" void __attribute__((used)) fj_hardfault_c(uint32_t* frame) {
 // A check on core 0 that the main loop still runs: if it has not gone round for 3 seconds,
 // the place where core 0 is (and the interrupt it is in) goes to the registers of the watchdog,
 // for the status command after the restart.
+#if ZX_SPECTRUM_NEXT
+// At 336 MHz a tick of 60 ms (20,160,000 cycles) does not fit the 24 bits of the SysTick
+// (16,777,215 cycles, 49.9 ms): it was cut to 10 ms, so the check fired after 0.5 s (a load of
+// a 1.7 MB .nex, about 0.9 s, was noted as a hang). 30 ms ticks, 100 of them: 3 s.
+#define FJ_HANG_TICK_MS 30
+#define FJ_HANG_TICKS 100
+#else
+#define FJ_HANG_TICK_MS 60
+#define FJ_HANG_TICKS 50
+#endif
 static uint32_t fj_hang_last, fj_hang_ticks;
 uint32_t __uninitialized_ram(fj_hang_info)[16];
 
 extern "C" void __attribute__((used)) fj_systick_c(uint32_t* frame) {
-  // The lowest stack of core 0 seen here (every 60 ms), kept over a restart for "status"
+  // The lowest stack of core 0 seen here (every tick), kept over a restart for "status"
   if ((uint32_t)frame < fj_low_sp) fj_low_sp = (uint32_t)frame;
   const uint32_t c = fj_loop_count;
   if (c != fj_hang_last) {
@@ -446,7 +456,7 @@ extern "C" void __attribute__((used)) fj_systick_c(uint32_t* frame) {
     fj_hang_ticks = 0;
     return;
   }
-  if (++fj_hang_ticks == 50) {
+  if (++fj_hang_ticks == FJ_HANG_TICKS) {
     watchdog_hw->scratch[1] = 0xdd000000u | (frame[7] & 0x1ff);
     watchdog_hw->scratch[2] = frame[6];
     watchdog_hw->scratch[3] = frame[5];
@@ -483,9 +493,9 @@ uint32_t fj_main_loop_ms;
 #endif
 
 static void fj_hang_check_start() {
-  // 60 ms (16,200,000 cycles at 270 MHz), the highest priority
+  // FJ_HANG_TICK_MS (60 ms: 16,200,000 cycles at 270 MHz), the highest priority
   systick_hw->csr = 0;
-  systick_hw->rvr = clock_get_hz(clk_sys) / 1000 * 60 - 1;
+  systick_hw->rvr = clock_get_hz(clk_sys) / 1000 * FJ_HANG_TICK_MS - 1;
   systick_hw->cvr = 0;
   scb_hw->shpr[2] = scb_hw->shpr[2] & 0x00ffffffu;
   systick_hw->csr = 7;

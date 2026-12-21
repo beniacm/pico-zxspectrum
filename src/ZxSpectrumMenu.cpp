@@ -125,8 +125,19 @@ void ZxSpectrumMenu::setWizLayout(int32_t margin, int32_t cols1, int32_t cols2, 
 
 #if ZX_SPECTRUM_NEXT
 // The setting "Pad B" of the board's pad (the Fruit Jam: FruitJamInput.cpp); none here
-bool __attribute__((weak)) zx_pad_b_up_get() { return false; }
-void __attribute__((weak)) zx_pad_b_up_set(bool) {}
+// 0 fire, 1 up, 2 up and the pad's own up left out ("Up, stick up off")
+uint8_t __attribute__((weak)) zx_pad_b_get() { return 0; }
+void __attribute__((weak)) zx_pad_b_set(uint8_t) {}
+// The setting in the settings file (padB, padBOnly) and back
+static uint8_t zx_pad_b_of(const ZxSpectrumSettingValues& s) {
+  if (s.padB != 1) return 0;
+  return s.padBOnly[0] == ZX_SPECTRUM_PAD_B_ONLY_1 && s.padBOnly[1] == ZX_SPECTRUM_PAD_B_ONLY_2 ? 2 : 1;
+}
+static void zx_pad_b_to(ZxSpectrumSettingValues& s, uint8_t mode) {
+  s.padB = mode ? 1 : 0;
+  s.padBOnly[0] = mode == 2 ? ZX_SPECTRUM_PAD_B_ONLY_1 : 0;
+  s.padBOnly[1] = mode == 2 ? ZX_SPECTRUM_PAD_B_ONLY_2 : 0;
+}
 #endif
 
 ZxSpectrumMenu::ZxSpectrumMenu(
@@ -682,17 +693,20 @@ ZxSpectrumMenu::ZxSpectrumMenu(
 #endif
   _joystick.enableQuickKeys();
 #if ZX_SPECTRUM_NEXT
-  // "Pad B": the pad's B button is fire (as before) or up, for games that jump with up. Only for
-  // the game: in the menu B stays as it was. Saved in the settings file at once.
+  // "Pad B": the pad's B button is fire (as before) or up, for games that jump with up, or up with
+  // the pad's own up left out. Only for the game: in the menu the pad is as it was. Choosing it
+  // goes to the next of the three; saved in the settings file at once.
   _padBOp.onPaint([=](PicoPen *pen){
     pen->clear();
-    pen->printAtF(0, 0, false, "%-*s[ %-*s]", _wizCol1Width, "Pad B", _wizCol2Width, zx_pad_b_up_get() ? "Up" : "Fire");
+    static const char* const names[3] = { "Fire", "Up", "Up, stick up off" };
+    const uint8_t m = zx_pad_b_get();
+    pen->printAtF(0, 0, false, "%-*s[ %-*s]", _wizCol1Width, "Pad B", _wizCol2Width, names[m < 3 ? m : 0]);
   });
   _padBOp.toggle([=]() {
-    zx_pad_b_up_set(!zx_pad_b_up_get());
+    zx_pad_b_set((uint8_t)((zx_pad_b_get() + 1) % 3));
     ZxSpectrumSettingValues settings;
     _zxSpectrumSettings->load(&settings);
-    settings.padB = zx_pad_b_up_get() ? 1 : 0;
+    zx_pad_b_to(settings, zx_pad_b_get());
     _zxSpectrumSettings->save(&settings);
   });
 #endif
@@ -1206,7 +1220,7 @@ void ZxSpectrumMenu::saveSettings() {
   settings.videoDriverDefault = _videoDriverIndex;
   settings.tapeTraps = _zxSpectrum->tapeTraps() ? 1 : 0;
 #if ZX_SPECTRUM_NEXT
-  settings.padB = zx_pad_b_up_get() ? 1 : 0;
+  zx_pad_b_to(settings, zx_pad_b_get());
 #endif
   settings.audioDriverDefault[_videoDriverIndex] = 
     zx_spectrum_audio_driver_index(_zxSpectrum->getAudioDriver());
@@ -1232,7 +1246,7 @@ void ZxSpectrumMenu::loadSettings() {
   _videoDriverIndex = settings.videoDriverDefault;
   _zxSpectrum->tapeTraps(settings.tapeTraps != 0);
 #if ZX_SPECTRUM_NEXT
-  zx_pad_b_up_set(settings.padB == 1);
+  zx_pad_b_set(zx_pad_b_of(settings));
 #endif
   _zxSpectrum->setAudioDriver(&_zx_spectrum_audio_drivers[settings.audioDriverDefault[_videoDriverIndex]]);
 }

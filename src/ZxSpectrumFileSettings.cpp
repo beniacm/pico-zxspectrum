@@ -12,6 +12,11 @@ ZxSpectrumFileSettings::ZxSpectrumFileSettings(SdCardFatFsSpi* sdCard, const cha
     _path.push(file);
 }
 
+#if ZX_SPECTRUM_NEXT
+// next7 saves and reads 16 bytes: padBOnly lives in what was padding there
+static_assert(sizeof(ZxSpectrumSettingValues) == 16, "the settings file of next7 is 16 bytes");
+#endif
+
 bool ZxSpectrumFileSettings::onSave(ZxSpectrumSettingValues *values) {
   std::string name;
   _path.appendTo(name);

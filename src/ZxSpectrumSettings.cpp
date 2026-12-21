@@ -63,6 +63,10 @@ void ZxSpectrumSettings::sanitise(ZxSpectrumSettingValues *values) {
 #if ZX_SPECTRUM_NEXT
     // The pad's B: fire unless it is up
     if (values->padB > 1) values->padB = 0;
+    if (values->padB != 1 || values->padBOnly[0] != ZX_SPECTRUM_PAD_B_ONLY_1 || values->padBOnly[1] != ZX_SPECTRUM_PAD_B_ONLY_2) {
+      values->padBOnly[0] = 0;
+      values->padBOnly[1] = 0;
+    }
 #endif
 
     // Audio output
@@ -115,6 +119,8 @@ void ZxSpectrumSettings::defaults(ZxSpectrumSettingValues *values) {
   values->tapeTraps = 1;
 #if ZX_SPECTRUM_NEXT
   values->padB = 0;
+  values->padBOnly[0] = 0;
+  values->padBOnly[1] = 0;
 #endif
   for(uint32_t i = 0; i < (uint32_t)ZX_SPECTRUM_VIDEO_DRIVER_COUNT; ++i) {
     zx_spectrum_video_driver_t* videoDriver = getZxSpectrumVideoDriver((zx_spectrum_video_driver_enum_t)i);

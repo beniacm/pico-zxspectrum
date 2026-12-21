@@ -1220,7 +1220,7 @@ static void fj_cmd_help() {
 #endif
 #if ZX_SPECTRUM_NEXT
     "load <file.nex> | pause | run | frames <n> | nexstate | nexmem [pages|test [n]|dma|cpu|reset] | dcache [limit <n>]\n"
-    "esx [log|reset] | padb [fire|up]\n"
+    "esx [log|reset] | padb [fire|up|only]\n"
 #endif
     );
   fj_ok();
@@ -1627,12 +1627,14 @@ static void fj_command(char* s) {
   else if (!strcmp(cmd, "dcache")) fj_cmd_dcache(s);
   else if (!strcmp(cmd, "esx")) fj_cmd_esx(s);
   else if (!strcmp(cmd, "padb")) {
-    // The setting "Pad B" for this run (the menu item saves it): padb [fire|up]
+    // The setting "Pad B" for this run (the menu item saves it): padb [fire|up|only]
     char* w = fj_next(&s);
-    if (w && !strcmp(w, "up")) fj_input_pad_b_up(true);
-    else if (w && !strcmp(w, "fire")) fj_input_pad_b_up(false);
-    else if (w) { fj_err("padb [fire|up]"); return; }
-    fj_printf("padb %s\n", fj_input_pad_b_up() ? "up" : "fire");
+    if (w && !strcmp(w, "up")) fj_input_pad_b(FJ_PAD_B_UP);
+    else if (w && !strcmp(w, "only")) fj_input_pad_b(FJ_PAD_B_ONLY);
+    else if (w && !strcmp(w, "fire")) fj_input_pad_b(FJ_PAD_B_FIRE);
+    else if (w) { fj_err("padb [fire|up|only]"); return; }
+    static const char* const names[3] = { "fire", "up", "only" };
+    fj_printf("padb %s\n", names[fj_input_pad_b()]);
     fj_ok();
   }
 #endif

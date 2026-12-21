@@ -117,6 +117,13 @@ static void fj_keys_apply() {
 static hid_keyboard_report_t fj_kbd_real;
 static hid_keyboard_report_t fj_kbd_sim;
 static hid_keyboard_report_t fj_kbd_prev;
+#if ZX_SPECTRUM_NEXT
+// The pad's L and R as Page Up and Page Down while the menu is shown (fj_input_pad_keys)
+static hid_keyboard_report_t fj_kbd_pad;
+#define FJ_KBD_SOURCES 3
+#else
+#define FJ_KBD_SOURCES 2
+#endif
 
 #if FJ_HDMI_AUDIO
 static volatile uint32_t fj_key_presses;
@@ -128,8 +135,12 @@ static void fj_kbd_update() {
   memset(&r, 0, sizeof(r));
   r.modifier = fj_kbd_real.modifier | fj_kbd_sim.modifier;
   uint32_t n = 0;
-  const hid_keyboard_report_t* src[2] = { &fj_kbd_real, &fj_kbd_sim };
-  for (uint32_t s = 0; s < 2; ++s) {
+#if ZX_SPECTRUM_NEXT
+  const hid_keyboard_report_t* src[FJ_KBD_SOURCES] = { &fj_kbd_real, &fj_kbd_sim, &fj_kbd_pad };
+#else
+  const hid_keyboard_report_t* src[FJ_KBD_SOURCES] = { &fj_kbd_real, &fj_kbd_sim };
+#endif
+  for (uint32_t s = 0; s < FJ_KBD_SOURCES; ++s) {
     for (uint32_t i = 0; i < 6; ++i) {
       const uint8_t k = src[s]->keycode[i];
       if (!k) continue;
@@ -345,19 +356,24 @@ uint8_t FruitJamJoystick::joy(uint32_t pad) {
 }
 
 #if ZX_SPECTRUM_NEXT
-static bool fj_pad_b_as_up;   // The setting "Pad B"
-void fj_input_pad_b_up(bool up) { fj_pad_b_as_up = up; }
-bool fj_input_pad_b_up() { return fj_pad_b_as_up; }
+static uint8_t fj_pad_b_mode;   // The setting "Pad B", FJ_PAD_B_...
+void fj_input_pad_b(uint8_t mode) { fj_pad_b_mode = mode <= FJ_PAD_B_ONLY ? mode : FJ_PAD_B_FIRE; }
+uint8_t fj_input_pad_b() { return fj_pad_b_mode; }
 // The hooks of ZxSpectrumMenu (the menu item and the settings file)
-bool zx_pad_b_up_get() { return fj_pad_b_as_up; }
-void zx_pad_b_up_set(bool up) { fj_pad_b_as_up = up; }
+uint8_t zx_pad_b_get() { return fj_pad_b_mode; }
+void zx_pad_b_set(uint8_t mode) { fj_input_pad_b(mode); }
+
+// The bits of one DragonRise state for the game, with the setting
+static inline uint8_t fj_pad_game(const fj_pad_state_t& s) {
+  return fj_pad_b_mode == FJ_PAD_B_ONLY ? fj_pad_b_only(s.joy, s.ab) : fj_pad_b_up(s.joy, s.ab);
+}
 
 uint8_t FruitJamJoystick::joyGame(uint32_t pad) {
-  if (!fj_pad_b_as_up) return joy(pad);
+  if (fj_pad_b_mode == FJ_PAD_B_FIRE) return joy(pad);
   uint8_t j = 0;
   if (pad < FJ_PADS) {
-    if (fj_pads[pad].dev && tuh_mounted(fj_pads[pad].dev)) j |= fj_pad_b_up(fj_pads[pad].s.joy, fj_pads[pad].s.ab);
-    j |= fj_pad_b_up(fj_sim_report[pad].joy, fj_sim_report[pad].ab);
+    if (fj_pads[pad].dev && tuh_mounted(fj_pads[pad].dev)) j |= fj_pad_game(fj_pads[pad].s);
+    j |= fj_pad_game(fj_sim_report[pad]);
     j |= fj_sim_joy[pad];
   }
   // Other pads through the generic code: as joy (their buttons have no fixed B)
@@ -461,4 +477,15 @@ void fj_input_pad_keys(uint8_t extra, bool menu) {
     if (extra & FJ_PAD_L) fj_zx_pad[7] &= ~0x01;
   }
   fj_keys_apply();
+#if ZX_SPECTRUM_NEXT
+  // In the menu L and R are the keyboard's Page Up and Page Down (the file lists page with them,
+  // with the key repeat of the keyboard); in a game they are not keys of the keyboard
+  memset(&fj_kbd_pad, 0, sizeof(fj_kbd_pad));
+  if (menu) {
+    uint32_t n = 0;
+    if (extra & FJ_PAD_L) fj_kbd_pad.keycode[n++] = 0x4B;   // HID Page Up
+    if (extra & FJ_PAD_R) fj_kbd_pad.keycode[n++] = 0x4E;   // HID Page Down
+  }
+  fj_kbd_update();
+#endif
 }

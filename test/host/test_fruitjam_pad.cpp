@@ -195,6 +195,64 @@ void test_pad_b_up(void) {
   TEST_ASSERT_EQUAL_HEX8((uint8_t)~0x02, fj_joy_sinclair(b_up(r), false));
 }
 
+// The setting "Pad B: Up, stick up off": B is the only up; the menu (the bits as decoded) unchanged
+static uint8_t b_only(const uint8_t r[8]) {
+  const fj_pad_state_t s = decode(r);
+  return fj_pad_b_only(s.joy, s.ab);
+}
+
+void test_pad_b_only(void) {
+  uint8_t r[8];
+  // The stick up alone: nothing for the game, up for the menu
+  rest(r);
+  r[1] = 0x00;
+  TEST_ASSERT_EQUAL_HEX8(0, b_only(r));
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_UP, decode(r).joy);
+  // The stick up-right: right (the menu: up and right)
+  r[0] = 0xff;
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_RIGHT, b_only(r));
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_UP | FJ_JOY_RIGHT, decode(r).joy);
+  // The hat up and up-left: nothing and left
+  rest(r);
+  r[5] = 0x00;
+  TEST_ASSERT_EQUAL_HEX8(0, b_only(r));
+  r[5] = 0x07;
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_LEFT, b_only(r));
+  // B: up
+  rest(r);
+  r[5] = 0x4f;
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_UP, b_only(r));
+  // B and the stick up-right: up and right
+  r[0] = 0xff;
+  r[1] = 0x00;
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_UP | FJ_JOY_RIGHT, b_only(r));
+  // B and down: up
+  rest(r);
+  r[5] = 0x4f;
+  r[1] = 0xff;
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_UP, b_only(r));
+  // Down, left, right alone: kept
+  rest(r);
+  r[1] = 0xff;
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_DOWN, b_only(r));
+  rest(r);
+  r[5] = 0x05;  // the hat down-left
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_DOWN | FJ_JOY_LEFT, b_only(r));
+  // A: fire; A with the stick up: fire only
+  rest(r);
+  r[5] = 0x2f;
+  r[1] = 0x00;
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_FIRE, b_only(r));
+  // The Sinclair ports: the stick up gives nothing, B gives up
+  rest(r);
+  r[1] = 0x00;
+  TEST_ASSERT_EQUAL_HEX8(0xff, fj_joy_sinclair(b_only(r), true));
+  TEST_ASSERT_EQUAL_HEX8(0xff, fj_joy_sinclair(b_only(r), false));
+  rest(r);
+  r[5] = 0x4f;
+  TEST_ASSERT_EQUAL_HEX8((uint8_t)~0x08, fj_joy_sinclair(b_only(r), true));
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_rest);
@@ -206,5 +264,6 @@ int main(void) {
   RUN_TEST(test_is_dragonrise);
   RUN_TEST(test_sinclair);
   RUN_TEST(test_pad_b_up);
+  RUN_TEST(test_pad_b_only);
   return UNITY_END();
 }

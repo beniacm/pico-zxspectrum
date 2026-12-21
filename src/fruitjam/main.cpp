@@ -188,10 +188,20 @@ static void __not_in_flash_func(process_joystick)() {
   const uint8_t joy = joystick.joy(0);
   const uint8_t extra = joystick.extra();
   const uint8_t pressed = extra & ~fj_last_extra;
+#if ZX_SPECTRUM_NEXT
+  // Also when the menu opens or closes: L and R are Page Up and Down only while it is shown
+  static bool fj_last_menu;
+  if (extra != fj_last_extra || showMenu != fj_last_menu) {
+    fj_last_extra = extra;
+    fj_last_menu = showMenu;
+    fj_input_pad_keys(extra, showMenu);
+  }
+#else
   if (extra != fj_last_extra) {
     fj_last_extra = extra;
     fj_input_pad_keys(extra, showMenu);
   }
+#endif
   int r;
   if (showMenu) {
     // A fire button chooses, as right does

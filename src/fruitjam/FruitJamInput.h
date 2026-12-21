@@ -46,9 +46,13 @@ public:
 };
 
 #if ZX_SPECTRUM_NEXT
-// The setting "Pad B": true for up, false for fire (as before, the default)
-void fj_input_pad_b_up(bool up);
-bool fj_input_pad_b_up();
+// The setting "Pad B": FJ_PAD_B_FIRE (as before, the default), FJ_PAD_B_UP, FJ_PAD_B_ONLY (up, and
+// the pad's own up left out in the game)
+#define FJ_PAD_B_FIRE 0
+#define FJ_PAD_B_UP   1
+#define FJ_PAD_B_ONLY 2
+void fj_input_pad_b(uint8_t mode);
+uint8_t fj_input_pad_b();
 #endif
 
 // The second keyboard of the Spectrum: keys of the control port and of the pad

@@ -100,6 +100,14 @@ static inline uint8_t fj_pad_b_up(uint8_t joy, uint8_t ab) {
   if (!(ab & FJ_PAD_A)) joy &= (uint8_t)~FJ_JOY_FIRE;
   return (uint8_t)((joy | FJ_JOY_UP) & ~FJ_JOY_DOWN);
 }
+
+// The setting "Pad B: Up, stick up off": as fj_pad_b_up, and the up of the pad's own stick, D-pad
+// and hat is left out, so B is the only up (a thumb on the D-pad often gives up-left or up-right
+// for a second or more, which a game that jumps with up takes as a jump). Down, left and right
+// are kept. Not in the menu either: there the stick's up moves the cursor as before.
+static inline uint8_t fj_pad_b_only(uint8_t joy, uint8_t ab) {
+  return fj_pad_b_up((uint8_t)(joy & ~FJ_JOY_UP), ab);
+}
 #endif
 
 // The Sinclair joystick port (the keys 1 to 5 or 6 to 0, as they read: 0 is pressed) for these bits.

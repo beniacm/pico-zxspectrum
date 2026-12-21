@@ -141,9 +141,9 @@ switches it and saves it at once in `/zxspectrum/.config`. On the control port,
 - It is for the DragonRise pad only. Other pads go through the generic HID code, where the
   order of the buttons depends on the pad, so there is no fixed "B"; they are not changed.
 - Which button is B: bit 6 of byte 5 of the pad's report. That is the bottom one of the four
-  face buttons, if they are read as X, A, B, Y from the top, clockwise. **Which letter is
-  printed on that button on a given pad was not checked.** If the button marked B on your pad
-  does not jump, the setting acts on another button than the one marked B.
+  face buttons, if they are read as X, A, B, Y from the top, clockwise. On the one pad tried by
+  hand that button jumped as wanted. Pads of this kind differ in their printing: if the button
+  marked B on your pad does not jump, the setting acts on another button than the one marked B.
 - The settings file is now 16 bytes (12 before). A file of 12 bytes, from an earlier image,
   reads as Fire. next-jam-6 reads the new file and leaves the new byte alone. The plain Fruit Jam
   image saves 12 bytes, so the setting is lost when the plain image saves its settings.
@@ -581,7 +581,9 @@ frame.
   - No hang record after any part. Free RAM 6,440 bytes at the start (next-jam-6: 6,464).
 - **PC**: `test_pad_b_up` in `test/host/test_fruitjam_pad.cpp`: B alone, A, A and B, B with
   right, left, down and down-right, X and Y, nothing pressed, and the Sinclair ports.
-- **Not tested**: the setting with a real pad in the hand (see [Not tested](#not-tested)).
+- **By hand**, after the tests above: one DragonRise pad, a game that jumps with up, the
+  setting at Up: the button jumps. The single cases above (B with a direction, the Sinclair
+  modes) were shown with sent reports only.
 
 ### Painted scenery and the esxDOS calls (next-jam-6)
 
@@ -822,9 +824,9 @@ On one network with one access point, on 21 December, with the next-jam-3 releas
 
 ## Not tested
 
-- **The setting "Pad B" with a real pad in the hand.** It was tested with pad reports sent
-  through the control port, not with a pad. Which letter is printed on the button that the
-  image takes as B (bit 6 of byte 5 of the report) was not checked on any pad.
+- **The setting "Pad B" on other DragonRise pads.** It was tested with pad reports sent
+  through the control port and by hand on one pad. Which letter is printed on the button that
+  the image takes as B (bit 6 of byte 5 of the report) can differ from pad to pad.
 - **La Abadia del Crimen** with Painted scenery: nxc has a pack for it, but its original game was
   not at hand, so there is no build.
 - **The painted `.nex` files and their packs on a real Next.** The path they hold is the one

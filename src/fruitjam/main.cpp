@@ -270,6 +270,14 @@ static volatile uint32_t fj_loop_count;
 // FruitJamFsGuard.c: a long piece of work in the main loop that goes on (the lists of the menu made
 // again) counts as a turn of the loop for the hang note
 extern "C" void fj_main_progress(void) { fj_loop_count = fj_loop_count + 1; }
+// The longest turn of the main loop since the last reset, and the frame of the Z80 after it (for
+// the control port "esx": a long esxDOS call holds the loop that long)
+static uint32_t fj_loop_prev_us, fj_loop_max_us, fj_loop_max_frame;
+void fj_loop_max(uint32_t* us, uint32_t* frame, bool reset) {
+  *us = fj_loop_max_us;
+  *frame = fj_loop_max_frame;
+  if (reset) fj_loop_prev_us = fj_loop_max_us = fj_loop_max_frame = 0;
+}
 #endif
 
 void __not_in_flash_func(main_loop)() {
@@ -293,6 +301,13 @@ void __not_in_flash_func(main_loop)() {
     fj_loop_count = fj_loop_count + 1;
     // The USB host task about as often as when the emulator runs, also when it does not
     const uint32_t now = time_us_32();
+#if ZX_SPECTRUM_NEXT
+    if (fj_loop_prev_us && now - fj_loop_prev_us > fj_loop_max_us) {
+      fj_loop_max_us = now - fj_loop_prev_us;
+      fj_loop_max_frame = zxSpectrum.frames();
+    }
+    fj_loop_prev_us = now;
+#endif
     FJ_PROF_START(p0);
     if (now - lastUsbHostTask >= 1000) {
       lastUsbHostTask = now;

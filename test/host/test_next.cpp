@@ -7,6 +7,7 @@
 #include "unity.h"
 #include <string.h>
 #include <vector>
+#include <string>
 #define private public
 #include "ZxSpectrum.h"
 #undef private
@@ -271,6 +272,156 @@ static void test_nex_load(void) {
   f[0] = 'X';
   MemInputStream is2(f.data(), f.size());
   TEST_ASSERT_FALSE(zx.loadNex(&is2));
+}
+
+// ---------------------------------------------------------------- esxDOS calls (RST 8)
+// The files of the calls, in memory: one file "C:/nxc/g/g.nxb" of 600 bytes (byte i is i & 0xFF)
+struct MemFiles : ZxNextFiles {
+  std::string lastName;
+  uint8_t lastMode = 0;
+  bool isOpen = false;
+  uint32_t pos = 0, calls = 0;
+  static const uint32_t size = 600;
+  int32_t nexHandle(uint32_t) override { return -1; }
+  int32_t open(const char* name, uint8_t mode) override {
+    ++calls; lastName = name; lastMode = mode;
+    if (lastName != "C:/nxc/g/g.nxb") return -ZX_NEXT_FILE_ENOENT;
+    isOpen = true; pos = 0;
+    return 3;
+  }
+  int32_t read(uint8_t h, uint8_t* buf, uint32_t n) override {
+    ++calls;
+    if (h != 3 || !isOpen) return -ZX_NEXT_FILE_EBADF;
+    uint32_t k = 0;
+    for (; k < n && pos < size; ++k) buf[k] = (uint8_t)pos++;
+    return k;
+  }
+  int32_t write(uint8_t, const uint8_t*, uint32_t) override { ++calls; return -ZX_NEXT_FILE_EIO; }
+  int32_t seek(uint8_t h, uint32_t offset, uint8_t whence) override {
+    ++calls;
+    if (h != 3 || !isOpen) return -ZX_NEXT_FILE_EBADF;
+    int64_t p = whence == 0 ? (int64_t)offset : whence == 1 ? (int64_t)pos + offset : (int64_t)pos - offset;
+    pos = p < 0 ? 0 : p > size ? size : (uint32_t)p;
+    return pos;
+  }
+  int32_t position(uint8_t h) override { ++calls; return h == 3 && isOpen ? (int32_t)pos : -ZX_NEXT_FILE_EBADF; }
+  int32_t close(uint8_t h) override { ++calls; if (h != 3 || !isOpen) return -ZX_NEXT_FILE_EBADF; isOpen = false; return 0; }
+};
+static MemFiles memFiles;
+
+// RST 8 with the code at 0x8000, from a program in RAM, then a NOP: two steps (the RST; the call
+// caught at 0x0008, which goes on after the code byte, and the NOP there in the same step)
+static void esx(uint8_t code) {
+  at(0x8000, { 0xCF, code, 0x00 });
+  Z80_SP(zx._Z80) = 0xFF00;
+  step1(); step1();
+}
+static bool carry() { return Z80_F(zx._Z80) & 1; }
+static void esxSetUp() {
+  memFiles = MemFiles();
+  zx.nextFiles(&memFiles);
+  zx.nextEsxDot(false);
+  nr(0x0A, 0x10);   // the divMMC automap: the calls are caught
+  const char* name = "C:/nxc/g/g.nxb";
+  poke(0xE400, std::vector<uint8_t>(name, name + strlen(name) + 1));
+  poke(0xE500, { 'x', 0 });
+}
+static void esxTearDown() { zx.nextFiles(0); nr(0x0A, 0x01); }
+
+// A program gives the name and the address in IX and the seek mode in IXL (HL and L are not looked at)
+static void test_esx_program_form(void) {
+  esxSetUp();
+  Z80& z = zx._Z80;
+  Z80_A(z) = '*'; Z80_B(z) = 0x01; Z80_IX(z) = 0xE400; Z80_HL(z) = 0xE500;
+  esx(0x9A);
+  TEST_ASSERT_EQUAL_STRING("C:/nxc/g/g.nxb", memFiles.lastName.c_str());
+  TEST_ASSERT_EQUAL_HEX8(0x01, memFiles.lastMode);
+  TEST_ASSERT_FALSE(carry()); TEST_ASSERT_EQUAL_HEX8(3, Z80_A(z));
+  TEST_ASSERT_EQUAL_HEX16(0x8003, Z80_PC(z)); TEST_ASSERT_EQUAL_HEX16(0xFF00, Z80_SP(z));
+  // F_SEEK 0x100 from the start: the mode 0 in IXL, L 0x5B (back) not looked at
+  Z80_A(z) = 3; Z80_BC(z) = 0; Z80_DE(z) = 0x0100; Z80_IX(z) = 0x0000; Z80_HL(z) = 0x425B;
+  esx(0x9F);
+  TEST_ASSERT_FALSE(carry()); TEST_ASSERT_EQUAL_HEX16(0, Z80_BC(z)); TEST_ASSERT_EQUAL_HEX16(0x0100, Z80_DE(z));
+  // F_READ 0x200 bytes to IX 0xC000 (HL 0x4000 not looked at): 600 - 256 = 344 there; BC and DE the bytes, HL after them
+  Z80_A(z) = 3; Z80_BC(z) = 0x0200; Z80_IX(z) = 0xC000; Z80_HL(z) = 0x4000;
+  zx.writeByte(0x4000, 0x55);
+  esx(0x9D);
+  TEST_ASSERT_FALSE(carry());
+  TEST_ASSERT_EQUAL_HEX16(344, Z80_BC(z)); TEST_ASSERT_EQUAL_HEX16(344, Z80_DE(z)); TEST_ASSERT_EQUAL_HEX16(0xC000 + 344, Z80_HL(z));
+  TEST_ASSERT_EQUAL_HEX8(0x00, zx.readByte(0xC000)); TEST_ASSERT_EQUAL_HEX8(0x01, zx.readByte(0xC001));
+  TEST_ASSERT_EQUAL_HEX8((uint8_t)(256 + 343), zx.readByte(0xC000 + 343));
+  TEST_ASSERT_EQUAL_HEX8(0x55, zx.readByte(0x4000));
+  TEST_ASSERT_EQUAL_HEX16(0xC000, Z80_IX(z));   // (IX as it was: the call does not change it)
+  // F_SEEK back 100 from the end (mode 2 in IXL), F_FGETPOS
+  Z80_A(z) = 3; Z80_BC(z) = 0; Z80_DE(z) = 100; Z80_IX(z) = 0x0002; Z80_HL(z) = 0;
+  esx(0x9F);
+  TEST_ASSERT_EQUAL_HEX16(500, Z80_DE(z));
+  Z80_A(z) = 3; Z80_BC(z) = 0xFFFF; Z80_DE(z) = 0xFFFF;
+  esx(0xA0);
+  TEST_ASSERT_FALSE(carry()); TEST_ASSERT_EQUAL_HEX16(0, Z80_BC(z)); TEST_ASSERT_EQUAL_HEX16(500, Z80_DE(z));
+  // F_CLOSE: A 0
+  Z80_A(z) = 3;
+  esx(0x9B);
+  TEST_ASSERT_FALSE(carry()); TEST_ASSERT_EQUAL_HEX8(0, Z80_A(z));
+  esxTearDown();
+}
+
+// A dot command gives them in HL and L
+static void test_esx_dot_form(void) {
+  esxSetUp();
+  zx.nextEsxDot(true);
+  Z80& z = zx._Z80;
+  Z80_A(z) = '*'; Z80_B(z) = 0x01; Z80_HL(z) = 0xE400; Z80_IX(z) = 0xE500;
+  esx(0x9A);
+  TEST_ASSERT_EQUAL_STRING("C:/nxc/g/g.nxb", memFiles.lastName.c_str());
+  TEST_ASSERT_FALSE(carry());
+  Z80_A(z) = 3; Z80_BC(z) = 0; Z80_DE(z) = 10; Z80_HL(z) = 0x0001; Z80_IX(z) = 0x0002;
+  esx(0x9F);
+  TEST_ASSERT_EQUAL_HEX16(10, Z80_DE(z));   // forward from 0: mode 1 from L
+  Z80_A(z) = 3; Z80_BC(z) = 4; Z80_HL(z) = 0xC100; Z80_IX(z) = 0xC000;
+  zx.writeByte(0xC000, 0x77);
+  esx(0x9D);
+  TEST_ASSERT_EQUAL_HEX16(4, Z80_BC(z)); TEST_ASSERT_EQUAL_HEX8(10, zx.readByte(0xC100)); TEST_ASSERT_EQUAL_HEX8(0x77, zx.readByte(0xC000));
+  TEST_ASSERT_EQUAL_HEX16(0xC104, Z80_HL(z));
+  esxTearDown();
+}
+
+// Errors as esxDOS gives them: the carry and the error number in A
+static void test_esx_errors(void) {
+  esxSetUp();
+  Z80& z = zx._Z80;
+  // Not there: 5 (No such file or dir); the mode's bit 6 (+3DOS header) is not passed on
+  Z80_A(z) = '*'; Z80_B(z) = 0x41; Z80_IX(z) = 0xE500;
+  esx(0x9A);
+  TEST_ASSERT_TRUE(carry()); TEST_ASSERT_EQUAL_HEX8(5, Z80_A(z)); TEST_ASSERT_EQUAL_HEX8(0x01, memFiles.lastMode);
+  // A file that is not open: 13 (Bad file number), BC 0 bytes read
+  Z80_A(z) = 7; Z80_BC(z) = 16; Z80_IX(z) = 0xC000;
+  esx(0x9D);
+  TEST_ASSERT_TRUE(carry()); TEST_ASSERT_EQUAL_HEX8(13, Z80_A(z)); TEST_ASSERT_EQUAL_HEX16(0, Z80_BC(z));
+  // A name with no end within 255 characters: 21 (Path too long), the platform not asked
+  std::vector<uint8_t> longName(300, 'a');
+  poke(0xD000, longName);
+  const uint32_t calls = memFiles.calls;
+  Z80_A(z) = '*'; Z80_B(z) = 0x01; Z80_IX(z) = 0xD000;
+  esx(0x9A);
+  TEST_ASSERT_TRUE(carry()); TEST_ASSERT_EQUAL_HEX8(21, Z80_A(z)); TEST_ASSERT_EQUAL_UINT32(calls, memFiles.calls);
+  esxTearDown();
+}
+
+// Without the divMMC automap (register 0x0A bit 4) RST 8 is the ROM's: no call
+static void test_esx_automap_off(void) {
+  esxSetUp();
+  nr(0x0A, 0x01);
+  Z80& z = zx._Z80;
+  Z80_A(z) = '*'; Z80_B(z) = 0x01; Z80_IX(z) = 0xE400;
+  at(0x8000, { 0xCF, 0x9A });
+  Z80_SP(z) = 0xFF00;
+  step1();
+  TEST_ASSERT_EQUAL_HEX16(0x0008, Z80_PC(z));
+  step1();
+  TEST_ASSERT_EQUAL_UINT32(0, memFiles.calls);
+  TEST_ASSERT_TRUE(Z80_PC(z) < 0x4000);   // in the ROM
+  esxTearDown();
 }
 
 // ---------------------------------------------------------------- The picture
@@ -841,5 +992,9 @@ int main(void) {
   RUN_TEST(test_ctc_timer);
   RUN_TEST(test_ctc_counter_cascade);
   RUN_TEST(test_ctc_ports_and_interrupt);
+  RUN_TEST(test_esx_program_form);
+  RUN_TEST(test_esx_dot_form);
+  RUN_TEST(test_esx_errors);
+  RUN_TEST(test_esx_automap_off);
   return UNITY_END();
 }

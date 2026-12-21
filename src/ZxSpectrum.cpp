@@ -75,6 +75,7 @@ ZxSpectrum::ZxSpectrum(
   _lineContext(0),
   _log(0),
   _files(0),
+  _esxDot(false),
   _tapeTrapOn(false),
   _nexRun(false)
 #endif

@@ -5,6 +5,7 @@
 
 #include "FruitJamNextFiles.h"
 #include "ff.h"
+#include "pico/time.h"
 #include <string.h>
 
 #define FJ_ROOT "/zxspectrum"
@@ -58,8 +59,44 @@ class FruitJamNextFiles : public ZxNextFiles {
 
   bool valid(uint8_t h) { return h < FJ_NEXT_FILES && _open[h]; }
 
+  // The figures (fj_esx_stats)
+  uint32_t _t0;
+  FjEsxStats _s;
+
 public:
-  FruitJamNextFiles() { for (uint32_t i = 0; i < FJ_NEXT_FILES; ++i) _open[i] = false; }
+  FruitJamNextFiles() : _t0(0) {
+    for (uint32_t i = 0; i < FJ_NEXT_FILES; ++i) _open[i] = false;
+    memset(&_s, 0, sizeof(_s));
+  }
+
+  virtual void callBegin() { _t0 = time_us_32(); }
+
+  virtual void callEnd(uint8_t code, uint32_t bytes, int32_t result, uint32_t frame) {
+    const uint32_t us = time_us_32() - _t0;
+    if (code == 0x9A) ++_s.opens;
+    else if (code == 0x9D || code == 0x9E) ++_s.reads;
+    else if (code == 0x9F || code == 0xA0) ++_s.seeks;
+    else if (code == 0x9B) ++_s.closes;
+    else ++_s.others;
+    if (result < 0) ++_s.errors;
+    _s.bytes += bytes;
+    _s.totalUs += us;
+    if (us > _s.maxUs) { _s.maxUs = us; _s.maxCode = code; _s.maxBytes = bytes; _s.maxFrame = frame; }
+    const uint32_t i = _s.calls++ % FJ_ESX_LOG;
+    _s.log[i].frame = frame;
+    _s.log[i].us = us;
+    _s.log[i].bytes = (uint16_t)bytes;
+    _s.log[i].result = (int8_t)(result < 0 ? result : 0);
+    _s.log[i].code = code;
+  }
+
+  const FjEsxStats* stats() {
+    _s.openNow = 0;
+    for (uint32_t i = 0; i < FJ_NEXT_FILES; ++i) if (_open[i]) ++_s.openNow;
+    return &_s;
+  }
+
+  void reset() { memset(&_s, 0, sizeof(_s)); }
 
   // Before a new program: the files of the last one are closed
   void closeAll() { for (uint32_t i = 0; i < FJ_NEXT_FILES; ++i) close(i); }
@@ -79,7 +116,7 @@ public:
     char p[300];
     if (!path(name, p, sizeof(p))) return -ZX_NEXT_FILE_ENOENT;
     const int32_t h = freeHandle();
-    if (h < 0) return -ZX_NEXT_FILE_EIO;
+    if (h < 0) return -ZX_NEXT_FILE_ENFILE;
     BYTE m = 0;
     if (mode & 0x01) m |= FA_READ;
     if (mode & 0x02) m |= FA_WRITE;
@@ -114,6 +151,8 @@ public:
     if (whence == 0) p = offset;
     else if (whence == 1) p += offset;
     else p = offset > p ? 0 : p - offset;
+    // Not past the end (esxDOS stops there, without an error)
+    if (p > f_size(&f)) p = f_size(&f);
     const FRESULT r = f_lseek(&f, p);
     return r == FR_OK ? (int32_t)f_tell(&f) : error(r);
   }
@@ -132,7 +171,15 @@ public:
 
 static FruitJamNextFiles fj_files;
 
-// The hook of ZxSpectrumMenu::loadFile
-void zx_next_nex_path(const char* path) { fj_next_files_nex(path); }
+// The hook of ZxSpectrumMenu::loadFile, before each .nex: the files the program before left open
+// are closed (a game that keeps its .nxb pack open, such as That Sinking Feeling, took a handle
+// for each start until none was left; only a .nex that asks for its own handle closed them)
+void zx_next_nex_path(const char* path) {
+  fj_files.closeAll();
+  fj_next_files_nex(path);
+}
 
 ZxNextFiles* fj_next_files() { return &fj_files; }
+
+const FjEsxStats* fj_esx_stats() { return fj_files.stats(); }
+void fj_esx_reset() { fj_files.reset(); }

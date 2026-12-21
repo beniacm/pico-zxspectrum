@@ -97,8 +97,8 @@ FRESULT __wrap_f_mkdir(const TCHAR* path) {
    few hundred entries takes a few seconds, all in the main loop, so each entry read tells the
    watchdog and the hang note that the work goes on, but only for FJ_DCACHE_FEED_MS from the
    start: a list that never ends still gets the board restarted. The sort keeps an index of 2
-   bytes for each entry in the heap: when that does not fit with room to spare, the folder is not
-   sorted and the list is kept in the order of the card. */
+   bytes for each entry and two entries (576 bytes) in the heap: when that does not fit with room
+   to spare, the folder is not sorted and the list is kept in the order of the card. */
 
 #include "hardware/watchdog.h"
 #include "pico/time.h"
@@ -144,7 +144,8 @@ static uint32_t fj_dc_free(void) {
 
 bool fj_dcache_room(uint32_t entries) {
   fj_dc_entries = entries;
-  const uint32_t need = entries * 2u + 128u + FJ_DCACHE_SPARE;
+  // the index (2 bytes an entry), the stack of spans, the two entries the sort holds
+  const uint32_t need = entries * 2u + 128u + 2u * (uint32_t)sizeof(FILINFO) + FJ_DCACHE_SPARE;
   fj_dc_big = (fj_dc_limit && entries > fj_dc_limit) || fj_dc_free() < need;
   return !fj_dc_big;
 }

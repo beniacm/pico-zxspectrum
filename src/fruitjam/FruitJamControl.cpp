@@ -562,6 +562,37 @@ static void fj_cmd_dcache(char* args) {
     (unsigned long)v[5], (unsigned long)v[6], (unsigned long)v[7], (unsigned long)v[8]);
   fj_ok();
 }
+
+// The esxDOS calls of the program (FruitJamNextFiles.cpp) and the longest turn of the main loop
+// (main.cpp): "esx" the figures, "esx log" also the last calls, "esx reset" the figures, then 0
+#include "FruitJamNextFiles.h"
+void fj_loop_max(uint32_t* us, uint32_t* frame, bool reset);
+static void fj_cmd_esx(char* args) {
+  char* w = fj_next(&args);
+  const bool reset = w && !strcmp(w, "reset");
+  const bool log = w && !strcmp(w, "log");
+  if (w && !reset && !log) { fj_err("esx [log|reset]"); return; }
+  const FjEsxStats& s = *fj_esx_stats();
+  uint32_t loopUs, loopFrame;
+  fj_loop_max(&loopUs, &loopFrame, reset);
+  fj_printf("esx opens %lu reads %lu seeks %lu closes %lu others %lu errors %lu bytes %lu total_us %lu\n",
+    (unsigned long)s.opens, (unsigned long)s.reads, (unsigned long)s.seeks, (unsigned long)s.closes,
+    (unsigned long)s.others, (unsigned long)s.errors, (unsigned long)s.bytes, (unsigned long)s.totalUs);
+  fj_printf("esx_max us %lu code %02lX bytes %lu frame %lu open_now %lu loop_max_us %lu loop_max_frame %lu free_ram %lu\n",
+    (unsigned long)s.maxUs, (unsigned long)s.maxCode, (unsigned long)s.maxBytes, (unsigned long)s.maxFrame,
+    (unsigned long)s.openNow, (unsigned long)loopUs, (unsigned long)loopFrame, (unsigned long)fj_free_ram());
+  if (log) {
+    // The last calls, oldest first
+    const uint32_t n = s.calls < FJ_ESX_LOG ? s.calls : FJ_ESX_LOG;
+    for (uint32_t k = 0; k < n; ++k) {
+      const uint32_t i = (s.calls - n + k) % FJ_ESX_LOG;
+      fj_printf("call frame %lu code %02X bytes %u us %lu result %d\n", (unsigned long)s.log[i].frame, s.log[i].code,
+        s.log[i].bytes, (unsigned long)s.log[i].us, s.log[i].result);
+    }
+  }
+  if (reset) fj_esx_reset();
+  fj_ok();
+}
 #endif
 
 static void fj_cmd_key(char* args) {
@@ -1189,6 +1220,7 @@ static void fj_cmd_help() {
 #endif
 #if ZX_SPECTRUM_NEXT
     "load <file.nex> | pause | run | frames <n> | nexstate | nexmem [pages|test [n]|dma|cpu|reset] | dcache [limit <n>]\n"
+    "esx [log|reset]\n"
 #endif
     );
   fj_ok();
@@ -1593,6 +1625,7 @@ static void fj_command(char* s) {
   else if (!strcmp(cmd, "hidkey")) fj_cmd_key(s);
 #if ZX_SPECTRUM_NEXT
   else if (!strcmp(cmd, "dcache")) fj_cmd_dcache(s);
+  else if (!strcmp(cmd, "esx")) fj_cmd_esx(s);
 #endif
   else if (!strcmp(cmd, "hidmod")) {
     uint32_t b;

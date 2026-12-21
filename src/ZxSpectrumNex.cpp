@@ -48,13 +48,22 @@
 //
 // esxDOS calls (esxCall): RST 8 followed by the code of the call, when the divMMC automap
 // (register 0x0A bit 4) is on and there are files. Done: F_OPEN 0x9A, F_CLOSE 0x9B, F_READ 0x9D,
-// F_WRITE 0x9E, F_SEEK 0x9F, F_FGETPOS 0xA0, with the address in HL (not IX: the dot command
-// form). Any other code is logged (ZX_NEXT_LOG_ESX) and goes to the ROM at 0x0008 as before.
-// BraveStarr is the only .nex of the batch that asks for its handle; it uses F_SEEK, F_READ and
-// F_CLOSE on it (see README-speed.txt).
+// F_WRITE 0x9E, F_SEEK 0x9F, F_FGETPOS 0xA0. Any other code is logged (ZX_NEXT_LOG_ESX) and goes
+// to the ROM at 0x0008 as before. The registers are those of the NextZXOS API (NextZXOS and esxDOS
+// APIs, "Calling esxDOS-compatible API hooks"): a program gives the name or the address in IX and
+// the seek mode in IXL; a dot command gives them in HL and L. The Jam runs no dot commands (it
+// starts a .nex, a snapshot or a tape), so a call is in the program form unless the platform says
+// that a dot command runs (nextEsxDot). On return: F_READ BC and DE the bytes read and HL the
+// address after them; F_SEEK and F_FGETPOS BCDE the position; an error sets the carry and A.
+// BraveStarr asks for its .nex's handle and reads with F_SEEK, F_READ and F_CLOSE, IX and HL the
+// same (README-speed.txt). The .nxb picture packs of the nxc patches are read the same way: the
+// patch's reader opens the path the loader wrote into the game (IX the name), seeks and reads.
 #include "ZxSpectrum.h"
 #if ZX_SPECTRUM_NEXT
 #include <string.h>
+#ifdef ZX_ESX_DEBUG
+#include <stdio.h>
+#endif
 #include "hardware/watchdog.h"
 
 static const uint8_t zx_nex_order_first[8] = { 5, 2, 0, 1, 3, 4, 6, 7 };
@@ -257,27 +266,38 @@ bool ZxSpectrum::esxCall() {
   const uint16_t ret = readWord(sp);
   const uint8_t code = readByte(ret);
   const uint8_t a = Z80_A(_Z80);
-  const uint16_t hl = Z80_HL(_Z80);
+  // The name or the address, and the seek mode: IX from a program, HL from a dot command
+  const uint16_t addr = _esxDot ? Z80_HL(_Z80) : Z80_IX(_Z80);
   int32_t r = 0;
+  uint32_t moved = 0;
   uint8_t buf[256];
+  _files->callBegin();
+#ifdef ZX_ESX_DEBUG
+  printf("esxcall %02X from %04X A %02X BC %04X DE %04X HL %04X IX %04X\n", code, ret - 1, a, Z80_BC(_Z80), Z80_DE(_Z80), Z80_HL(_Z80), Z80_IX(_Z80));
+#endif
   switch (code) {
-    case 0x9A: { // F_OPEN: A drive, HL the name, B the mode; A the handle
+    case 0x9A: { // F_OPEN: A the drive, the name (ends with a zero), B the mode; A the handle
       char name[256];
       uint32_t n = 0;
       for (; n < sizeof(name) - 1; ++n) {
-        const uint8_t c = readByte(hl + n);
+        const uint8_t c = readByte((uint16_t)(addr + n));
         if (!c || c == 0xFF) break;
         name[n] = c;
       }
       name[n] = 0;
-      r = _files->open(name, Z80_B(_Z80));
+      // Longer than a path can be (NextZXOS: 255 at most)
+      const uint8_t end = readByte((uint16_t)(addr + n));
+      if (n == sizeof(name) - 1 && end && end != 0xFF) r = -ZX_NEXT_FILE_ENAMETOOLONG;
+      // (bit 6, the +3DOS header in DE: not kept)
+      else r = _files->open(name, Z80_B(_Z80) & 0x0F);
       if (r >= 0) Z80_A(_Z80) = (uint8_t)r;
       break;
     }
     case 0x9B: // F_CLOSE: A the handle
       r = _files->close(a);
+      if (r >= 0) Z80_A(_Z80) = 0;
       break;
-    case 0x9D:   // F_READ: A the handle, HL the address, BC the bytes; BC the bytes read
+    case 0x9D:   // F_READ: A the handle, the address, BC the bytes; BC (and DE) the bytes read, HL after them
     case 0x9E: { // F_WRITE: the same, BC the bytes written
       const uint32_t want = Z80_BC(_Z80);
       uint32_t done = 0;
@@ -286,10 +306,10 @@ bool ZxSpectrum::esxCall() {
         int32_t k;
         if (code == 0x9D) {
           k = _files->read(a, buf, n);
-          for (int32_t i = 0; i < k; ++i) writeByte((uint16_t)(hl + done + i), buf[i]);
+          for (int32_t i = 0; i < k; ++i) writeByte((uint16_t)(addr + done + i), buf[i]);
         }
         else {
-          for (uint32_t i = 0; i < n; ++i) buf[i] = readByte((uint16_t)(hl + done + i));
+          for (uint32_t i = 0; i < n; ++i) buf[i] = readByte((uint16_t)(addr + done + i));
           k = _files->write(a, buf, n);
         }
         if (k < 0) { r = k; break; }
@@ -297,11 +317,16 @@ bool ZxSpectrum::esxCall() {
         if ((uint32_t)k < n) break;
       }
       Z80_BC(_Z80) = (uint16_t)done;
+      moved = done;
+      if (code == 0x9D && r >= 0) {
+        Z80_DE(_Z80) = (uint16_t)done;
+        Z80_HL(_Z80) = (uint16_t)(addr + done);
+      }
       break;
     }
-    case 0x9F:   // F_SEEK: A the handle, BCDE the offset, L how; BCDE the new position
+    case 0x9F:   // F_SEEK: A the handle, BCDE the offset, the mode in IXL (L); BCDE the new position
     case 0xA0: { // F_FGETPOS: A the handle; BCDE the position
-      r = code == 0x9F ? _files->seek(a, ((uint32_t)Z80_BC(_Z80) << 16) | Z80_DE(_Z80), Z80_L(_Z80)) : _files->position(a);
+      r = code == 0x9F ? _files->seek(a, ((uint32_t)Z80_BC(_Z80) << 16) | Z80_DE(_Z80), addr & 0xFF) : _files->position(a);
       if (r >= 0) {
         Z80_BC(_Z80) = (uint16_t)(r >> 16);
         Z80_DE(_Z80) = (uint16_t)r;
@@ -320,6 +345,7 @@ bool ZxSpectrum::esxCall() {
   else Z80_F(_Z80) &= ~0x01;
   Z80_SP(_Z80) = sp + 2;
   Z80_PC(_Z80) = ret + 1;
+  _files->callEnd(code, moved, r, frames());
   return true;
 }
 

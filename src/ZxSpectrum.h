@@ -254,6 +254,7 @@ private:
   void* _lineContext;
   zx_next_log_t _log;
   ZxNextFiles* _files;          // The files of the esxDOS calls, 0 for none (then RST 8 is the ROM's)
+  bool _esxDot;                 // A dot command runs: its esxDOS calls give HL and L, not IX and IXL
   bool _tapeTrapOn;             // The tape routines are caught now (see tapeTrapUpdate)
   bool _nexRun;                 // A .nex was loaded since the reset: no tape traps (see tapeTrapUpdate)
 
@@ -881,6 +882,8 @@ public:
   // The files of the esxDOS calls (RST 8 with the divMMC automap of register 0x0A bit 4 on), see
   // ZxSpectrumNex.cpp. Give it before loadNex; 0 for none.
   void nextFiles(ZxNextFiles* files) { _files = files; tapeTrapUpdate(); }
+  // The platform starts a dot command (true) or a program (false, from the start)
+  void nextEsxDot(bool dot) { _esxDot = dot; }
   ZxNext* next() { return &_next; }
   // The line function of the Next picture, see ZxNext::line
   uint32_t nextLine(uint32_t y, uint16_t* out) { return _next.line(y, out); }

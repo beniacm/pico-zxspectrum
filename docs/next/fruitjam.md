@@ -47,6 +47,7 @@ The image reads and writes only inside the folder `/zxspectrum`:
 | `/zxspectrum/nxc/<folder>/<name>.nxb` | the picture packs of nxc patches with Painted scenery, in folders named as on a Next's card (see [Painted scenery](#painted-scenery-the-nxb-picture-packs)) |
 | `/zxspectrum/snapshots/` | `.z80` snapshots |
 | `/zxspectrum/tapes/` | `.tap` and `.tzx` tapes |
+| `/zxspectrum/.config` | the menu's settings (Settings, Save; "Pad B" is saved at once). 16 bytes in the Next image since next-jam-7, 12 in the other images |
 | `/zxspectrum/fruitjam.cfg` | settings that the board writes: `sound=` (sound out), `video=`, `hdmi=on` or `hdmi=off` (HDMI sound) |
 | `/zxspectrum/wifi.cfg` | the WiFi network and its password, and the download service (see [The downloader](#the-downloader-wifi)). **The password is in clear text.** |
 | `/zxspectrum/tapes/downloads/`, `snapshots/downloads/`, `nex/downloads/`, `downloads/` | files fetched by the downloader |
@@ -85,7 +86,8 @@ nxc's own converter and needs its `.nxb` pack on the card; nxc-build.md has the 
     folder of 255 `.nex` files takes about 1.8 s; then it opens in about 0.1 s. A folder too big
     to sort in the free memory (more than about 1,900 entries) is listed in the order of the
     card, and the menu says "Too many files to sort: listed in card order (Esc)".
-- **Input**: a USB keyboard is the Spectrum keyboard. A USB pad is a Kempston joystick.
+- **Input**: a USB keyboard is the Spectrum keyboard. A USB pad is a Kempston joystick (or a
+  Sinclair one, menu Joystick); see [The pad](#the-pad-and-the-setting-pad-b).
 - **Sound out**: Settings, Audio, "Sound out" cycles Headphones, Both, Speaker, Off. It starts
   with the speaker off and the headphones on. The choice is kept in `/zxspectrum/fruitjam.cfg`.
 - **Volume**: the Next image starts at 192 when no volume is saved (next-jam-4 and earlier, and
@@ -107,6 +109,45 @@ nxc's own converter and needs its `.nxb` pack on the card; nxc-build.md has the 
   [The downloader](#the-downloader-wifi).
 - **The control port**: the USB-C port is a serial port with text commands; see
   [The control port and tools/jamctl.py](#the-control-port-and-toolsjamctlpy).
+
+## The pad, and the setting "Pad B"
+
+A DragonRise USB pad (USB id 0079:0006) works like this (the Next image; the plain image has
+the same, without the "Pad B" setting):
+
+| Pad control | In a game, Pad B: Fire (the default) | In a game, Pad B: Up | In the menu |
+|---|---|---|---|
+| Stick or hat | the directions | the directions | moves the cursor |
+| A | fire | fire | chooses |
+| B | fire | up, and not fire | chooses |
+| B with left or right | fire and that direction | up and that direction: a jump to that side | |
+| B with the stick down | fire and down | up only (B is the jump) | |
+| X | Kempston bit 5 (a second fire) | the same | chooses |
+| Y | Kempston bit 6 (a third fire) | the same | |
+| Select | ENTER | ENTER | |
+| L | SPACE | SPACE | |
+| Start | opens the menu | opens the menu | closes the menu |
+
+**"Pad B"** (next-jam-7, Next image only) is for games that jump with up on the joystick, such as
+Dizzy. It is in the menu under Joystick, item 4: "Pad B [ Fire ]" or "Pad B [ Up ]". Choosing it
+switches it and saves it at once in `/zxspectrum/.config`. On the control port,
+`padb [fire|up]` shows it or sets it for this run only (not saved).
+
+- With Up, the pad's B gives the up direction and is no longer fire; A stays fire. X, Y,
+  Select, L and Start do what they did.
+- The up is added before the joystick type is applied, so it works for Kempston and both
+  Sinclair modes.
+- It is for the game only. In the menu the pad works as before.
+- It is for the DragonRise pad only. Other pads go through the generic HID code, where the
+  order of the buttons depends on the pad, so there is no fixed "B"; they are not changed.
+- Which button is B: bit 6 of byte 5 of the pad's report. That is the bottom one of the four
+  face buttons, if they are read as X, A, B, Y from the top, clockwise. **Which letter is
+  printed on that button on a given pad was not checked.** If the button marked B on your pad
+  does not jump, the setting acts on another button than the one marked B.
+- The settings file is now 16 bytes (12 before). A file of 12 bytes, from an earlier image,
+  reads as Fire. next-jam-6 reads the new file and leaves the new byte alone. The plain Fruit Jam
+  image saves 12 bytes, so the setting is lost when the plain image saves its settings.
+- It takes 68 bytes of RAM.
 
 ## Painted scenery: the .nxb picture packs
 
@@ -435,6 +476,7 @@ port under `/sys/class/tty` (Linux). The commands most people need:
 | `jamctl.py help` | the list of all the board's commands |
 | `jamctl.py dcache` | (Next image, next-jam-5) the last file list the menu made: entries, card reads, time, sorted or not. `dcache limit <n>` (for tests) leaves folders of more than n entries unsorted; `dcache limit 0` goes back to the heap's limit |
 | `jamctl.py esx` | (Next image, next-jam-6) the esxDOS calls of the program: the calls of each kind, the bytes, the errors, the total time and the longest call (its code, bytes and frame), the files open now, the longest turn of the main loop and the free RAM. `esx log` adds the last 32 calls (frame, code, bytes, time, result); `esx reset` sets the figures to 0 |
+| `jamctl.py padb up` | (Next image, next-jam-7) the setting "Pad B" for this run: `up` or `fire`; alone it shows it. Not saved: the menu item saves it |
 | `jamctl.py hangclear` | (Next image) clears the record of a hang of the main loop. The record stays in the RAM over restarts (not over power-off), so clear it before a check. |
 | `jamctl.py wifi join` | joins the network of `wifi.cfg` again |
 | `jamctl.py wifi join <name> <password> save` | joins a network and writes it to `wifi.cfg`. Type it by hand: do not keep a password in a script or a shell history. |
@@ -518,6 +560,28 @@ frame.
     no fault, the display never ran dry, and the chip stayed at 39 to 42.7 degrees C.
   - The Chase H.Q. soak had 24 sound underruns and 831 early lines in the 20 minutes, at stage
     starts and crashes.
+
+### The setting "Pad B" (next-jam-7)
+
+- **Dizzy 1 on the board**, with pad reports sent through the control port (`hid pad`, the same
+  path as the pad's own reports): K at the title, then the first room, frame by frame from the
+  same start, with a report held for 25 frames.
+  - With Up: B gives the same picture as the stick up (Dizzy jumps) and differs from no input.
+    B and right gives the same as the stick up and right. B and down gives the same as B alone.
+  - A is fire with both settings. With Fire, B gives the same as A.
+  - The setting chosen in the menu was in the settings file, and still Up after a restart.
+- **The menu by pad**: Start opens it, the stick moves the cursor, B chooses the item under it.
+  The same steps with Up and with Fire, from the same cursor place, gave the same screens.
+- **The release image** (built twice from clean to the same bytes):
+  - `test/menu/menucheck.py`: 17 of 17 (the deepest point of the stack in that run: 3,200 of
+    4,096 bytes).
+  - The test set at 336 MHz: 10 of 10 games at 49.99 to 50.05 frames a second, 0 early lines in
+    all 10.
+  - Dizzy 1, seven pictures: 7 of 7 the same as the PC harness.
+  - No hang record after any part. Free RAM 6,440 bytes at the start (next-jam-6: 6,464).
+- **PC**: `test_pad_b_up` in `test/host/test_fruitjam_pad.cpp`: B alone, A, A and B, B with
+  right, left, down and down-right, X and Y, nothing pressed, and the Sinclair ports.
+- **Not tested**: the setting with a real pad in the hand (see [Not tested](#not-tested)).
 
 ### Painted scenery and the esxDOS calls (next-jam-6)
 
@@ -758,19 +822,22 @@ On one network with one access point, on 21 December, with the next-jam-3 releas
 
 ## Not tested
 
+- **The setting "Pad B" with a real pad in the hand.** It was tested with pad reports sent
+  through the control port, not with a pad. Which letter is printed on the button that the
+  image takes as B (bit 6 of byte 5 of the report) was not checked on any pad.
 - **La Abadia del Crimen** with Painted scenery: nxc has a pack for it, but its original game was
   not at hand, so there is no build.
 - **The painted `.nex` files and their packs on a real Next.** The path they hold is the one
   nxc's loader writes there, but that was not seen on a Next. A loader that gave the path in 8.3
   short names would not match the folder names on the Jam's card.
-- **A real USB keyboard on the next-jam-6 image** (and on next-jam-5). The file list fixes of
+- **A real USB keyboard on the next-jam-7 image** (and on next-jam-6 and next-jam-5). The file list fixes of
   next-jam-5 were tested with keys sent through the control port, which take the same path as a
   keyboard's (the HID usage goes into the keyboard report). The faults were found with a real
   keyboard on next-jam-4.
 - The file list fixes in the plain Fruit Jam image and the Pico 1 images: they do not have them.
 - A real USB keyboard and a real USB pad with the games. The input for the tests came through
   the control port. The pad code maps a DragonRise pad (0079:0006) to Kempston and has host
-  tests, but no pad was plugged in.
+  tests, but no pad was plugged in (for next-jam-7 too).
 - Plugging USB devices in and out while it runs.
 - Listening to the sound on headphones (only the samples were measured).
 - HDMI sound on a monitor's or a TV's own speakers. The only sink was one USB capture card.
@@ -882,6 +949,8 @@ The open points are also issues of this fork, linked by number below.
   while it runs. Do not judge the sound during dumps.
 - **The Pico 1 images** (round 4b): the hardware test and the Next demo on a real Next are still
   to be done ([issue 15](https://github.com/beniacm/pico-zxspectrum/issues/15)).
+- **"Pad B" and the plain image**: the plain Fruit Jam image saves the settings file in its
+  old size (12 bytes), so a save there sets "Pad B" back to Fire for the Next image.
 - **One unexplained restart** was seen once, on an earlier test build, and not since.
 - **Corrected (next-jam-4): there was no main-loop stall.** The next-jam-3 notes listed "one
   main-loop stall, not explained", in the read of an ESP reply. That record came from the hang
@@ -894,9 +963,10 @@ The open points are also issues of this fork, linked by number below.
   1.7 to 1.8 MB). Up to next-jam-3, a card about 8 times slower than the board's own could have
   made the 8 s watchdog restart the board during a load. next-jam-4 feeds the watchdog for each
   piece it reads.
-- **Free RAM** is about 6.5 KB at the start in next-jam-6 (6,464 bytes; 7,040 in next-jam-5,
-  9,152 in next-jam-2). The `esx` figures of the control port take 452 bytes. It was 6,368
-  bytes after the downloads of the release check.
+- **Free RAM** is about 6.4 KB at the start in next-jam-7 (6,440 bytes; 6,464 in next-jam-6,
+  7,040 in next-jam-5, 9,152 in next-jam-2). The `esx` figures of the control port take 452
+  bytes and the setting "Pad B" 68. In next-jam-6 it was 6,368 bytes after the downloads of the
+  release check.
 
 ## Building
 
@@ -962,23 +1032,24 @@ release from clean (a new build folder) with its date. Do not reuse a build fold
 
 | Release | `SOURCE_DATE_EPOCH` | Date in the menu |
 |---|---|---|
-| next-jam-6, next-jam-5, next-jam-4, next-jam-3 | `1797854400` (21 December 2026, 12:00 UTC) | Dec 21 2026 |
+| next-jam-7, next-jam-6, next-jam-5, next-jam-4, next-jam-3 | `1797854400` (21 December 2026, 12:00 UTC) | Dec 21 2026 |
 | next-jam-2, next-jam-1 | `1797768000` (20 December 2026, 12:00 UTC) | Dec 20 2026 |
 
 Built this way with the versions listed below, each release's tag gives its image byte for byte:
 
 | Image | Release | md5 |
 |---|---|---|
+| `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-7 (tag `next-jam-7`), the setting "Pad B" | `1abfb189ca3c276a65876a2b5c47a1d3` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-6 (tag `next-jam-6`), Painted scenery (the esxDOS calls, the open files), `esx` | `a26e2dc59d678df34cc2fd908c111534` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-5 (tag `next-jam-5`), the file lists of the menu, volume 192 | `f235892785dab1655e3684b1f3ce6f6d` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-4 (tag `next-jam-4`), the NINA versions and two fixes | `9d8e1fc6048f63b73ffba9de123da3f4` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-3 (tag `next-jam-3`), the downloader | `a0eef4d39bc61a25aedf52aabff43055` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-2 (tag `next-jam-2`), HDMI sound | `1bb62726f5d70a058da8f8bd95162e96` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-1 (tag `next-jam-1`) | `edbbc5cefe29db09f7e74a9cc574337d` |
-| `ZxSpectrumFruitJam_720x576x50Hz.uf2` (plain) | all six, built with `1797768000` | `5cc30c31f9f3f88bd4dec341b74ccd38` |
+| `ZxSpectrumFruitJam_720x576x50Hz.uf2` (plain) | all seven, built with `1797768000` | `5cc30c31f9f3f88bd4dec341b74ccd38` |
 
 The plain image has not changed since next-jam-1, but its md5 depends on the date it is built
-with: with the date of next-jam-3 to next-jam-6 (`1797854400`) it is
+with: with the date of next-jam-3 to next-jam-7 (`1797854400`) it is
 `874e06532a6e17b9e103b28fde74911e`.
 
 The versions:

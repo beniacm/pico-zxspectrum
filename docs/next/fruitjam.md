@@ -113,41 +113,61 @@ nxc's own converter and needs its `.nxb` pack on the card; nxc-build.md has the 
 ## The pad, and the setting "Pad B"
 
 A DragonRise USB pad (USB id 0079:0006) works like this (the Next image; the plain image has
-the same, without the "Pad B" setting):
+the same, without the "Pad B" setting and without L and R in the menu):
 
-| Pad control | In a game, Pad B: Fire (the default) | In a game, Pad B: Up | In the menu |
-|---|---|---|---|
-| Stick or hat | the directions | the directions | moves the cursor |
-| A | fire | fire | chooses |
-| B | fire | up, and not fire | chooses |
-| B with left or right | fire and that direction | up and that direction: a jump to that side | |
-| B with the stick down | fire and down | up only (B is the jump) | |
-| X | Kempston bit 5 (a second fire) | the same | chooses |
-| Y | Kempston bit 6 (a third fire) | the same | |
-| Select | ENTER | ENTER | |
-| L | SPACE | SPACE | |
-| Start | opens the menu | opens the menu | closes the menu |
+| Pad control | In a game, Pad B: Fire (the default) | In a game, Pad B: Up | In a game, Pad B: Up, stick up off | In the menu |
+|---|---|---|---|---|
+| Stick, D-pad or hat | the directions | the directions | down, left and right; up is left out | moves the cursor (up too) |
+| A | fire | fire | fire | chooses |
+| B | fire | up, and not fire | up, and not fire: the only up | chooses |
+| B with left or right | fire and that direction | up and that direction: a jump to that side | the same as Up | |
+| B with the stick down | fire and down | up only (B is the jump) | up only | |
+| X | Kempston bit 5 (a second fire) | the same | the same | chooses |
+| Y | Kempston bit 6 (a third fire) | the same | the same | |
+| Select | ENTER | ENTER | ENTER | |
+| L | SPACE | SPACE | SPACE | Page Up (next-jam-8) |
+| R | not used | not used | not used | Page Down (next-jam-8) |
+| Start | opens the menu | opens the menu | opens the menu | closes the menu |
 
-**"Pad B"** (next-jam-7, Next image only) is for games that jump with up on the joystick, such as
-Dizzy. It is in the menu under Joystick, item 4: "Pad B [ Fire ]" or "Pad B [ Up ]". Choosing it
-switches it and saves it at once in `/zxspectrum/.config`. On the control port,
-`padb [fire|up]` shows it or sets it for this run only (not saved).
+**"Pad B"** (next-jam-7, Next image only; the third value since next-jam-8) is for games that
+jump with up on the joystick, such as Dizzy. It is in the menu under Joystick, item 4. Choosing
+it goes Fire -> Up -> "Up, stick up off" -> Fire, and saves it at once in
+`/zxspectrum/.config`. On the control port, `padb [fire|up|only]` shows it or sets it for this
+run only (not saved; `only` is "Up, stick up off").
 
 - With Up, the pad's B gives the up direction and is no longer fire; A stays fire. X, Y,
   Select, L and Start do what they did.
-- The up is added before the joystick type is applied, so it works for Kempston and both
-  Sinclair modes.
-- It is for the game only. In the menu the pad works as before.
+- **"Up, stick up off"** is Up, and in the game the up of the pad's stick, D-pad and hat is
+  left out, so B is the only up. Down, left and right stay, and a diagonal of the D-pad is then
+  just left or right. Why: a thumb on the D-pad often gives up-left or up-right instead of left
+  or right, for up to a few seconds. With Up that is a jump as well, so a game such as Dizzy
+  jumps again when it should not.
+- The up is added (or left out) before the joystick type is applied, so all three values work
+  for Kempston and both Sinclair modes.
+- It is for the game only. In the menu the pad works as before (the stick's up still moves the
+  cursor).
 - It is for the DragonRise pad only. Other pads go through the generic HID code, where the
   order of the buttons depends on the pad, so there is no fixed "B"; they are not changed.
 - Which button is B: bit 6 of byte 5 of the pad's report. That is the bottom one of the four
   face buttons, if they are read as X, A, B, Y from the top, clockwise. On the one pad tried by
   hand that button jumped as wanted. Pads of this kind differ in their printing: if the button
   marked B on your pad does not jump, the setting acts on another button than the one marked B.
-- The settings file is now 16 bytes (12 before). A file of 12 bytes, from an earlier image,
-  reads as Fire. next-jam-6 reads the new file and leaves the new byte alone. The plain Fruit Jam
-  image saves 12 bytes, so the setting is lost when the plain image saves its settings.
-- It takes 68 bytes of RAM.
+- The settings file is 16 bytes since next-jam-7 (12 before). A file of 12 bytes, from an
+  earlier image, reads as Fire. Up is stored as one byte (padB = 1). "Up, stick up off" is that
+  byte and two marker bytes in what was padding in next-jam-7, so the file stays 16 bytes and
+  next-jam-7 reads it as Up. next-jam-6 reads the file and leaves the new bytes alone. The plain
+  Fruit Jam image saves 12 bytes, so the setting is lost when the plain image saves its
+  settings.
+- It takes 68 bytes of RAM (next-jam-7), and L and R in the menu 8 more (next-jam-8).
+
+**L and R in the menu** (next-jam-8, Next image only): while the menu is shown, the pad's L is
+the keyboard's Page Up and R its Page Down.
+
+- In the file lists they turn a page and stop at the first and the last entry. Held down, they
+  repeat as the keyboard's keys do.
+- In the download window they turn the pages of the results.
+- On the volume screen R raises and L lowers the volume, as Page Down and Page Up do there.
+- The other screens do nothing with them. In a game nothing changed: L is SPACE, R is not used.
 
 ## Painted scenery: the .nxb picture packs
 
@@ -476,7 +496,7 @@ port under `/sys/class/tty` (Linux). The commands most people need:
 | `jamctl.py help` | the list of all the board's commands |
 | `jamctl.py dcache` | (Next image, next-jam-5) the last file list the menu made: entries, card reads, time, sorted or not. `dcache limit <n>` (for tests) leaves folders of more than n entries unsorted; `dcache limit 0` goes back to the heap's limit |
 | `jamctl.py esx` | (Next image, next-jam-6) the esxDOS calls of the program: the calls of each kind, the bytes, the errors, the total time and the longest call (its code, bytes and frame), the files open now, the longest turn of the main loop and the free RAM. `esx log` adds the last 32 calls (frame, code, bytes, time, result); `esx reset` sets the figures to 0 |
-| `jamctl.py padb up` | (Next image, next-jam-7) the setting "Pad B" for this run: `up` or `fire`; alone it shows it. Not saved: the menu item saves it |
+| `jamctl.py padb up` | (Next image, next-jam-7) the setting "Pad B" for this run: `fire`, `up` or (next-jam-8) `only` for "Up, stick up off"; alone it shows it. Not saved: the menu item saves it |
 | `jamctl.py hangclear` | (Next image) clears the record of a hang of the main loop. The record stays in the RAM over restarts (not over power-off), so clear it before a check. |
 | `jamctl.py wifi join` | joins the network of `wifi.cfg` again |
 | `jamctl.py wifi join <name> <password> save` | joins a network and writes it to `wifi.cfg`. Type it by hand: do not keep a password in a script or a shell history. |
@@ -560,6 +580,37 @@ frame.
     no fault, the display never ran dry, and the chip stayed at 39 to 42.7 degrees C.
   - The Chase H.Q. soak had 24 sound underruns and 831 early lines in the 20 minutes, at stage
     starts and crashes.
+
+### "Up, stick up off" and L and R in the menu (next-jam-8)
+
+- **The reason**, from the pad itself: a recording of the raw reports of one DragonRise pad in 4
+  minutes of play showed B clean (45 presses of 0.09 to 0.36 s, each release seen at once). The
+  D-pad's up, though, came 24 times, nearly always together with left or right, for up to 3.7 s.
+  With Up each of those was a jump. (This pad sends its D-pad as the stick axes; its hat stays
+  at rest.)
+- **The menu item**: 4 in the Joystick screen goes Up -> "Up, stick up off" -> Fire -> Up, and
+  the settings file gets the two marker bytes, then loses them again. The label fits the column.
+- **Dizzy 1 on the board**, with pad reports sent through the control port, a report held for
+  25 frames, the pictures compared (20 comparisons). With "Up, stick up off":
+  - the stick up gives the same picture as no input;
+  - the stick up-right, and the hat up-right, give the picture of the stick right alone;
+  - B gives the jump of Up's B; B with right, and B with the stick up-right, give the jump to
+    the right of Up; B with down is the same as B; A is fire.
+- **L and R** in the folder of 255 `.nex` files, by pad reports against the keyboard's page keys:
+  13 of 13. R from the top is one Page Down, R again two; L twice goes back to the top; L at
+  the top and R at the last entry stay; L from the end is one Page Up; R held for 4 s repeats
+  to the last entry, loads nothing, does not make the list again, and stops when let go; in the
+  main menu L and R change nothing.
+- **The release image** (built twice from clean to the same bytes):
+  - `test/menu/menucheck.py`: no check failed (the deepest point of the stack in that run:
+    3,144 of 4,096 bytes).
+  - The test set at 336 MHz: 10 of 10 games at 49.99 to 50.08 frames a second, no missed lines.
+  - Dizzy 1, seven pictures: 7 of 7 the same as the PC harness.
+  - No hang record after any part. Free RAM 6,416 bytes at the start (next-jam-7: 6,440).
+- **PC**: `test_pad_b_only` in `test/host/test_fruitjam_pad.cpp`: the stick up alone is nothing
+  for the game (and still up for the menu); up-right is right; the hat up and up-left; B is up;
+  B with up-right is up and right; B with down is up; down, left and right alone stay; A with
+  the stick up is fire only; the Sinclair ports.
 
 ### The setting "Pad B" (next-jam-7)
 
@@ -832,10 +883,12 @@ On one network with one access point, on 21 December, with the next-jam-3 releas
 - **The painted `.nex` files and their packs on a real Next.** The path they hold is the one
   nxc's loader writes there, but that was not seen on a Next. A loader that gave the path in 8.3
   short names would not match the folder names on the Jam's card.
-- **A real USB keyboard on the next-jam-7 image** (and on next-jam-6 and next-jam-5). The file list fixes of
-  next-jam-5 were tested with keys sent through the control port, which take the same path as a
-  keyboard's (the HID usage goes into the keyboard report). The faults were found with a real
-  keyboard on next-jam-4.
+- **"Up, stick up off" and L and R in the menu with a pad in the hand.** They were tested with
+  pad reports sent through the control port.
+- **A real USB keyboard on the next-jam-8 image** (and on next-jam-5 to next-jam-7). The file
+  list fixes of next-jam-5 were tested with keys sent through the control port, which take the
+  same path as a keyboard's (the HID usage goes into the keyboard report). The faults were found
+  with a real keyboard on next-jam-4.
 - The file list fixes in the plain Fruit Jam image and the Pico 1 images: they do not have them.
 - A real USB keyboard and a real USB pad with the games. The input for the tests came through
   the control port. The pad code maps a DragonRise pad (0079:0006) to Kempston and has host
@@ -965,10 +1018,10 @@ The open points are also issues of this fork, linked by number below.
   1.7 to 1.8 MB). Up to next-jam-3, a card about 8 times slower than the board's own could have
   made the 8 s watchdog restart the board during a load. next-jam-4 feeds the watchdog for each
   piece it reads.
-- **Free RAM** is about 6.4 KB at the start in next-jam-7 (6,440 bytes; 6,464 in next-jam-6,
-  7,040 in next-jam-5, 9,152 in next-jam-2). The `esx` figures of the control port take 452
-  bytes and the setting "Pad B" 68. In next-jam-6 it was 6,368 bytes after the downloads of the
-  release check.
+- **Free RAM** is about 6.4 KB at the start in next-jam-8 (6,416 bytes; 6,440 in next-jam-7,
+  6,464 in next-jam-6, 7,040 in next-jam-5, 9,152 in next-jam-2). The `esx` figures of the
+  control port take 452 bytes, the setting "Pad B" 68 and L and R in the menu 8. In next-jam-6
+  it was 6,368 bytes after the downloads of the release check.
 
 ## Building
 
@@ -1034,13 +1087,14 @@ release from clean (a new build folder) with its date. Do not reuse a build fold
 
 | Release | `SOURCE_DATE_EPOCH` | Date in the menu |
 |---|---|---|
-| next-jam-7, next-jam-6, next-jam-5, next-jam-4, next-jam-3 | `1797854400` (21 December 2026, 12:00 UTC) | Dec 21 2026 |
+| next-jam-8, next-jam-7, next-jam-6, next-jam-5, next-jam-4, next-jam-3 | `1797854400` (21 December 2026, 12:00 UTC) | Dec 21 2026 |
 | next-jam-2, next-jam-1 | `1797768000` (20 December 2026, 12:00 UTC) | Dec 20 2026 |
 
 Built this way with the versions listed below, each release's tag gives its image byte for byte:
 
 | Image | Release | md5 |
 |---|---|---|
+| `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-8 (tag `next-jam-8`), "Pad B: Up, stick up off", L and R as page keys in the menu | `67f4e72cb45f9cac78ddfe7169fc3976` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-7 (tag `next-jam-7`), the setting "Pad B" | `1abfb189ca3c276a65876a2b5c47a1d3` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-6 (tag `next-jam-6`), Painted scenery (the esxDOS calls, the open files), `esx` | `a26e2dc59d678df34cc2fd908c111534` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-5 (tag `next-jam-5`), the file lists of the menu, volume 192 | `f235892785dab1655e3684b1f3ce6f6d` |
@@ -1048,10 +1102,10 @@ Built this way with the versions listed below, each release's tag gives its imag
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-3 (tag `next-jam-3`), the downloader | `a0eef4d39bc61a25aedf52aabff43055` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-2 (tag `next-jam-2`), HDMI sound | `1bb62726f5d70a058da8f8bd95162e96` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-1 (tag `next-jam-1`) | `edbbc5cefe29db09f7e74a9cc574337d` |
-| `ZxSpectrumFruitJam_720x576x50Hz.uf2` (plain) | all seven, built with `1797768000` | `5cc30c31f9f3f88bd4dec341b74ccd38` |
+| `ZxSpectrumFruitJam_720x576x50Hz.uf2` (plain) | all eight, built with `1797768000` | `5cc30c31f9f3f88bd4dec341b74ccd38` |
 
 The plain image has not changed since next-jam-1, but its md5 depends on the date it is built
-with: with the date of next-jam-3 to next-jam-7 (`1797854400`) it is
+with: with the date of next-jam-3 to next-jam-8 (`1797854400`) it is
 `874e06532a6e17b9e103b28fde74911e`.
 
 The versions:

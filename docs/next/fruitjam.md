@@ -492,6 +492,11 @@ unless it says otherwise:
   Start the loader first, or load the tape again from the window while the loader waits.
   (Putting the tape in paused would need a change in the tape traps for all tapes; not done.)
 - **An empty reply**: id 92277 of the service answers with no data; the board reports an error.
+- **One main-loop stall, not explained**: on a test build before the release, in a run of large
+  downloads, the watchdog once recorded the main loop held for 3 s or more inside the read of an
+  ESP reply. It was not reproduced. The read of a reply is now bounded (4,096 bytes, 250 ms) and
+  a bad reply is counted in `wifi stats`; the count stayed 0 in all checks of the release image,
+  so the cause first suspected (a misframed reply) was not seen.
 - **624 bytes taken once** after the first load from the window. It is not a leak, but where it
   comes from was not found.
 - **Free RAM** is down to about 7.0 KB at the start (7,040 bytes; 9,152 in next-jam-2), and

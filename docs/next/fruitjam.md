@@ -44,6 +44,7 @@ The image reads and writes only inside the folder `/zxspectrum`:
 | Path | What |
 |---|---|
 | `/zxspectrum/nex/` | `.nex` files (any name ending in `.nex`, subfolders allowed). Files that a game reads at run time go next to its `.nex`. |
+| `/zxspectrum/nex/menu/` | a folder of your choice for the `.nex` files with nxc's own menu, apart from the bare files of the same games (see [Games with nxc's menu](#games-with-nxcs-menu)) |
 | `/zxspectrum/nxc/<folder>/<name>.nxb` | the picture packs of nxc patches with Painted scenery, in folders named as on a Next's card (see [Painted scenery](#painted-scenery-the-nxb-picture-packs)) |
 | `/zxspectrum/snapshots/` | `.z80` snapshots |
 | `/zxspectrum/tapes/` | `.tap` and `.tzx` tapes |
@@ -66,7 +67,9 @@ such as `C:` is dropped. A name with `..` is refused, so a game's reads stay und
 See [nxc-build.md](nxc-build.md): `tools/nxc_build.py` runs nxc's converter over your own game
 files and writes the `.nex` files. Copy them to `/zxspectrum/nex`. If the board is running,
 press 5 in the file list to read the folder again. A build with Painted scenery is made with
-nxc's own converter and needs its `.nxb` pack on the card; nxc-build.md has the steps.
+nxc's own converter and needs its `.nxb` pack on the card; nxc-build.md has the steps. With
+`--menu` the script makes one `.nex` per game that carries nxc's own menu, with the cheats and
+the options to choose at each start (see [Games with nxc's menu](#games-with-nxcs-menu)).
 
 ## Using it
 
@@ -218,6 +221,52 @@ next-jam-7 and next-jam-8, and may hold anything in their files). Byte 16 is the
 bytes 17 to 27 are the table. next-jam-7 and next-jam-8 read their 16 bytes of the longer file;
 when they save, they cut the file back to 16 bytes, and next-jam-9 then reads Keys as off with
 the default table. A file of 12, 13 or 16 bytes gives the defaults too.
+
+## Games with nxc's menu
+
+A `.nex` from nxc is either *bare* or carries nxc's own menu. In a bare file the colour set and
+the options are fixed when the file is made, and the cheats are off unless they were asked for
+then. A file with the menu shows it when the game starts, so you choose each time:
+
+- TRAINER: the patch's cheats, such as infinite lives or immunity;
+- OPTIONS: what the patch has of the colour set, the colour clash fix, Enhanced colours, Painted
+  scenery and so on.
+
+`tools/nxc_build.py --menu` makes these files, one for each game
+([nxc-build.md](nxc-build.md#games-with-nxcs-menu---menu)). Put them in a folder of their own,
+such as `/zxspectrum/nex/menu`. A game with Painted scenery reads the same pack as its bare
+build, `/zxspectrum/nxc/<folder>/<name>.nxb`. The menu needs the 2 MB of memory and the 28 MHz of
+the Next image. On the PC harness such files also ran on the core before next-jam-10; only BREAK
+did not work there.
+
+**With a keyboard**: a digit key turns its line on or off, ENTER plays, BREAK leaves. BREAK is
+Caps Shift and Space, or the Pause/Break key of a USB keyboard.
+
+**BREAK goes back to the plain 128K Spectrum** (next-jam-10, Next image only), as "Reset 128K ZX
+Spectrum" of the board's menu does. next-jam-9 and older stop on nxc's menu there: use Reset in
+the board's menu. The menu asks for it through **Next register 0x02**:
+
+- A write with bit 0 (soft reset) or bit 1 (hard reset) set asks for a reset. It is done between
+  two steps of the emulator, not inside the write. Both give the plain 128K start; a Next would
+  start NextZXOS again.
+- Reading the register gives the last reset: 1 soft, 2 hard. It is 2 after the board's own start
+  and after a reset from the menu.
+- The NMI bits (2 and 3) and the bus reset (bit 7) are not there.
+
+**With the pad alone**: nxc's menu reads only the keyboard, but Select is ENTER, so Select starts
+the game with the choices as they are (no cheats). To choose from the pad, use
+[the joystick type Keys](#the-pad-and-the-setting-pad-b) and put the digits of the lines you want
+on buttons, for example B = 1 and X = 6, with Select = Enter.
+
+**Games without a menu build.** Of the patches tried (nxc's main branch at commit c89d925), 149
+gave a menu build. nxc refuses it for four; use their bare files:
+
+- BraveStarr: its `.nex` hands its open file on to the game;
+- both versions of R-Type and one other game: with the menu they need more memory than a Next has.
+
+**Known quirk**: if Caps Shift and Space go down in the same instant, nxc's menu can read Space
+alone, and Space plays, as ENTER does. Press Caps Shift first and hold it. The Pause/Break key
+sends both at once too; on the board it gave the reset.
 
 ## Painted scenery: the .nxb picture packs
 
@@ -632,6 +681,46 @@ frame.
   - The Chase H.Q. soak had 24 sound underruns and 831 early lines in the 20 minutes, at stage
     starts and crashes.
 
+### nxc's menu and register 0x02 (next-jam-10)
+
+With keys and pad reports sent through the control port. The menu builds are those of nxc's main
+branch at commit c89d925.
+
+- **All 149 menu builds on the PC harness**: 149 of 149 showed the menu, went back to the 128K
+  start with BREAK (the same picture as after a reset to 128K), and started the game with ENTER.
+- **The folder on the board**: 151 entries (149 `.nex` files and two text files), listed in
+  sorted order.
+- **The menu's screen** on the board is the same to the pixel as in the harness, in Dizzy 1,
+  Exolon and Cobra.
+- **The choices reach the game**, on the board:
+  - Dizzy 1 with Infinite lives and Enhanced colours: the instruction that takes a life is gone
+    from memory.
+  - Exolon with Infinite lives and no input: the count of lives, read 16 times at every 250th
+    frame, stays at 9 while the player is killed again and again. Without the cheat it counts
+    down.
+  - Cobra with Enhanced colours and Painted scenery: 5 of 5 pictures the same to the pixel as
+    the bare Enhanced Painted build with the same key script.
+  - Against the harness, the other game pictures are the same except where something moves
+    (Dizzy's cloud, one picture of Cobra, Exolon's play area).
+- **BREAK**: Caps Shift and then Space gives the plain 128K start (0 pixels differ from a reset
+  to 128K), and register 0x02 reads 1. The Pause/Break key gives the same.
+- **The pad**: Select alone started Dizzy 1 with no cheat. With the type Keys and B = 1, X = 6,
+  Select = Enter, the two lines were turned on and the game started with them.
+- **Speed**: six games run after ENTER and as bare files, at 50 frames a second with 0 early
+  lines. The longest line took 12,710 of the 21,504 cycles a line has (Dizzy 1 from the menu;
+  8,089 as a bare file).
+- **The release image** (built twice from clean to the same bytes):
+  - `test/menu/menucheck.py`: no check failed. The deepest point of the stack was 3,512 of 4,096
+    bytes, at an entry loaded from the folder of menu builds, whose names are longer; 3,208
+    without that folder.
+  - The test set of 10 games: 10 of 10 at 50 frames a second. Chase H.Q. Orig pace had 80 early
+    lines in that run, and 52, 0 and 0 in three more (this scene varies from run to run).
+  - Dizzy 1, seven pictures: 7 of 7 the same as the PC harness.
+  - No hang record. Free RAM about 5,840 bytes at the start (next-jam-9: 5,960).
+- **PC**: in `test/host/test_next.cpp`, `test_nr02_soft_reset` (nothing happens inside the OUT,
+  the next step is the 128K start, the register reads 1) and `test_nr02_hard_reset` (the same
+  with NEXTREG and bit 1; a write without bits 0 and 1 does nothing).
+
 ### The joystick type Keys and the pad test (next-jam-9)
 
 All with pad reports sent through the control port (`hid pad`, the same path as the pad's own
@@ -974,12 +1063,16 @@ On one network with one access point, on 21 December, with the next-jam-3 releas
   short names would not match the folder names on the Jam's card.
 - **"Up, stick up off" and L and R in the menu with a pad in the hand.** They were tested with
   pad reports sent through the control port.
+- **nxc's menu with a real USB keyboard or a pad in the hand** (next-jam-10). It was tested with
+  keys and pad reports sent through the control port.
+- **All 149 menu builds on the board.** Six games were run there; all 149 ran on the PC harness.
+- **The menu builds on a real Next.**
 - **The Keys screen and the pad test with a pad in the hand** (next-jam-9). They were tested
   with pad reports sent through the control port.
 - **The test set of 10 games on the next-jam-9 image.** It was not run again: next-jam-9 changes
-  only the pad and the menu.
-- **A real USB keyboard on the next-jam-8 image** (and on next-jam-5 to next-jam-7). The file
-  list fixes of next-jam-5 were tested with keys sent through the control port, which take the
+  only the pad and the menu. It was run again on next-jam-10.
+- **A real USB keyboard on the images since next-jam-5.** The file list
+  fixes of next-jam-5 were tested with keys sent through the control port, which take the
   same path as a keyboard's (the HID usage goes into the keyboard report). The faults were found
   with a real keyboard on next-jam-4.
 - The file list fixes in the plain Fruit Jam image and the Pico 1 images: they do not have them.
@@ -1024,9 +1117,10 @@ The open points are also issues of this fork, linked by number below.
   for a folder of 255 entries nearly in order (estimated from the count of card reads).
 - **The stack while a list is made**
   ([issue 3](https://github.com/beniacm/pico-zxspectrum/issues/3)): the deepest point of core 0
-  is 3,432 of its 4,096 bytes in next-jam-6 (3,616 to 3,640 in next-jam-5), so about 660 bytes
-  are left. What is left on that path is upstream's (the key handler, FatFs, the card). A bigger
-  stack would have to move to the main RAM: not done.
+  is 3,512 of its 4,096 bytes in next-jam-10, in a folder with long names (3,432 in next-jam-6,
+  3,616 to 3,640 in next-jam-5), so about 580 bytes are left. What is left on that path is
+  upstream's (the key handler, FatFs, the card). A bigger stack would have to move to the main
+  RAM: not done.
 - **The tape** ([issue 4](https://github.com/beniacm/pico-zxspectrum/issues/4)):
   - A tape plays from when it goes in, so a loader started much later finds it at its end.
     Start the loader first, or load the tape again from the window while the loader waits.
@@ -1102,6 +1196,8 @@ The open points are also issues of this fork, linked by number below.
   joystick type Keys back to off with the default table. A save in next-jam-7 or next-jam-8 does
   the same for Keys.
 - **The joystick type Keys has one table for all games**; there are no tables per game.
+- **BREAK in nxc's menu**: with Caps Shift and Space pressed in the same instant the menu can
+  read Space alone and start the game (see [Games with nxc's menu](#games-with-nxcs-menu)).
 - **One unexplained restart** was seen once, on an earlier test build, and not since.
 - **Corrected (next-jam-4): there was no main-loop stall.** The next-jam-3 notes listed "one
   main-loop stall, not explained", in the read of an ESP reply. That record came from the hang
@@ -1114,12 +1210,13 @@ The open points are also issues of this fork, linked by number below.
   1.7 to 1.8 MB). Up to next-jam-3, a card about 8 times slower than the board's own could have
   made the 8 s watchdog restart the board during a load. next-jam-4 feeds the watchdog for each
   piece it reads.
-- **Free RAM** is about 6.0 KB at the start in next-jam-9 (5,960 bytes; 6,416 in next-jam-8,
-  6,440 in next-jam-7, 6,464 in next-jam-6, 7,040 in next-jam-5, 9,152 in next-jam-2). The `esx`
-  figures of the control port take 452 bytes, the setting "Pad B" 68, L and R in the menu 8, and
-  the Keys and pad test screens 400 bytes of static RAM (296 of data, 104 of code that runs from
-  RAM) and about 56 of heap. In next-jam-6 it was 6,368 bytes after the downloads of the release
-  check.
+- **Free RAM** is about 5.8 KB at the start in next-jam-10 (about 5,840 bytes; 5,960 in
+  next-jam-9, 6,416 in next-jam-8, 6,440 in next-jam-7, 6,464 in next-jam-6, 7,040 in
+  next-jam-5, 9,152 in next-jam-2). The `esx` figures of the control port take 452 bytes, the
+  setting "Pad B" 68, L and R in the menu 8, and the Keys and pad test screens 400 bytes of
+  static RAM (296 of data, 104 of code that runs from RAM) and about 56 of heap. The reset of
+  register 0x02 takes 80 bytes of static RAM (72 of them code that runs from RAM). In
+  next-jam-6 it was 6,368 bytes after the downloads of the release check.
 
 ## Building
 
@@ -1185,13 +1282,14 @@ release from clean (a new build folder) with its date. Do not reuse a build fold
 
 | Release | `SOURCE_DATE_EPOCH` | Date in the menu |
 |---|---|---|
-| next-jam-9, next-jam-8, next-jam-7, next-jam-6, next-jam-5, next-jam-4, next-jam-3 | `1797854400` (21 December 2026, 12:00 UTC) | Dec 21 2026 |
+| next-jam-10, next-jam-9, next-jam-8, next-jam-7, next-jam-6, next-jam-5, next-jam-4, next-jam-3 | `1797854400` (21 December 2026, 12:00 UTC) | Dec 21 2026 |
 | next-jam-2, next-jam-1 | `1797768000` (20 December 2026, 12:00 UTC) | Dec 20 2026 |
 
 Built this way with the versions listed below, each release's tag gives its image byte for byte:
 
 | Image | Release | md5 |
 |---|---|---|
+| `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-10 (tag `next-jam-10`), Next register 0x02 (BREAK in nxc's menu) | `0654c4fc7e5314eb73b7daca9f3fcf98` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-9 (tag `next-jam-9`), the joystick type Keys and the pad test | `2e7570ca9138a098772e7572cbf5a0ef` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-8 (tag `next-jam-8`), "Pad B: Up, stick up off", L and R as page keys in the menu | `67f4e72cb45f9cac78ddfe7169fc3976` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-7 (tag `next-jam-7`), the setting "Pad B" | `1abfb189ca3c276a65876a2b5c47a1d3` |
@@ -1201,10 +1299,10 @@ Built this way with the versions listed below, each release's tag gives its imag
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-3 (tag `next-jam-3`), the downloader | `a0eef4d39bc61a25aedf52aabff43055` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-2 (tag `next-jam-2`), HDMI sound | `1bb62726f5d70a058da8f8bd95162e96` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-1 (tag `next-jam-1`) | `edbbc5cefe29db09f7e74a9cc574337d` |
-| `ZxSpectrumFruitJam_720x576x50Hz.uf2` (plain) | all nine, built with `1797768000` | `5cc30c31f9f3f88bd4dec341b74ccd38` |
+| `ZxSpectrumFruitJam_720x576x50Hz.uf2` (plain) | all ten, built with `1797768000` | `5cc30c31f9f3f88bd4dec341b74ccd38` |
 
 The plain image has not changed since next-jam-1, but its md5 depends on the date it is built
-with: with the date of next-jam-3 to next-jam-9 (`1797854400`) it is
+with: with the date of next-jam-3 to next-jam-10 (`1797854400`) it is
 `874e06532a6e17b9e103b28fde74911e`.
 
 The versions:

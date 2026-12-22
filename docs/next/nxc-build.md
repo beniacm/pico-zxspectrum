@@ -126,12 +126,14 @@ Use the menu with the keyboard:
 - the digit keys of the menu's lines switch a choice on or off;
 - ENTER starts the game;
 - BREAK (CAPS SHIFT and SPACE) leaves the menu: it asks for a soft reset of the Next (Next
-  register 0x02). A Next then starts NextZXOS again; the Fruit Jam's Next image starts the
-  plain 128K Spectrum again, as "Reset 128K ZX Spectrum" of the board's menu does. Images
-  without this (next-jam-8 and older) stop there; use Reset in the board's menu.
+  register 0x02). A Next then starts NextZXOS again. The Fruit Jam's Next image since
+  next-jam-10 starts the plain 128K Spectrum again, as "Reset 128K ZX Spectrum" of the board's
+  menu does. next-jam-9 and older stop there; use Reset in the board's menu.
 
-The pad does not work in nxc's menu: it reads only the keyboard. Once the game runs, the pad
-works as for any `.nex`.
+nxc's menu reads only the keyboard. On the Fruit Jam the pad's Select is ENTER, so it starts the
+game with the choices as they are; to switch lines from the pad, see
+[fruitjam.md](fruitjam.md#games-with-nxcs-menu). Once the game runs, the pad works as for any
+`.nex`.
 
 Put the menu files in their own folder under `/zxspectrum/nex`, such as
 `/zxspectrum/nex/menu`, so that the bare files of the same games stay apart.

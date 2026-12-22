@@ -76,6 +76,8 @@ ZxSpectrum::ZxSpectrum(
   _log(0),
   _files(0),
   _esxDot(false),
+  _nextResetAsked(0),
+  _nextLastReset(2),
   _tapeTrapOn(false),
   _nexRun(false)
 #endif
@@ -182,6 +184,8 @@ void ZxSpectrum::reset(ZxSpectrumType type, int32_t extraRom)
   _extraRom = extraRom;
 #if ZX_SPECTRUM_NEXT
   _nexRun = false;
+  _nextResetAsked = 0;
+  _nextLastReset = 2;
 #endif
   z80Reset();
   _ta32 = 0;
@@ -1382,6 +1386,8 @@ uint32_t __not_in_flash_func(ZxSpectrum::stepTurbo)() {
 
 uint32_t __not_in_flash_func(ZxSpectrum::step)() {
 #if ZX_SPECTRUM_NEXT
+  // A reset asked for by register 0x02, between two steps (not inside the OUT that asked for it)
+  if (__builtin_expect(_nextResetAsked != 0, 0)) nextResetAsked();
   // The speed is in z80StepNext. The steps up to the end of a line at once when nothing needs
   // one step at a time from outside (nextSteps: the same steps, the same order of all they do)
 #if !defined(EAR_PIN) && !defined(ZX_NEXT_OLD_STEP)

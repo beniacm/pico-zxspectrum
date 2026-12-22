@@ -96,6 +96,14 @@ void ZxSpectrum::nextInit() {
   nextSlcLim();
 }
 
+// The reset that register 0x02 asked for (step(), between two steps): the plain 128K start, as
+// "Reset 128K" of the menu and "reset 128" of the control port; register 0x02 then reads which
+void ZxSpectrum::nextResetAsked() {
+  const uint8_t kind = _nextResetAsked;
+  reset(ZxSpectrum128k);
+  _nextLastReset = kind;
+}
+
 // The registers after a reset, as nextreg.txt has them (soft reset)
 void ZxSpectrum::nextReset() {
   _next.reset();
@@ -1436,6 +1444,14 @@ void ZX_NEXT_RUN_B(ZxSpectrum::nextWrite)(uint32_t reg, uint8_t value, uint32_t 
     case ZX_SPECTRUM_NEXT_REG_DISPLAY1:
       writeDisplay1(value);
       return;
+    case 0x02:
+      // Reset. Bit 1 a hard reset, bit 0 a soft reset: on a Next the soft reset starts NextZXOS
+      // again and the hard one reboots the machine; there is neither here, so both give the plain
+      // 128K start, as "Reset 128K" of the menu (nextResetAsked). The NMIs of bits 2 and 3 and the
+      // reset of the expansion bus (bit 7) are not here: logged.
+      if (value & 0x03) _nextResetAsked = (value & 0x02) ? 2 : 1;
+      if (value & 0x9C) nextLog(ZX_NEXT_LOG_REG_WRITE, reg, value);
+      return;
     case 0x03:
       if (value & 0x80) {
         if (!(_nr03 & 0x08)) nextTiming((value >> 4) & 7);
@@ -1546,6 +1562,7 @@ void ZX_NEXT_RUN_B(ZxSpectrum::nextWrite)(uint32_t reg, uint8_t value, uint32_t 
 // A read of a Next register, -1 for the ones that ZxSpectrumNextReg reads
 int32_t ZX_NEXT_RUN_C(ZxSpectrum::nextRead)(uint32_t reg) {
   switch (reg) {
+    case 0x02: return _nextLastReset;        // the last reset: bit 0 soft, bit 1 hard
     case 0x03: return (_nr03 & 0x78) | 0x03; // machine type: +3, as the Next under NextZXOS
     case 0x1E: return (nextRasterLine() >> 8) & 1;
     case 0x1F: return nextRasterLine() & 0xff;

@@ -424,6 +424,42 @@ static void test_esx_automap_off(void) {
   esxTearDown();
 }
 
+// ---------------------------------------------------------------- Register 0x02: the resets
+// A soft reset (bit 0) by port 0x253B, as the BREAK of an nxc menu .nex does it: nothing during
+// the OUT; the next step() gives the plain 128K start, and register 0x02 then reads 1
+static void test_nr02_soft_reset(void) {
+  zx.reset(ZxSpectrum48k);
+  TEST_ASSERT_EQUAL_HEX8(0x02, nrRead(0x02));   // after a reset of the platform: a hard one
+  Z80& z = zx._Z80;
+  // LD BC,0x243B; LD A,2; OUT (C),A; INC B; LD A,1; OUT (C),A; JR $
+  at(0x8000, { 0x01, 0x3B, 0x24, 0x3E, 0x02, 0xED, 0x79, 0x04, 0x3E, 0x01, 0xED, 0x79, 0x18, 0xFE });
+  for (int i = 0; i < 6; ++i) step1();
+  TEST_ASSERT_EQUAL_HEX16(0x800C, Z80_PC(z));
+  TEST_ASSERT_EQUAL(ZxSpectrum48k, zx.type());
+  TEST_ASSERT_EQUAL_HEX8(0x01, zx.readByte(0x8000));
+  zx.step();
+  TEST_ASSERT_EQUAL(ZxSpectrum128k, zx.type());
+  TEST_ASSERT_TRUE(Z80_PC(z) < 0x4000);         // in the ROM
+  TEST_ASSERT_EQUAL_HEX8(0x00, zx.readByte(0x8000));
+  TEST_ASSERT_EQUAL_HEX8(0x01, nrRead(0x02));
+}
+
+// A hard reset (bit 1, with bit 0 too) by NEXTREG: the same start, register 0x02 reads 2; a
+// write without bits 0 and 1 does nothing
+static void test_nr02_hard_reset(void) {
+  Z80& z = zx._Z80;
+  // NEXTREG 0x02,0x00; NEXTREG 0x02,0x03; JR $
+  at(0x8000, { 0xED, 0x91, 0x02, 0x00, 0xED, 0x91, 0x02, 0x03, 0x18, 0xFE });
+  step1();
+  zx.step();
+  TEST_ASSERT_TRUE(Z80_PC(z) >= 0x8000);        // not reset
+  step1();
+  zx.step();
+  TEST_ASSERT_TRUE(Z80_PC(z) < 0x4000);
+  TEST_ASSERT_EQUAL_HEX8(0x00, zx.readByte(0x8000));
+  TEST_ASSERT_EQUAL_HEX8(0x02, nrRead(0x02));
+}
+
 // ---------------------------------------------------------------- The picture
 static uint16_t line[640];
 static uint32_t ulaColour(uint32_t i) { return zx.nextReg()->ulaShown()[i] & 0x1ff; }
@@ -996,5 +1032,7 @@ int main(void) {
   RUN_TEST(test_esx_dot_form);
   RUN_TEST(test_esx_errors);
   RUN_TEST(test_esx_automap_off);
+  RUN_TEST(test_nr02_soft_reset);
+  RUN_TEST(test_nr02_hard_reset);
   return UNITY_END();
 }

@@ -255,6 +255,8 @@ private:
   zx_next_log_t _log;
   ZxNextFiles* _files;          // The files of the esxDOS calls, 0 for none (then RST 8 is the ROM's)
   bool _esxDot;                 // A dot command runs: its esxDOS calls give HL and L, not IX and IXL
+  uint8_t _nextResetAsked;      // Register 0x02 asked for a reset (1 soft, 2 hard): done by step()
+  uint8_t _nextLastReset;       // Register 0x02 read: the last reset (1 soft, 2 hard)
   bool _tapeTrapOn;             // The tape routines are caught now (see tapeTrapUpdate)
   bool _nexRun;                 // A .nex was loaded since the reset: no tape traps (see tapeTrapUpdate)
 
@@ -304,6 +306,7 @@ private:
   void nexScreen(bool layer2, uint8_t nr15, uint8_t timex);
   void nextCtcRun();
   void nextReset();
+  void nextResetAsked();
   uint32_t z80StepNext(uint32_t tstates);
   template<bool defer> uint32_t z80StepNextBody(uint32_t tstates);
   void stepScanlineNext(uint32_t c);

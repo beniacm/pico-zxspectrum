@@ -120,6 +120,10 @@ the options to choose at each start (see [Games with nxc's menu](#games-with-nxc
 
 ## The pad, and the setting "Pad B"
 
+Two USB pads have their own decoder in the image: the DragonRise pad, described first, and since
+next-jam-16 [the Retro Games joystick](#the-retro-games-joystick-and-other-usb-sticks). Every
+other HID joystick or gamepad goes through generic code, described there too.
+
 A DragonRise USB pad (USB id 0079:0006) works like this (the Next image; the plain image has
 the same, without the "Pad B" setting and without L and R in the menu):
 
@@ -154,8 +158,9 @@ run only (not saved; `only` is "Up, stick up off").
   for Kempston and both Sinclair modes.
 - It is for the game only. In the menu the pad works as before (the stick's up still moves the
   cursor).
-- It is for the DragonRise pad only. Other pads go through the generic HID code, where the
-  order of the buttons depends on the pad, so there is no fixed "B"; they are not changed.
+- It is for the DragonRise pad only. It is not applied to the Retro Games joystick (its up always
+  works). Other pads go through the generic HID code, where the order of the buttons depends on
+  the pad, so there is no fixed "B"; they are not changed.
 - Which button is B: bit 6 of byte 5 of the pad's report. That is the bottom one of the four
   face buttons, if they are read as X, A, B, Y from the top, clockwise. On the one pad tried by
   hand that button jumped as wanted. Pads of this kind differ in their printing: if the button
@@ -193,7 +198,10 @@ the DragonRise pad presses one Spectrum key: up, down, left, right, A, B, X, Y, 
 - The defaults (the same as "QAOP + Space"): up Q, down A, left O, right P, A Space; B, X, Y and
   R none; L Space and Select Enter, as before. "Cursor" is 7, 6, 5, 8 for up, down, left, right,
   and 0 for A.
-- In this type the DragonRise pad gives nothing to the Kempston and Sinclair ports, and "Pad B"
+- The Retro Games joystick (next-jam-16) works with it too: its buttons 1 to 8 are A, B, X, Y, L,
+  R, Select and Start here. With the default table only button 1 of the first four has a key
+  (Space); give B, X and Y one if you want them.
+- In this type the DragonRise pad (or that joystick) gives nothing to the Kempston and Sinclair ports, and "Pad B"
   is not used (the menu says "not with Keys"). Another USB pad (generic HID) stays on the port
   of the joystick type chosen before.
 - Choosing Kempston or Sinclair turns Keys off (saved at once).
@@ -225,6 +233,50 @@ next-jam-7 and next-jam-8, and may hold anything in their files). Byte 16 is the
 bytes 17 to 27 are the table. next-jam-7 and next-jam-8 read their 16 bytes of the longer file;
 when they save, they cut the file back to 16 bytes, and next-jam-9 then reads Keys as off with
 the default table. A file of 12, 13 or 16 bytes gives the defaults too.
+
+### The Retro Games joystick, and other USB sticks
+
+Since next-jam-16, in both Fruit Jam images ("Keys", the pad test and `usb desc` are in the Next
+image only).
+
+**The Retro Games joystick** (USB id 1c59:0024) has its own decoder, made from the reports of one
+stick. Up to next-jam-15 it went through the generic code and did not work in games. The stick
+gives the directions. Its eight buttons are counted here in the order they were pressed for the
+recording; which one is where on the stick was not noted, so look at the pad test:
+
+| Button | In the report | In a game | In the menu |
+|---|---|---|---|
+| 1, 2, 3, 4 | byte 5, bits 4 to 7 | fire (Kempston, and both Sinclair types) | choose |
+| 5 | byte 6, bit 0 | SPACE, as the DragonRise's L | Page Up (Next image) |
+| 6 | byte 6, bit 1 | not used, as R | Page Down (Next image) |
+| 7 | byte 6, bit 2 | ENTER, as Select | |
+| 8 | byte 6, bit 3 | opens the menu, as Start | closes the menu |
+
+- What each button does is this firmware's choice; the stick does not say it.
+- The two axes are bytes 0 and 1 (00, 7f at rest, ff). That 00 is left and up is **assumed** from
+  the usual sense and the order of the movements.
+- **Not seen** on the stick: a hat, two buttons at once, a button together with a direction. A
+  hat, if one ever reports, is taken as the DragonRise's; bits 4 to 7 of byte 6 are not used.
+- "Pad B" is not applied to it: "Up, stick up off" would take away the stick's up.
+- The pad test names it, and shows the buttons as A B X Y L R Select Start in the order of the
+  table.
+
+**Any other HID joystick or gamepad** goes through the generic code of pico-hid-host:
+
+- The first stick or the D-pad gives the directions, else the second stick, else the hat.
+- Since next-jam-16 **button 1 and button 2 are both Kempston fire**. Before, only button 2 was:
+  button 1 is bit 7 of upstream's layout for four buttons, which most games do not look at (it
+  still sets that bit as well). Buttons 3 and 4 are bits 5 and 6. With the Sinclair types all four
+  were fire already.
+- Button 4 together with button 2 opens the menu, as before; with button 1 it now does too.
+- Some sticks name the X axis several times in one item of their descriptor. The last one counted
+  before, which can be a copy of the other axis: then left and right give nothing. Now the first X
+  and the first Y count.
+- Xbox type pads (not HID) are unchanged: there button A is bit 7 and button B is fire.
+- "Pad B" and "Keys" do not act on these. The pad test shows their id and the directions.
+
+If a stick does not work, send the output of `jamctl.py usb` (while something is held) and
+`jamctl.py usb desc` with the report.
 
 ## Games with nxc's menu
 
@@ -600,6 +652,8 @@ port under `/sys/class/tty` (Linux). The commands most people need:
 | `jamctl.py help` | the list of all the board's commands |
 | `jamctl.py dcache` | (Next image, next-jam-5) the last file list the menu made: entries, card reads, time, sorted or not. `dcache limit <n>` (for tests) leaves folders of more than n entries unsorted; `dcache limit 0` goes back to the heap's limit |
 | `jamctl.py esx` | (Next image, next-jam-6) the esxDOS calls of the program: the calls of each kind, the bytes, the errors, the total time and the longest call (its code, bytes and frame), the files open now, the longest turn of the main loop and the free RAM. `esx log` adds the last 32 calls (frame, code, bytes, time, result); `esx reset` sets the figures to 0 |
+| `jamctl.py usb` | the USB devices by id, with "DragonRise pad" or "Retro Games joystick"; the last report of any device in hex; what the pads with a decoder give |
+| `jamctl.py usb desc` | (Next image, next-jam-16) the HID report descriptor of each interface in hex, as it was read when the device was plugged in (the first 400 bytes) |
 | `jamctl.py padb up` | (Next image, next-jam-7) the setting "Pad B" for this run: `fire`, `up` or (next-jam-8) `only` for "Up, stick up off"; alone it shows it. Not saved: the menu item saves it |
 | `jamctl.py padkeys` | (Next image, next-jam-9) the joystick type Keys: alone it shows the type, whether a screen has the pad, and the table. `padkeys on` or `off`, `padkeys preset 0` or `1` (QAOP + Space, Cursor), and `padkeys <control> <key>` (controls `up down left right a b x y l r select`; keys `a` to `z`, `0` to `9`, `enter`, `space`, `caps`, `sym`, or `none`) set them for this run. Not saved: the menu saves them |
 | `jamctl.py hangclear` | (Next image) clears the record of a hang of the main loop. The record stays in the RAM over restarts (not over power-off), so clear it before a check. |
@@ -734,6 +788,22 @@ frame.
     no fault, the display never ran dry, and the chip stayed at 39 to 42.7 degrees C.
   - The Chase H.Q. soak had 24 sound underruns and 831 early lines in the 20 minutes, at stage
     starts and crashes.
+
+### The Retro Games joystick (next-jam-16)
+
+- **The reports** came from one stick on a board running next-jam-15's image, through `usb`: rest,
+  the four directions, the four diagonals and the eight buttons, one at a time.
+- **On a board: not yet tried.** The decoder, the generic path and `usb desc` have only run in
+  tests on the PC.
+- **PC**: `test/host/test_fruitjam_pad.cpp` has six more tests (19 in all). `test_retro_seen` feeds
+  the 17 reports of the stick; `test_retro_pad_b` checks that no value of "Pad B" changes what it
+  gives; `test_generic_fire` and `test_generic_first_x_and_y` run pico-hid-host's descriptor parser
+  and `ZxSpectrumHidJoystick` with made-up descriptors.
+- **Why it did not work before**, from the code: buttons 1, 3 and 4 were not Kempston fire, only
+  button 2 was. The directions depend on the stick's descriptor, which was not read. Public
+  mappings of this stick for PCs have its two axes as numbers 0 and 4, which fits a descriptor
+  that names X four times and then Y; with that one, left and right gave nothing, up gave up and
+  left, and down gave down and right.
 
 ### Timing, tapes, sound, memory and big files (next-jam-15)
 
@@ -1151,6 +1221,7 @@ On one network with one access point, on 21 December, with the next-jam-3 releas
 
 ## Not tested
 
+- **All of next-jam-16 on a board**: see [above](#the-retro-games-joystick-next-jam-16).
 - **The release image of next-jam-15 on a board** (see
   [its tests](#timing-tapes-sound-memory-and-big-files-next-jam-15)): the same source built with
   `FJ_BOOT_MENU` is what ran.
@@ -1328,7 +1399,7 @@ The open points are also issues of this fork, linked by number below.
   1.7 to 1.8 MB). Up to next-jam-3, a card about 8 times slower than the board's own could have
   made the 8 s watchdog restart the board during a load. next-jam-4 feeds the watchdog for each
   piece it reads.
-- **Free RAM** is about 11.3 KB at the start in next-jam-15 (three colour tables that nothing
+- **Free RAM** is about 11.3 KB at the start in next-jam-15 (next-jam-16 takes 144 bytes more; three colour tables that nothing
   reads are out, and the text typed by the control port is in the PSRAM). It was about 5.8 KB in
   next-jam-10 (about 5,840 bytes; 5,960 in
   next-jam-9, 6,416 in next-jam-8, 6,440 in next-jam-7, 6,464 in next-jam-6, 7,040 in
@@ -1369,8 +1440,9 @@ Then:
 
 The images are in `build-jam/bin/fruitjam/`.
 
-The host tests of the core (`test/host`; cmake and gcc, with Unity, Z80, Zeta and
-pico-emu-utils in the folder beside pico-zxspectrum) include the esxDOS calls of the Next image:
+The host tests of the core (`test/host`; cmake and gcc, with Unity, Z80, Zeta,
+pico-emu-utils and, since next-jam-16, pico-hid-host with its patch in the folder beside
+pico-zxspectrum) include the esxDOS calls of the Next image:
 the program form (IX, IXL), the dot command form (HL, L), the returns and the error numbers:
 
     cmake -S test/host -B build/host && make -C build/host && (cd build/host && ctest)
@@ -1408,6 +1480,7 @@ release from clean (a new build folder) with its date. Do not reuse a build fold
 
 | Release | `SOURCE_DATE_EPOCH` | Date in the menu |
 |---|---|---|
+| next-jam-16 | `1798200000` (25 December 2026, 12:00 UTC) | Dec 25 2026 |
 | next-jam-15 | `1797940800` (22 December 2026, 12:00 UTC) | Dec 22 2026 |
 | next-jam-10, next-jam-9, next-jam-8, next-jam-7, next-jam-6, next-jam-5, next-jam-4, next-jam-3 | `1797854400` (21 December 2026, 12:00 UTC) | Dec 21 2026 |
 | next-jam-2, next-jam-1 | `1797768000` (20 December 2026, 12:00 UTC) | Dec 20 2026 |
@@ -1416,6 +1489,8 @@ Built this way with the versions listed below, each release's tag gives its imag
 
 | Image | Release | md5 |
 |---|---|---|
+| `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-16 (candidate), the Retro Games joystick, button 1 as fire | `7eb54b90c600b16f471d540193a18279` |
+| the same target with `-DFJ_BOOT_MENU=ON` | next-jam-16 (candidate) | `9a491fcadfd8702d07ef1020a33502d8` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-15 (tag `next-jam-15`), timing, tapes, memory, big files | `f41d8b580ea47654827d9fcadc204d96` |
 | the same target with `-DFJ_BOOT_MENU=ON` | next-jam-15, the image that ran on the board | `4830594edb873360ae0f3e54d79876f4` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-10 (tag `next-jam-10`), Next register 0x02 (BREAK in nxc's menu) | `0654c4fc7e5314eb73b7daca9f3fcf98` |
@@ -1428,6 +1503,7 @@ Built this way with the versions listed below, each release's tag gives its imag
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-3 (tag `next-jam-3`), the downloader | `a0eef4d39bc61a25aedf52aabff43055` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-2 (tag `next-jam-2`), HDMI sound | `1bb62726f5d70a058da8f8bd95162e96` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-1 (tag `next-jam-1`) | `edbbc5cefe29db09f7e74a9cc574337d` |
+| `ZxSpectrumFruitJam_720x576x50Hz.uf2` (plain) | next-jam-16 (candidate) | `f0083f218900233b8ce4dcda620d53c0` |
 | `ZxSpectrumFruitJam_720x576x50Hz.uf2` (plain) | next-jam-15 | `58e41f8c6cc7ae173bffe6a3ad291a8a` |
 | `ZxSpectrumFruitJam_720x576x50Hz.uf2` (plain) | next-jam-1 to next-jam-10, built with `1797768000` | `5cc30c31f9f3f88bd4dec341b74ccd38` |
 
@@ -1457,6 +1533,7 @@ The files of this fork are MIT, as pico-zxspectrum is, with these exceptions:
 | `tools/z80asm_gen.py` | LGPL-3.0-or-later | the generator of the file above |
 | `src/fruitjam/audio_i2s128.pio` | BSD-3-Clause | `audio_i2s.pio` of pico-extras (Raspberry Pi (Trading) Ltd., its notice kept), changed to 4 PIO cycles a bit for exactly 48,000 Hz |
 | `src/fruitjam/FruitJamWifi.c` | MIT | the order of the SPI steps of the NINA protocol is adapted from `spi_drv.cpp` of the esp32spi driver of [pimoroni-pico](https://github.com/pimoroni/pimoroni-pico): Copyright (c) 2021 Pimoroni Ltd, MIT. Its notice is kept in the file. |
+| `test/host/stub/tusb.h` and the three headers beside it that include it | MIT | new (next-jam-16): a stand-in for TinyUSB in the host tests |
 | `patches/pico-hid-host-fruitjam.patch`, `patches/Pico-PIO-USB-fruitjam.patch` | MIT, as the projects they change | changes to those projects |
 | `patches/pico-dvi-menu-fruitjam.patch` | MIT (our added lines) | a change to pico-dvi-menu, whose repository has no licence statement. Zero-context form for commit 66ca27c: our lines and, of the library, only file names, blob ids and line numbers; no line of its text. The library is not redistributed here and remains its author's. |
 | `patches/pico-emu-utils-fruitjam.patch` | MIT (our added lines) | a change to pico-emu-utils, whose repository has no licence statement. Zero-context form for commit f989ab8, the same way as the row above. |

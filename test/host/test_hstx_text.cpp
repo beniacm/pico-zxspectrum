@@ -102,16 +102,16 @@ static Result runFrames(uint32_t m, uint32_t frames, uint32_t cost, const uint8_
   return { ZxHstxRenderLoopStats(false).missedLines - before, sourceCalls };
 }
 
-static uint8_t bits[ZX_STATS_ROWS * ZX_STATS_COLS];
+static uint8_t bits[ZX_STATS_HEIGHT * ZX_STATS_COLS];
 
-void setUp(void) { zxStatsBitmap(bits, "50.0/50fps The quick brown fox", PicoFontCushion); }
+void setUp(void) { zxStatsBitmap(bits, "50.0/50fps The quick brown fox", PicoFontCushion); zxStatsBitmap(bits + ZX_STATS_ROWS * ZX_STATS_COLS, "1s/10s/all jumps over", PicoFontCushion); }
 void tearDown(void) {}
 
 static void checkFrame(uint32_t top, uint32_t textAt, bool half = false) {
   const uint32_t lines = modeLines();
   for (uint32_t y = 0; y < lines; ++y) {
     uint32_t want[HSTX_PIXELS / 2];
-    if (y - textAt < ZX_STATS_ROWS) {
+    if (y - textAt < ZX_STATS_HEIGHT) {
       zxStatsPixels(bits, y - textAt, (uint16_t*)want);
     }
     else {
@@ -136,7 +136,7 @@ static void test_case() {
       checkFrame(16, 1000);
       break;
     }
-    case 1: {   // On at 720x576: the 8 lines below the area, nothing else changed, every line of the area drawn
+    case 1: {   // On at 720x576: the 16 lines below the area, nothing else changed, every line of the area drawn
       const Result r = runFrames(0, 5, 8000, bits);
       TEST_ASSERT_EQUAL(0, r.missed);
       TEST_ASSERT_GREATER_OR_EQUAL(5 * 256, r.calls);
@@ -146,7 +146,7 @@ static void test_case() {
     case 2: {   // 720x480: in the border below the paper
       const Result r = runFrames(1, 5, 8000, bits);
       TEST_ASSERT_EQUAL(0, r.missed);
-      checkFrame((uint32_t)-8, 228);
+      checkFrame((uint32_t)-8, 224);
       break;
     }
     case 3: {   // The menu: no text

@@ -29,8 +29,8 @@ static const char* zx_stats_n(char* b, uint32_t n, uint32_t v) {
 }
 
 static const char* zx_stats_count(char* b, uint32_t n, const ZxStatsCount& c) {
-  char t[2][8];
-  snprintf(b, n, "%s/%s", zx_stats_n(t[0], sizeof(t[0]), c.second), zx_stats_n(t[1], sizeof(t[1]), c.total));
+  char t[3][8];
+  snprintf(b, n, "%s/%s/%s", zx_stats_n(t[0], sizeof(t[0]), c.second), zx_stats_n(t[1], sizeof(t[1]), c.ten), zx_stats_n(t[2], sizeof(t[2]), c.total));
   return b;
 }
 
@@ -42,7 +42,7 @@ static const char* zx_stats_mhz(char* b, uint32_t n, uint32_t khz) {
 }
 
 uint32_t zxStatsText(char* to, const ZxStatsValues& v) {
-  char a[24], b[24], c[24];
+  char a[24], b[24];
   const uint32_t size = ZX_STATS_COLS + 1;
   uint32_t n = 0;
   const auto add = [&](int k) { n += k < 0 ? 0 : (uint32_t)k; if (n > size - 1) n = size - 1; };
@@ -56,13 +56,20 @@ uint32_t zxStatsText(char* to, const ZxStatsValues& v) {
   }
   else add(snprintf(to, size, "0/%lufps no frame ended ", (unsigned long)v.display));
   if (v.capKhz && v.capKhz < v.khz) add(snprintf(to + n, size - n, "%lu/", (unsigned long)((v.capKhz + 500) / 1000)));
-  add(snprintf(to + n, size - n, "%sMHz miss %s late %s snd %s", zx_stats_mhz(b, sizeof(b), v.khz),
-    zx_stats_count(a, sizeof(a), v.missed), zx_stats_count(c, sizeof(c), v.late), ""));
-  add(snprintf(to + n, size - n, "%s", zx_stats_count(a, sizeof(a), v.sound)));
+  add(snprintf(to + n, size - n, "%sMHz", zx_stats_mhz(b, sizeof(b), v.khz)));
   // These two whole or not at all
   if (v.extra && n + 1 + strlen(v.extra) < size) add(snprintf(to + n, size - n, " %s", v.extra));
-  if (snprintf(a, sizeof(a), " %lu.%luK", (unsigned long)(v.freeRam / 1024), (unsigned long)(v.freeRam % 1024 * 10 / 1024)) < (int)(size - n)) add(snprintf(to + n, size - n, "%s", a));
+  if (snprintf(a, sizeof(a), " free %lu.%luK", (unsigned long)(v.freeRam / 1024), (unsigned long)(v.freeRam % 1024 * 10 / 1024)) < (int)(size - n)) add(snprintf(to + n, size - n, "%s", a));
   return n;
+}
+
+uint32_t zxStatsEvents(char* to, const ZxStatsValues& v) {
+  char a[24], b[24], c[24];
+  const uint32_t size = ZX_STATS_COLS + 1;
+  int n = snprintf(to, size, "1s/10s/all miss %s late %s snd gap %s", zx_stats_count(a, sizeof(a), v.missed),
+    zx_stats_count(b, sizeof(b), v.late), zx_stats_count(c, sizeof(c), v.sound));
+  if (v.hasCut && n < (int)size) n += snprintf(to + n, size - n, " cut %s", zx_stats_count(a, sizeof(a), v.cut));
+  return n < (int)size ? n : size - 1;
 }
 
 void zxStatsBitmap(uint8_t* bits, const char* text, const uint8_t* font) {

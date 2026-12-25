@@ -123,10 +123,11 @@ the options to choose at each start (see [Games with nxc's menu](#games-with-nxc
 
 ## The statistics line
 
-Since next-jam-17, in the Next image. One line of small text in the border below the picture, with
-the figures of the past second:
+Since next-jam-17, in the Next image. Two lines of small text in the border below the picture, made
+new each second:
 
-    50.0/50fps 19.9/20.0/21.3ms cpu 7.0/7.2/9.1 28MHz miss 0/0 late 0/0 snd 0/0 9.4K
+    50.0/50fps 19.9/20.0/21.3ms cpu 7.0/7.2/9.1 28MHz free 8.5K
+    1s/10s/all miss 0/0/0 late 0/0/0 snd gap 0/0/0
 
 | Figure | What it is |
 |---|---|
@@ -134,22 +135,31 @@ the figures of the past second:
 | `19.9/20.0/21.3ms` | the time of a frame of the machine: shortest, mean, longest. 20.0 is the nominal time at 50 Hz. One long frame (a slow read of the card, a picture taken by the control port) shows in the third figure when the mean still looks right |
 | `cpu 7.0/7.2/9.1` | the part of that time the emulator worked, in ms: shortest, mean, longest. The rest is the headroom |
 | `28MHz` | the CPU speed the program has set; `21/28MHz` when the board gives it less |
-| `miss 0/0` | lines the display showed twice because the next one was not ready: in the second / since the line was switched on |
-| `late 0/0` | lines drawn before the emulated CPU had got to them, counted the same way |
-| `snd 0/0` | blocks of sound that were not ready in time, counted the same way |
-| `9.4K` | free RAM (left out when the line is full) |
+| `free 8.5K` | free RAM |
+
+The second line counts events, each in the last second / the last ten seconds / since the display was
+switched on (from 10,000 on as `12k`):
+
+| Figure | What it counts |
+|---|---|
+| `miss 0/0/0` | lines the display showed twice because the next one was not ready |
+| `late 0/0/0` | lines drawn before the emulated CPU had got to them |
+| `snd gap 0/0/0` | skipped sound: blocks of 256 samples (5.3 ms) that were not ready in time, sent as silence |
+
+The other kind of skipped sound, samples left out because there is no room for them, is not counted in
+this image, so it is not shown.
 
 - **Switching**: F7 alone, outside the menu (Ctrl or Alt with F7 stay quick save and load 7). No
   machine of the emulator used F7. The key is not taken from the program: F7 is no Spectrum key.
-  It is off after each start: the setting is not saved.
-- **Place**: at 720x576 the 8 lines below the area of 256 lines. 720x480 shows no line below that
-  area, so there it covers 8 lines of the border below the paper; a program that draws in its
-  border loses them. It is not shown in the menu. A display that cuts off its edge may hide it.
+  F7 switches both lines together. They are off after each start: the setting is not saved.
+- **Place**: at 720x576 the 16 lines below the area (the last ones of the picture) of 256 lines. 720x480 shows no line below that
+  area, so there it covers 16 lines of the border below the paper; a program that draws in its
+  border loses them. They are not shown in the menu. A display that cuts off its edge may hide them.
 - **Pauses**: the time in the menu does not count as a long frame.
 - **Cost**: when off, a few instructions for each line and a test for each frame and each second. When on, the text is made
-  once a second and the renderer only turns its bits into pixels, for 8 lines a frame; the machine is
+  once a second and the renderer only turns its bits into pixels, for 16 lines a frame; the machine is
   not stopped. In the second in which the figures change, a frame may show parts of both texts.
-  It takes 1,520 bytes of RAM, on or off: 976 for the bitmap, the text, the counters and the menu
+  It takes 2,468 bytes of RAM, on or off: 1,924 for the bitmap, the text, the counters and the menu
   item, and 544 of code in the parts of the firmware that run from RAM.
 
 ## The pad, and the setting "Pad B"

@@ -5,6 +5,7 @@
 #include "ZxStatsLine.h"
 #include "PicoFontCushion.h"
 #include <string.h>
+#include <initializer_list>
 
 void setUp(void) {}
 void tearDown(void) {}
@@ -38,7 +39,24 @@ static void test_count() {
   c.take(1003);
   TEST_ASSERT_EQUAL(3, c.second); TEST_ASSERT_EQUAL(3, c.total);
   c.take(1003);
-  TEST_ASSERT_EQUAL(0, c.second); TEST_ASSERT_EQUAL(3, c.total);
+  TEST_ASSERT_EQUAL(0, c.second); TEST_ASSERT_EQUAL(3, c.ten); TEST_ASSERT_EQUAL(3, c.total);
+  // The window: the last ten seconds, against a plain sum
+  c.begin(77);
+  uint32_t now = 77, all[40];
+  for (uint32_t i = 0; i < 40; ++i) {
+    all[i] = i % 7 == 3 ? i * 100 : i & 1;
+    now += all[i];
+    c.take(now);
+    uint32_t ten = 0;
+    for (uint32_t k = i < 9 ? 0 : i - 9; k <= i; ++k) ten += all[k];
+    TEST_ASSERT_EQUAL(all[i], c.second); TEST_ASSERT_EQUAL(ten, c.ten); TEST_ASSERT_EQUAL(now - 77, c.total);
+  }
+  // A second beyond the ring's 16 bits: the window holds 65535 of it and lets go of the same
+  c.begin(0);
+  c.take(100000);
+  TEST_ASSERT_EQUAL(100000, c.second); TEST_ASSERT_EQUAL(65535, c.ten);
+  for (uint32_t i = 0; i < 10; ++i) c.take(100000);
+  TEST_ASSERT_EQUAL(0, c.ten); TEST_ASSERT_EQUAL(100000, c.total);
   c.begin(0xfffffffeu);
   c.take(1);
   TEST_ASSERT_EQUAL(3, c.second); TEST_ASSERT_EQUAL(3, c.total);
@@ -48,14 +66,14 @@ static void test_text_steady() {
   char t[ZX_STATS_COLS + 1];
   ZxStatsValues v = steady();
   zxStatsText(t, v);
-  TEST_ASSERT_EQUAL_STRING("50.0/50fps 18.7/20.0/21.3ms cpu 7.0/7.2/7.5 28MHz miss 0/0 late 0/0 snd 0/0 10.8K", t);
+  TEST_ASSERT_EQUAL_STRING("50.0/50fps 18.7/20.0/21.3ms cpu 7.0/7.2/7.5 28MHz free 10.8K", t);
   v.khz = 3500; v.capKhz = 28000;
   zxStatsText(t, v);
   TEST_ASSERT_NOT_NULL(strstr(t, " 3.5MHz "));
   v.khz = 28000; v.capKhz = 21400; v.extra = "mix";
   zxStatsText(t, v);
   TEST_ASSERT_NOT_NULL(strstr(t, " 21/28MHz "));
-  TEST_ASSERT_NOT_NULL(strstr(t, " snd 0/0 mix 10.8K"));
+  TEST_ASSERT_NOT_NULL(strstr(t, "MHz mix free 10.8K"));
 }
 
 // One long frame: the mean hardly moves, the largest shows it; a Pentagon has 20.5 ms
@@ -64,9 +82,8 @@ static void test_text_stall() {
   ZxStatsValues v = steady();
   v.frame.clear(); v.work.clear(); v.frames = 0;
   for (uint32_t i = 0; i < 43; ++i) { v.frame.add(i == 20 ? 143000 : 20480); v.work.add(9000); ++v.frames; }
-  v.missed.begin(0); v.missed.take(12); v.missed.take(15);
   zxStatsText(t, v);
-  TEST_ASSERT_EQUAL_STRING("42.9/50fps 20.5/23.3/143ms cpu 9.0/9.0/9.0 28MHz miss 3/15 late 0/0 snd 0/0 10.8K", t);
+  TEST_ASSERT_EQUAL_STRING("42.9/50fps 20.5/23.3/143ms cpu 9.0/9.0/9.0 28MHz free 10.8K", t);
 }
 
 static void test_text_stopped() {
@@ -74,29 +91,49 @@ static void test_text_stopped() {
   ZxStatsValues v = steady();
   v.frames = 0; v.frame.clear(); v.work.clear();
   zxStatsText(t, v);
-  TEST_ASSERT_EQUAL_STRING("0/50fps no frame ended 28MHz miss 0/0 late 0/0 snd 0/0 10.8K", t);
+  TEST_ASSERT_EQUAL_STRING("0/50fps no frame ended 28MHz free 10.8K", t);
+}
+
+static void test_events() {
+  char t[ZX_STATS_COLS + 1];
+  ZxStatsValues v = steady();
+  zxStatsEvents(t, v);
+  TEST_ASSERT_EQUAL_STRING("1s/10s/all miss 0/0/0 late 0/0/0 snd gap 0/0/0", t);
+  v.missed.begin(0); v.missed.take(12); v.missed.take(15);
+  for (uint32_t i = 0; i < 9; ++i) v.missed.take(15);
+  v.sound.begin(5); v.sound.take(7);
+  v.hasCut = true;
+  v.cut.begin(0); v.cut.take(56789);
+  zxStatsEvents(t, v);
+  TEST_ASSERT_EQUAL_STRING("1s/10s/all miss 0/3/15 late 0/0/0 snd gap 2/2/2 cut 56k/56k/56k", t);
 }
 
 // The largest numbers there can be: cut off at the end, nothing written after it
 static void test_text_long() {
   char t[ZX_STATS_COLS + 1 + 16];
-  memset(t, 0x55, sizeof(t));
   ZxStatsValues v = steady();
   v.frames = 1; v.display = 0xffffffffu; v.khz = v.freeRam = 0xffffffffu; v.capKhz = 0xfffffffeu;
   v.frame.clear(); v.frame.add(0xffffffffu); v.work.clear(); v.work.add(0xffffffffu);
-  v.missed.second = v.missed.total = v.late.second = v.late.total = v.sound.second = v.sound.total = 0xffffffffu;
-  const uint32_t n = zxStatsText(t, v);
-  TEST_ASSERT_EQUAL(ZX_STATS_COLS, n);
-  TEST_ASSERT_EQUAL(0, t[ZX_STATS_COLS]);
-  TEST_ASSERT_EQUAL(ZX_STATS_COLS, strlen(t));
-  for (uint32_t i = ZX_STATS_COLS + 1; i < sizeof(t); ++i) TEST_ASSERT_EQUAL_HEX8(0x55, t[i]);
-  // A bad second of a heavy game: all counts are there, the free RAM has no room
+  v.extra = "mix"; v.hasCut = true;
+  for (ZxStatsCount* c : { &v.missed, &v.late, &v.sound, &v.cut }) c->second = c->ten = c->total = 9999999;
+  for (uint32_t line = 0; line < 2; ++line) {
+    memset(t, 0x55, sizeof(t));
+    const uint32_t n = line ? zxStatsEvents(t, v) : zxStatsText(t, v);
+    TEST_ASSERT_LESS_OR_EQUAL(ZX_STATS_COLS, n);
+    TEST_ASSERT_EQUAL(n, strlen(t));
+    for (uint32_t i = ZX_STATS_COLS + 1; i < sizeof(t); ++i) TEST_ASSERT_EQUAL_HEX8(0x55, t[i]);
+  }
+  TEST_ASSERT_EQUAL(ZX_STATS_COLS, strlen(t));   // (the counts are longer than the line here)
+  // A bad second of a heavy game: all of it has room
   v = steady();
-  v.capKhz = 21400;
+  v.capKhz = 21400; v.extra = "mix"; v.hasCut = true;
   v.frame.max = 143000; v.work.max = 141000;
-  v.missed.second = 312; v.missed.total = 9999; v.late.second = 1234; v.late.total = 56789; v.sound.second = 9; v.sound.total = 99;
+  v.missed.second = 312; v.missed.ten = 3120; v.missed.total = 9999; v.late.second = 1234; v.late.ten = 9876; v.late.total = 56789;
+  v.sound.second = 9; v.sound.ten = 99; v.sound.total = 999; v.cut.second = 123; v.cut.ten = 1234; v.cut.total = 12345;
   zxStatsText(t, v);
-  TEST_ASSERT_EQUAL_STRING("50.0/50fps 18.7/20.0/143ms cpu 7.0/7.2/141 21/28MHz miss 312/9999 late 1234/56k snd 9/99", t);
+  TEST_ASSERT_EQUAL_STRING("50.0/50fps 18.7/20.0/143ms cpu 7.0/7.2/141 21/28MHz mix free 10.8K", t);
+  zxStatsEvents(t, v);
+  TEST_ASSERT_EQUAL_STRING("1s/10s/all miss 312/3120/9999 late 1234/9876/56k snd gap 9/99/999 cut 123/1234/12k", t);
 }
 
 static void test_pixels() {
@@ -125,6 +162,7 @@ int main(void) {
   RUN_TEST(test_text_steady);
   RUN_TEST(test_text_stall);
   RUN_TEST(test_text_stopped);
+  RUN_TEST(test_events);
   RUN_TEST(test_text_long);
   RUN_TEST(test_pixels);
   return UNITY_END();

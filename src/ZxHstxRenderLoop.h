@@ -71,7 +71,7 @@ ZxHstxRenderStats ZxHstxRenderLoopStats(bool reset);
 // Change the mode at the end of a frame: 0 720x576 50 Hz, 1 720x480 60 Hz
 void ZxHstxRenderLoopMode(uint32_t mode);
 
-// ZX_HSTX_OVERLAY: a line of text on the picture, 8 lines of 90 bytes (see ZxStatsLine.h), or 0. It is
+// ZX_HSTX_OVERLAY: two lines of text on the picture, 16 lines of 90 bytes (see ZxStatsLine.h), or 0. It is
 // in the border below the area, at 720x480 in the border below the paper; not while the menu is shown
 void ZxHstxRenderLoopOverlay(const uint8_t* bits);
 

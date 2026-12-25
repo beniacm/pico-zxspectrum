@@ -12,9 +12,14 @@
 volatile bool fj_stats_on;
 bool fj_stats_skip;
 
-static uint8_t fj_stats_bits[ZX_STATS_ROWS * ZX_STATS_COLS];   // (core 1 reads it: in the RAM)
-static char fj_stats_line[ZX_STATS_COLS + 1];
+static uint8_t fj_stats_bits[ZX_STATS_HEIGHT * ZX_STATS_COLS];   // (core 1 reads it: in the RAM)
+static char fj_stats_line[ZX_STATS_LINES][ZX_STATS_COLS + 1];
 static ZxStatsValues fj_stats;
+
+static void fj_stats_draw(const char* a, const char* b) {
+  zxStatsBitmap(fj_stats_bits, a, PicoFontCushion);
+  zxStatsBitmap(fj_stats_bits + ZX_STATS_ROWS * ZX_STATS_COLS, b, PicoFontCushion);
+}
 
 static void fj_stats_clear() {
   fj_stats.frames = 0;
@@ -27,7 +32,7 @@ void fj_stats_set(bool on) {
   if (!on) {
     ZxHstxRenderLoopOverlay(0);
     fj_stats_on = false;
-    fj_stats_line[0] = 0;
+    fj_stats_line[0][0] = fj_stats_line[1][0] = 0;
     return;
   }
   const ZxHstxRenderStats v = ZxHstxRenderLoopStats(false);
@@ -37,7 +42,8 @@ void fj_stats_set(bool on) {
   fj_stats_clear();
   fj_stats_skip = true;
   // Until the first second is over: what the numbers are
-  zxStatsBitmap(fj_stats_bits, "machine/display fps, min/mean/max ms of a frame, cpu: work in it; counts: second/total", PicoFontCushion);
+  fj_stats_draw("fps: machine/display; min/mean/max ms of a frame, cpu: work in it; CPU speed",
+    "events in 1 s/10 s/since on: lines missed, lines late, sound gaps (blocks)");
   fj_stats_on = true;
   ZxHstxRenderLoopOverlay(fj_stats_bits);
 }
@@ -60,8 +66,10 @@ void fj_stats_second(uint32_t displayFrames, uint32_t khz, uint32_t freeRam) {
   fj_stats.khz = khz;
   fj_stats.capKhz = cap;
   fj_stats.freeRam = freeRam;
-  zxStatsText(fj_stats_line, fj_stats);
-  zxStatsBitmap(fj_stats_bits, fj_stats_line, PicoFontCushion);
+  // (This image does not count samples left out: hasCut stays false)
+  zxStatsText(fj_stats_line[0], fj_stats);
+  zxStatsEvents(fj_stats_line[1], fj_stats);
+  fj_stats_draw(fj_stats_line[0], fj_stats_line[1]);
   fj_stats_clear();
 }
 
@@ -75,7 +83,7 @@ void fj_stats_key(const hid_keyboard_report_t* report, const hid_keyboard_report
   if (now && !was) fj_stats_set(!fj_stats_on);
 }
 
-const char* fj_stats_text() { return fj_stats_line; }
+const char* fj_stats_text(uint32_t line) { return fj_stats_line[line]; }
 
 // For the menu (ZxSpectrumMenu.cpp)
 bool zx_menu_stats() { return fj_stats_on; }

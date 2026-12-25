@@ -2,15 +2,19 @@
 // Copyright (c) 2026 pico-zxspectrum contributors
 #pragma once
 
-// A line of statistics on the picture: the numbers of the past second, their text, the text as a
+// Two lines of statistics on the picture: the numbers of the past second, their text, the text as a
 // bitmap, and the bitmap as pixels. Nothing here knows the board (fruitjam/FruitJamStats.cpp does).
 // The text and the bitmap are made once a second; the renderer only turns the bits of one line into
-// pixels (zxStatsPixels), for the 8 lines of the text.
+// pixels (zxStatsPixels), for the 16 lines of the text.
 
 #include <stdint.h>
+#include <string.h>
 
 #define ZX_STATS_COLS 90    // Characters: 720 pixels
 #define ZX_STATS_ROWS 8     // Lines of a character
+#define ZX_STATS_LINES 2    // Lines of text
+#define ZX_STATS_HEIGHT (ZX_STATS_ROWS * ZX_STATS_LINES)
+#define ZX_STATS_WINDOW 10  // Seconds of the longer window of the counts
 
 // Smallest, mean and largest of a time in us
 struct ZxStatsSpan {
@@ -23,11 +27,22 @@ struct ZxStatsSpan {
   }
 };
 
-// A count that only goes up: what the past second added, and all since the start of the statistics
+// A count that only goes up: what the past second added, the past ten seconds (or fewer, after the
+// start), and all since the start of the statistics. take() is for once a second
 struct ZxStatsCount {
-  uint32_t start, last, second, total;
-  void begin(uint32_t now) { start = last = now; second = total = 0; }
-  void take(uint32_t now) { second = now - last; total = now - start; last = now; }
+  uint32_t start, last, second, ten, total;
+  uint16_t ring[ZX_STATS_WINDOW];   // The seconds (at most 65535 each)
+  uint16_t at;
+  void begin(uint32_t now) { memset(this, 0, sizeof(*this)); start = last = now; }
+  void take(uint32_t now) {
+    second = now - last;
+    total = now - start;
+    last = now;
+    const uint16_t c = second > 65535 ? 65535 : second;
+    ten = ten - ring[at] + c;
+    ring[at] = c;
+    at = at + 1 < ZX_STATS_WINDOW ? at + 1 : 0;
+  }
 };
 
 struct ZxStatsValues {
@@ -39,7 +54,9 @@ struct ZxStatsValues {
   uint32_t capKhz;          // The speed it gets when that is less, or 0
   ZxStatsCount missed;      // Lines the display repeated because they were not there
   ZxStatsCount late;        // Lines drawn before the CPU had got to them
-  ZxStatsCount sound;       // Blocks of sound that were not there in time
+  ZxStatsCount sound;       // Blocks of sound that were not there in time (silence was sent)
+  ZxStatsCount cut;         // Samples left out, because there was no room for them
+  bool hasCut;              // The machine counts these
   uint32_t freeRam;         // Bytes
   const char* extra;        // Shown before the free RAM (blending on, for example), or 0
 };
@@ -47,12 +64,14 @@ struct ZxStatsValues {
 // The text (at most ZX_STATS_COLS characters and the 0); returns its length. The free RAM
 // and extra are left out when there is no room, the rest is cut off at the end
 uint32_t zxStatsText(char* to, const ZxStatsValues& v);
+// The second line: the counts, each for the last second / the last ten / since the start
+uint32_t zxStatsEvents(char* to, const ZxStatsValues& v);
 
-// The text as a bitmap, a byte for 8 pixels, the highest bit at the left. font: 8 bytes for each
+// A line of text as a bitmap (ZX_STATS_ROWS * ZX_STATS_COLS bytes), a byte for 8 pixels, the highest bit at the left. font: 8 bytes for each
 // character from the space on (96 characters)
 void zxStatsBitmap(uint8_t* bits, const char* text, const uint8_t* font);
 
-// One line of the bitmap to 720 pixels of 16 bits, white on black. px is aligned to 4 bytes
+// One row of the bitmap (of all the lines of text, one after the other) to 720 pixels of 16 bits, white on black. px is aligned to 4 bytes
 static inline __attribute__((always_inline)) void zxStatsPixels(const uint8_t* bits, uint32_t row, uint16_t* px) {
   const uint8_t* b = bits + row * ZX_STATS_COLS;
   uint32_t* w = (uint32_t*)px;

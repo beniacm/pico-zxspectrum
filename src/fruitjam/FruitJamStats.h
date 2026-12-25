@@ -2,8 +2,8 @@
 // Copyright (c) 2026 pico-zxspectrum contributors
 #pragma once
 
-// The statistics line (F7, System in the menu, "stats" on the control port): off at the start and
-// after each power-off. It is in the border below the picture (at 720x480, which shows no line
+// The statistics, two lines of text (F7, System in the menu, "stats" on the control port): off at the start and
+// after each power-off. They are in the border below the picture (at 720x480, which shows no line
 // below the area, in the border below the paper). See ZxStatsLine.h for what is on it.
 //
 // Off, it costs a test at the end of each frame of the machine, one a second, and a few instructions for each
@@ -29,5 +29,5 @@ static inline void fj_stats_pause() { fj_stats_skip = true; }
 // The key F7 (alone), pressed now: on or off
 void fj_stats_key(const hid_keyboard_report_t* report, const hid_keyboard_report_t* prev);
 
-// The text shown last (empty when off, or in the first second)
-const char* fj_stats_text();
+// Line 0 or 1 of the text shown last (empty when off, or in the first second)
+const char* fj_stats_text(uint32_t line);

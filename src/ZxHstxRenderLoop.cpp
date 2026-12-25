@@ -440,10 +440,10 @@ static uint16_t zx_hstx_dump[ZX_HSTX_DUMP_LINES][HSTX_PIXELS];
 
 #if ZX_HSTX_OVERLAY
 static_assert(ZX_HSTX_OUT565 && ZX_STATS_COLS * 8 == HSTX_PIXELS, "the text is made as pixels that are sent");
-// The line of text. Below the area: its 8 lines take as much of the queue as 16 lines of 320 pixels, and there
+// The two lines of text. Below the area: their 16 lines take as much of the queue as 32 of 320 pixels, and there
 // they are sent before the blanking, in which the lead for the next picture is made
 #define ZX_HSTX_OVERLAY_576 (ZX_HSTX_TOP_576 + ZX_HSTX_AREA_LINES)
-#define ZX_HSTX_OVERLAY_480 (ZX_HSTX_TOP_480 + 236)
+#define ZX_HSTX_OVERLAY_480 (ZX_HSTX_TOP_480 + 232)
 static const uint8_t* volatile zx_hstx_overlay;
 void ZxHstxRenderLoopOverlay(const uint8_t* bits) { zx_hstx_overlay = bits; }
 #endif
@@ -654,7 +654,7 @@ void __not_in_flash_func(ZxHstxRenderLoop)(
     // The text: 0 when it is off, and on all but its lines
     const uint8_t* text = zx_hstx_overlay;
     const uint32_t textRow = line - (lines == HSTX_LINES_MAX ? ZX_HSTX_OVERLAY_576 : ZX_HSTX_OVERLAY_480);
-    if (text && (textRow >= ZX_STATS_ROWS || showMenu)) text = 0;
+    if (text && (textRow >= ZX_STATS_HEIGHT || showMenu)) text = 0;
 #define ZX_HSTX_NO_TEXT (!text)
 #else
 #define ZX_HSTX_NO_TEXT true

@@ -1695,11 +1695,12 @@ static void fj_command(char* s) {
   else if (!strcmp(cmd, "dcache")) fj_cmd_dcache(s);
   else if (!strcmp(cmd, "esx")) fj_cmd_esx(s);
   else if (!strcmp(cmd, "stats")) {
-    // The statistics line on the picture: stats [on|off]; the text of the last second
+    // The statistics on the picture: stats [on|off]; the text of the last second
     char* w = fj_next(&s);
     if (w && strcmp(w, "on") && strcmp(w, "off")) { fj_err("stats [on|off]"); return; }
     if (w) fj_stats_set(!strcmp(w, "on"));
-    fj_printf("stats %s %s\n", fj_stats_on ? "on" : "off", fj_stats_text());
+    fj_printf("stats %s %s\n", fj_stats_on ? "on" : "off", fj_stats_text(0));
+    if (*fj_stats_text(1)) fj_printf("events %s\n", fj_stats_text(1));
     fj_ok();
   }
   else if (!strcmp(cmd, "padb")) {

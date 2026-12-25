@@ -921,6 +921,8 @@ public:
   uint32_t nextLine(uint32_t y, uint16_t* out) { return _next.line(y, out); }
   // and in its parts for two cores, see ZxNext::capture
   void nextCapture(uint32_t y, ZxNextLineState& s) { _next.capture(y, s); }
+  // and the bytes of the ULA screen on that line into copy (16 words), see ZxNext::captureUla
+  void nextCaptureUla(ZxNextLineState& s, uint32_t* copy) { _next.captureUla(s, copy); }
   uint32_t nextRender(const ZxNextLineState& s, ZxNextScratch& w, uint16_t* out) const { return _next.render(s, w, out); }
   void nextDone(const ZxNextLineState& s) const { _next.done(s); }
   // The scratch of nextLine, for the one core that draws with nextRender (nextLine not used then)

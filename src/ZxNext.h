@@ -30,7 +30,8 @@
 // What the picture of one line needs of the registers, taken when the raster reaches the line
 // (ZxNext::capture, on the core that runs the Z80), so that the line can be drawn later and on
 // another core (ZxNext::render). The memory, the palettes, the sprite patterns and attributes are
-// read when the line is drawn. See README-core.txt, "Two cores".
+// read when the line is drawn; the bytes of the ULA too, unless captureUla copied them. See
+// README-core.txt, "Two cores".
 struct ZxNextLineState {
   uint32_t y;
   uint32_t video, nextVideo, ulaScroll, ulaClip, l2Scroll, l2Clip;
@@ -47,6 +48,7 @@ struct ZxNextLineState {
   bool sprOn;                 // Sprites on (register 0x15 bit 0); then sprList is held until done
   uint8_t sprControl, sprTransparent, sprList;
   uint8_t sprClip[4];
+  const uint8_t* ulaCopy;     // The bytes of the ULA screen on the line (captureUla), 0: from the memory
   ZxNextTilemap tilemap;      // The registers of the tilemap
 };
 
@@ -260,6 +262,11 @@ public:
   // done: after the last render of s, on any core: frees the sprite list of s. Every captured
   //   state needs one call, or capture waits for ever when the sprites change three times.
   void capture(uint32_t y, ZxNextLineState& s);
+  // captureUla: after capture, on the same core: the 64 bytes that the ULA shows on the line (32 of
+  //   pixels, 32 of attributes, or the two halves of a hi-res line) into copy, which must stay until
+  //   the last render of s. A program that changes the screen in step with the raster then gets the
+  //   same picture when the line is drawn later. Not for LoRes and lines without paper.
+  void captureUla(ZxNextLineState& s, uint32_t* copy) const;
   uint32_t render(const ZxNextLineState& s, ZxNextScratch& w, uint16_t* out) const;
 #if ZX_NEXT_OUT_RGB565 || ZX_NEXT_OUT_PAD
   // render in RGB333 with no pad (render changes its form, see ZX_NEXT_OUT_RGB565)

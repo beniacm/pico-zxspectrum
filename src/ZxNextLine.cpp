@@ -29,6 +29,25 @@ static inline uint32_t zxNextRow(uint32_t y) {
   return ((y & 0xC0) << 5) | ((y & 0x07) << 8) | ((y & 0x38) << 2);
 }
 
+// The screen of the ULA on a line of the paper (not for LoRes): the Timex mode bits, and the bank.
+// Bank 7 with bit 3 of port 0x7FFD (then only the standard screen), or the bank of the ULAplus
+// mode group, otherwise bank 5
+static inline uint32_t zxNextUlaMode(const ZxNextLineState& s, uint32_t& bank) {
+  bank = 5;
+  if (s.video & ZX_SPECTRUM_VIDEO_PAGE) bank = (s.video & ZX_SPECTRUM_VIDEO_PAGE7) ? 7 : 5;
+  else if (s.portMem & 8) { bank = 7; return 0; }
+  return s.video & (ZX_SPECTRUM_VIDEO_SCREEN1 | ZX_SPECTRUM_VIDEO_EXT | ZX_SPECTRUM_VIDEO_HIRES);
+}
+
+// The two rows of 32 bytes of a line (m and m2 the two pages of the bank, sy the row of the screen):
+// the pixels and the attributes, or for hi-res the pixels of the even and the odd characters
+static inline void zxNextUlaRows(uint32_t mode, const uint8_t* m, const uint8_t* m2, uint32_t sy, const uint8_t*& pix, const uint8_t*& att) {
+  const uint32_t ro = zxNextRow(sy);
+  const uint8_t* scr = (mode & ZX_SPECTRUM_VIDEO_SCREEN1) && !(mode & ZX_SPECTRUM_VIDEO_HIRES) ? m2 : m;
+  pix = scr + ro;
+  att = (mode & (ZX_SPECTRUM_VIDEO_EXT | ZX_SPECTRUM_VIDEO_HIRES)) ? m2 + ro : scr + 0x1800 + ((sy >> 3) << 5);
+}
+
 // ULANext: the number of ink bits of a format, 0 when the paper is the fallback colour
 static inline uint32_t zxNextInkBits(uint32_t format) {
   switch (format) {
@@ -205,12 +224,8 @@ uint32_t ZX_NEXT_RAM_A(ZxNext::ulaLine)(const ZxNextLineState& s, ZxNextScratch&
   const bool ulaPlus = video & ZX_SPECTRUM_VIDEO_ULAPLUS;
   const bool ulaNext = video & ZX_SPECTRUM_VIDEO_ULANEXT;
   const uint32_t format = ZX_SPECTRUM_NEXT_VIDEO_FORMAT(s.nextVideo);
-  // The screen: bank 7 with bit 3 of port 0x7FFD (then only the standard screen), or the bank
-  // of the ULAplus mode group, otherwise bank 5
-  uint32_t mode = video & (ZX_SPECTRUM_VIDEO_SCREEN1 | ZX_SPECTRUM_VIDEO_EXT | ZX_SPECTRUM_VIDEO_HIRES);
-  uint32_t bank = 5;
-  if (video & ZX_SPECTRUM_VIDEO_PAGE) bank = (video & ZX_SPECTRUM_VIDEO_PAGE7) ? 7 : 5;
-  else if (s.portMem & 8) { bank = 7; mode = 0; }
+  uint32_t bank;
+  const uint32_t mode = zxNextUlaMode(s, bank);
   const bool lores = video & ZX_SPECTRUM_VIDEO_LORES;
   const bool hires = !lores && (mode & ZX_SPECTRUM_VIDEO_HIRES);
   const uint32_t hiresInk = ZX_SPECTRUM_VIDEO_HIRES_INK(video);
@@ -292,17 +307,23 @@ uint32_t ZX_NEXT_RAM_A(ZxNext::ulaLine)(const ZxNextLineState& s, ZxNextScratch&
     return done(w);
   }
 
-  // The screen line before the horizontal scroll
-  const uint8_t* m = _mmu->page(bank << 1);
-  const uint8_t* m2 = _mmu->page((bank << 1) + 1);   // 0x2000 on in the bank (another page)
+  // The screen line before the horizontal scroll: the copy that was made of it, or the memory
   const uint32_t scroll = s.ulaScroll;
-  uint32_t sy = py + ZX_SPECTRUM_NEXT_ULA_SCROLL_Y(scroll);
-  if (sy >= 192) sy -= 192;
-  const uint32_t ro = zxNextRow(sy);
+  const uint8_t* pix;
+  const uint8_t* att;
+  if (s.ulaCopy) {
+    pix = s.ulaCopy;
+    att = pix + 32;
+  }
+  else {
+    uint32_t sy = py + ZX_SPECTRUM_NEXT_ULA_SCROLL_Y(scroll);
+    if (sy >= 192) sy -= 192;
+    zxNextUlaRows(mode, _mmu->page(bank << 1), _mmu->page((bank << 1) + 1), sy, pix, att);
+  }
   const bool flash = s.flash;
   if (hires) {
-    const uint8_t* a = m + ro;
-    const uint8_t* b = m2 + ro;
+    const uint8_t* a = pix;
+    const uint8_t* b = att;
     const uint16_t ink = (ulaPlus ? 192 + 24 : 8) + hiresInk;
     const uint16_t paper = (ulaPlus ? 192 + 24 : 24) + (7 - hiresInk);
     // No scroll and no clip in X: the two colours are found once and the pixels go straight
@@ -332,9 +353,6 @@ uint32_t ZX_NEXT_RAM_A(ZxNext::ulaLine)(const ZxNextLineState& s, ZxNextScratch&
     }
   }
   else {
-    const uint8_t* scr = (mode & ZX_SPECTRUM_VIDEO_SCREEN1) ? m2 : m;
-    const uint8_t* pix = scr + ro;
-    const uint8_t* att = (mode & ZX_SPECTRUM_VIDEO_EXT) ? m2 + ro : scr + 0x1800 + ((sy >> 3) << 5);
     const uint32_t inkBits = zxNextInkBits(format);
     // The common case, no horizontal scroll and no clip in X: the colours of each character are
     // found once and its 8 pixels go straight to the line
@@ -550,6 +568,22 @@ void ZX_NEXT_RAM_A(ZxNext::capture)(uint32_t y, ZxNextLineState& s) {
   const uint8_t* clip = sprites.clip();
   for (uint32_t i = 0; i < 4; ++i) s.sprClip[i] = clip[i];
   s.sprList = s.sprOn ? sprites.prepare() : 0;
+  s.ulaCopy = 0;
+}
+
+void ZX_NEXT_RAM_A(ZxNext::captureUla)(ZxNextLineState& s, uint32_t* copy) const {
+  const uint32_t py = s.y - 32;
+  if (py >= 192 || (s.nr68 & 0x80) || (s.video & ZX_SPECTRUM_VIDEO_LORES)) return;
+  uint32_t bank;
+  const uint32_t mode = zxNextUlaMode(s, bank);
+  uint32_t sy = py + ZX_SPECTRUM_NEXT_ULA_SCROLL_Y(s.ulaScroll);
+  if (sy >= 192) sy -= 192;
+  const uint8_t* pix;
+  const uint8_t* att;
+  zxNextUlaRows(mode, _mmu->page(bank << 1), _mmu->page((bank << 1) + 1), sy, pix, att);
+  memcpy(copy, pix, 32);
+  memcpy(copy + 8, att, 32);
+  s.ulaCopy = (const uint8_t*)copy;
 }
 
 // The pixels of Layer 2 with priority of a run of n bytes (256x192, a byte a pixel) into d, the

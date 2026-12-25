@@ -941,11 +941,22 @@ void fj_next_copy_test(uint32_t n, uint32_t* us) {
 // core 1 waits for a line only while the display does not need it yet, then shows the line above
 // once more. While the Z80 is stopped (menu, pause, a command), core 1 draws with nextLine from
 // the machine as it is.
-#define FJ_RING 32
 #ifndef FJ_RING_AHEAD
 #define FJ_RING_AHEAD 16
 #endif
+// The places of the ring, a power of 2: never more than FJ_RING_AHEAD lines are in it
+#define FJ_RING (FJ_RING_AHEAD <= 16 ? 16 : 32)
+static_assert(FJ_RING_AHEAD <= FJ_RING, "the ring is too small");
+// FJ_LINE_COPY 1 (the default): the bytes that the ULA shows on a line are kept with its registers.
+// Without it (0) core 1 reads them up to FJ_RING_AHEAD lines later than the border and the registers,
+// and a program that changes the screen in step with the raster shows the wrong bars. 64 bytes a line
+#ifndef FJ_LINE_COPY
+#define FJ_LINE_COPY 1
+#endif
 static ZxNextLineState fj_ring_s[FJ_RING];
+#if FJ_LINE_COPY
+static uint32_t fj_ring_ula[FJ_RING][16];
+#endif
 static volatile uint32_t fj_ring_head;    // Lines captured (core 0)
 static volatile uint32_t fj_ring_tail;    // Lines drawn or dropped (core 1)
 static volatile bool fj_live = true;      // The Z80 is stopped: core 1 may use nextLine
@@ -982,6 +993,9 @@ static void __not_in_flash_func(fj_next_on_line)(void*, uint32_t y) {
   FJ_PROF_END(FJ_PROF_CAPTURE_WAIT, c0);
   FJ_PROF_START(c1);
   fj_zx->nextCapture(y, fj_ring_s[h % FJ_RING]);
+#if FJ_LINE_COPY
+  fj_zx->nextCaptureUla(fj_ring_s[h % FJ_RING], fj_ring_ula[h % FJ_RING]);
+#endif
   __dmb();
   fj_ring_head = h + 1;
   FJ_PROF_END(FJ_PROF_CAPTURE, c1);
@@ -1084,6 +1098,7 @@ uint32_t __not_in_flash_func(fj_next_line)(uint32_t nl, uint32_t frame, uint16_t
           // early). The list of the line kept before is given back.
           if (fj_last_ok) fj_zx->nextDone(fj_last);
           fj_last = s;
+          fj_last.ulaCopy = 0;   // (its place in the ring is used again; an early line reads the memory)
           fj_last_ok = true;
         }
         else {

@@ -562,6 +562,55 @@ static void test_timex_hires_and_lores(void) {
   TEST_ASSERT_EQUAL_HEX16(ulaColour(0x23), line[34]);
 }
 
+// captureUla: the line drawn later from the copy is the line as the memory was at the capture, in
+// every mode of the ULA with 64 bytes a line; without the copy it shows the memory of the drawing
+static void test_capture_ula(void) {
+  static ZxNextScratch w;
+  static ZxNextLineState s;
+  static uint16_t now[640], late[640];
+  uint32_t copy[16], seed = 1, live = 0, n = 0;
+  auto fill = [&seed]() {
+    for (uint32_t b : { 5u, 7u }) for (uint32_t i = 0; i < 0x4000; ++i) { seed = seed * 1103515245u + 12345u; zx._RAM[b][i] = seed >> 16; }
+  };
+  for (uint32_t mode = 0; mode < 15; ++mode) {
+    // 0-7: port 0xFF 0, 1 (second screen), 2 (hi-colour), 6 (hi-res), with bank 5 and bank 7;
+    // 8-14: the mode groups of ULAplus with their own bank
+    static const uint8_t ff[4] = { 0, 1, 2, 6 | (3 << 3) };
+    zx.reset(ZxSpectrum128k);
+    if (mode < 8) { zx.writeIO(0xFF, ff[mode & 3]); zx.writeIO(0x7FFD, mode & 4 ? 0x18 : 0x10); }
+    else zx.writeIO(0xBF3B, 0x40 | (mode - 7));
+    for (uint32_t scroll = 0; scroll < 2; ++scroll) {
+      nr(0x26, scroll ? 37 : 0); nr(0x27, scroll ? 101 : 0);
+      for (uint32_t y : { 0u, 31u, 32u, 33u, 40u, 95u, 96u, 150u, 223u, 224u, 255u }) {
+        fill();
+        zx.nextCapture(y, s);
+        TEST_ASSERT_NULL(s.ulaCopy);
+        zx.nextCaptureUla(s, copy);
+        TEST_ASSERT_EQUAL(y >= 32 && y < 224, s.ulaCopy != 0);
+        const uint32_t n0 = zx.nextRender(s, w, now);
+        const uint32_t nl = zx.nextLine(y, line);
+        TEST_ASSERT_EQUAL(nl, n0);
+        TEST_ASSERT_EQUAL_HEX16_ARRAY(line, now, n0);
+        fill();
+        TEST_ASSERT_EQUAL(n0, zx.nextRender(s, w, late));
+        TEST_ASSERT_EQUAL_HEX16_ARRAY(now, late, n0);
+        s.ulaCopy = 0;
+        zx.nextRender(s, w, late);
+        if (y >= 32 && y < 224) { ++n; live += memcmp(now, late, n0 * 2) != 0; }
+        zx.nextDone(s);
+      }
+    }
+  }
+  TEST_ASSERT_EQUAL(n, live);
+  TEST_ASSERT_EQUAL(15 * 2 * 7, n);
+  // Not for LoRes and with the ULA off
+  zx.reset(ZxSpectrum128k);
+  nr(0x15, 0x80);
+  zx.nextCapture(40, s); zx.nextCaptureUla(s, copy); TEST_ASSERT_NULL(s.ulaCopy); zx.nextDone(s);
+  nr(0x15, 0x00); nr(0x68, 0x80);
+  zx.nextCapture(40, s); zx.nextCaptureUla(s, copy); TEST_ASSERT_NULL(s.ulaCopy); zx.nextDone(s);
+}
+
 // Layer 2 in bank 8 (pages 16 on), 256x192
 static void test_layer2(void) {
   nr(0x12, 8);
@@ -1013,6 +1062,7 @@ int main(void) {
   RUN_TEST(test_ula_scroll_clip);
   RUN_TEST(test_ula_next_plus);
   RUN_TEST(test_timex_hires_and_lores);
+  RUN_TEST(test_capture_ula);
   RUN_TEST(test_layer2);
   RUN_TEST(test_mixer_orders);
   RUN_TEST(test_mixer_transparency);

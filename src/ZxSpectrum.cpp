@@ -1188,7 +1188,13 @@ bool ZxSpectrum::loadTrap() {
 // block is loaded at once, as if the tape had been there when LD-BYTES started.
 bool ZxSpectrum::loadTrapResume() {
   const uint16_t sp0 = _tapeWaitSp;
-  if (!sp0 || _Z80.fetch_opcode != fetchTrap) return false;
+#if ZX_SPECTRUM_NEXT
+  // (the fetch is fetchNext when the esxDOS calls are on too)
+  const bool trapped = _tapeTrapOn;
+#else
+  const bool trapped = _Z80.fetch_opcode == fetchTrap;
+#endif
+  if (!sp0 || !trapped) return false;
   const uint16_t pc = Z80_PC(_Z80);
   const uint16_t sp = Z80_SP(_Z80);
   // LD-BYTES has put SA/LD-RET on the stack and is in LD-START (0x056B to 0x0570), or in

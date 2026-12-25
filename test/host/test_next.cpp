@@ -1123,6 +1123,35 @@ void test_tape_too_long(void) {
   heapLeft = 1 << 20;
 }
 
+// A .tap that is started while LD-BYTES of the ROM waits for a tape is loaded at once, also when
+// the esxDOS calls are caught (the opcode fetch is then another one)
+static void test_tape_while_rom_waits(void) {
+  for (int calls = 0; calls < 2; ++calls) {
+    zx.reset(ZxSpectrum48k);
+    if (calls) esxSetUp();
+    TEST_ASSERT_TRUE(zx._tapeTrapOn);
+    poke(0x8000, { 0, 0, 0, 0 });
+    poke(0x9000, { 0x18, 0xFE });
+    poke(0xFF00, { 0x00, 0x90 });
+    Z80_SP(zx._Z80) = 0xFF00;
+    Z80_A(zx._Z80) = 0xFF; Z80_F(zx._Z80) = 1;
+    Z80_IX(zx._Z80) = 0x8000; Z80_DE(zx._Z80) = 3;
+    zx._Z80.iff1 = zx._Z80.iff2 = 0;
+    Z80_PC(zx._Z80) = 0x0556;
+    for (int i = 0; i < 200; ++i) zx.step();
+    TEST_ASSERT_TRUE(Z80_PC(zx._Z80) < 0x0605);
+    static const uint8_t tap[] = { 5, 0, 0xFF, 0x12, 0x34, 0x56, 0xFF ^ 0x12 ^ 0x34 ^ 0x56 };
+    MemInputStream is(tap, sizeof(tap));
+    zx.loadTap(&is);
+    TEST_ASSERT_EQUAL(0x12, zx.readByte(0x8000));
+    TEST_ASSERT_EQUAL(0x34, zx.readByte(0x8001));
+    TEST_ASSERT_EQUAL(0x56, zx.readByte(0x8002));
+    TEST_ASSERT_TRUE(carry());
+    zx.ejectTape();
+    if (calls) esxTearDown();
+  }
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_z80n_simple);
@@ -1164,5 +1193,6 @@ int main(void) {
   RUN_TEST(test_nr02_soft_reset);
   RUN_TEST(test_nr02_hard_reset);
   RUN_TEST(test_tape_too_long);
+  RUN_TEST(test_tape_while_rom_waits);
   return UNITY_END();
 }

@@ -48,7 +48,7 @@ TODO :- Explain that these are often mapped to buttons the PCBs.
 | F4 | TODO |
 | F5 | TODO |
 | F6 | TODO |
-| F7 | TODO |
+| F7 | Statistics line on or off (the Next image of the Fruit Jam) |
 | F8 | Load current snapshot |
 | F9 | Load previous snapshot |
 | F10 | Load next snapshot |

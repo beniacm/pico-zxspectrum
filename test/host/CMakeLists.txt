@@ -38,6 +38,7 @@ foreach(target
   tape
   builtin
   fruitjam_pad
+  stats
 )
   add_executable(${target}_tests
     ${PULSE_PROC_SRC}
@@ -65,6 +66,21 @@ target_include_directories(fruitjam_pad_tests PRIVATE ${PICO_FOLDER}/pico-hid-ho
 target_compile_definitions(fruitjam_pad_tests PRIVATE HID_JOY_FIRST_XY=1 _UNITY_TEST_)
 # (its printf formats are for the 32 bit ARM compiler)
 target_compile_options(fruitjam_pad_tests PRIVATE -Wno-format)
+
+target_sources(stats_tests PRIVATE ${PICO_PROJECT_FOLDER}/src/ZxStatsLine.cpp)
+target_include_directories(stats_tests PRIVATE ${PICO_FOLDER}/pico-dvi-menu/src)
+
+# The renderer for the HSTX as the Next image has it, with a display of the test: the statistics line on it.
+# (copied, so that it takes its headers from stub_hstx and not from the folder it is in)
+foreach(f ZxHstxRenderLoop.cpp ZxHstxRenderLoop.h)
+  configure_file(${PICO_PROJECT_FOLDER}/src/${f} ${CMAKE_CURRENT_BINARY_DIR}/hstx/${f} COPYONLY)
+endforeach()
+add_executable(hstx_text_tests test_hstx_text.cpp ${CMAKE_CURRENT_BINARY_DIR}/hstx/ZxHstxRenderLoop.cpp ${PICO_PROJECT_FOLDER}/src/ZxStatsLine.cpp)
+target_include_directories(hstx_text_tests PRIVATE ${CMAKE_CURRENT_LIST_DIR}/stub_hstx ${CMAKE_CURRENT_BINARY_DIR}/hstx ${HOST_TEST_INCLUDES}
+  ${PICO_PROJECT_FOLDER}/src/fruitjam ${PICO_FOLDER}/pico-dvi-menu/src)
+target_compile_definitions(hstx_text_tests PRIVATE ZX_SPECTRUM_NEXT=1 ZX_NEXT_RAM_PAGES=1 ZX_NEXT_OUT_RGB565=1 ZX_NEXT_OUT_PAD=20 ZX_HSTX_OVERLAY=1)
+target_link_libraries(hstx_text_tests Unity)
+add_test(NAME hstx_text_suite COMMAND hstx_text_tests)
 
 # The built in tapes, made as the firmware build makes them
 include(${PICO_PROJECT_FOLDER}/builtin_tapes.cmake)

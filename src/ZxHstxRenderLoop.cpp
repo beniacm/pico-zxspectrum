@@ -15,6 +15,9 @@
 #include "hardware/clocks.h"
 #include "hardware/structs/systick.h"
 #include <string.h>
+#if ZX_HSTX_OVERLAY
+#include "ZxStatsLine.h"
+#endif
 
 // The system clock: 10 cycles for each pixel of 27 MHz
 #define ZX_HSTX_SYS_KHZ 270000
@@ -435,6 +438,16 @@ static uint16_t __scratch_x("zx_hstx_dump") zx_hstx_dump[ZX_HSTX_DUMP_LINES][HST
 static uint16_t zx_hstx_dump[ZX_HSTX_DUMP_LINES][HSTX_PIXELS];
 #endif
 
+#if ZX_HSTX_OVERLAY
+static_assert(ZX_HSTX_OUT565 && ZX_STATS_COLS * 8 == HSTX_PIXELS, "the text is made as pixels that are sent");
+// The line of text. Below the area: its 8 lines take as much of the queue as 16 lines of 320 pixels, and there
+// they are sent before the blanking, in which the lead for the next picture is made
+#define ZX_HSTX_OVERLAY_576 (ZX_HSTX_TOP_576 + ZX_HSTX_AREA_LINES)
+#define ZX_HSTX_OVERLAY_480 (ZX_HSTX_TOP_480 + 236)
+static const uint8_t* volatile zx_hstx_overlay;
+void ZxHstxRenderLoopOverlay(const uint8_t* bits) { zx_hstx_overlay = bits; }
+#endif
+
 void ZxHstxRenderLoopSource(zx_hstx_line_source_t source) {
   zx_hstx_source = source;
 }
@@ -637,14 +650,23 @@ void __not_in_flash_func(ZxHstxRenderLoop)(
     const zx_hstx_line_source_t source = showMenu ? zx_hstx_menu_line : zx_hstx_source ? zx_hstx_source : zx_hstx_spectrum_line;
 #endif
     uint16_t* const q = (uint16_t*)&zx_hstx_q[pos + 2];   // The pixels that are sent
+#if ZX_HSTX_OVERLAY
+    // The text: 0 when it is off, and on all but its lines
+    const uint8_t* text = zx_hstx_overlay;
+    const uint32_t textRow = line - (lines == HSTX_LINES_MAX ? ZX_HSTX_OVERLAY_576 : ZX_HSTX_OVERLAY_480);
+    if (text && (textRow >= ZX_STATS_ROWS || showMenu)) text = 0;
+#define ZX_HSTX_NO_TEXT (!text)
+#else
+#define ZX_HSTX_NO_TEXT true
+#endif
     // The pixels of the source: RRRGGGBBB after ZX_HSTX_SRC_AT, or (the core with RGB565) the
     // pixels that are sent; out565: the line (and the border colour of the edges) is in RGB565
     const bool out565 = ZX_HSTX_OUT565 && !showMenu;
     uint16_t* px = out565 ? q : q + ZX_HSTX_SRC_AT;
 #if ZX_SPECTRUM_NEXT
     // Half the lines: every second line of the area is the line above once more (not while a dump
-    // is taken)
-    if (zx_hstx_half && inArea && (nl & 1) && zx_hstx_dump_state != 2) {
+    // is taken, and not the lines of the text)
+    if (ZX_HSTX_NO_TEXT && zx_hstx_half && inArea && (nl & 1) && zx_hstx_dump_state != 2) {
       zx_hstx_q[pos] = ln;
       zx_hstx_q[pos + 1] = 0;
       __dmb();
@@ -659,6 +681,13 @@ void __not_in_flash_func(ZxHstxRenderLoop)(
     // for that line): the border colour of the first or last line of the area as it was last made
     uint32_t n;
     zx_hstx_source_wait = 0;
+#if ZX_HSTX_OVERLAY
+    if (text) {
+      zxStatsPixels(text, textRow, px);
+      n = HSTX_PIXELS;
+    }
+    else
+#endif
     if (!inArea && !showMenu) {
       px[0] = zx_hstx_edge[al < 0 ? 0 : 1];
       n = 1;
@@ -679,7 +708,7 @@ void __not_in_flash_func(ZxHstxRenderLoop)(
     const uint32_t ts = (t0 - systick_hw->cvr) & 0xffffff;
 #endif
     // Above and below the area: the border colour of its first or last line
-    if (!inArea) {
+    if (!inArea && ZX_HSTX_NO_TEXT) {
       px[0] = showMenu ? 0 : px[0];
       n = 1;
     }
@@ -732,7 +761,7 @@ void __not_in_flash_func(ZxHstxRenderLoop)(
       for (uint32_t i = 0; i < ZX_HSTX_AREA_LINES / 16; ++i) { zx_hstx_lp_src[i] = 0; zx_hstx_lp_max[i] = 0; zx_hstx_lp_cnt[i] = 0; }
       zx_hstx_lp_rest = 0;
     }
-    if (inArea) {
+    if (inArea && ZX_HSTX_NO_TEXT) {
 #if ZX_SPECTRUM_NEXT
       zx_hstx_half_sum += ts;
       zx_hstx_half_n++;

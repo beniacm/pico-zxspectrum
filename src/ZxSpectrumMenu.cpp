@@ -37,6 +37,12 @@ const char* zx_menu_hdmi_audio_name();
 void zx_menu_hdmi_audio_next();
 #endif
 
+#ifdef ZX_MENU_STATS
+// From the board (FruitJamStats.cpp): the statistics line on the picture
+bool zx_menu_stats();
+void zx_menu_stats_next();
+#endif
+
 #ifdef ZX_MENU_MACHINE
 // From the board (FruitJamControl.cpp): the other firmware images that the boot chooser can start
 const char* zx_menu_machine_name(uint32_t slot);
@@ -502,6 +508,16 @@ ZxSpectrumMenu::ZxSpectrumMenu(
     });
     _system.addOption(op);
   }
+#endif
+#ifdef ZX_MENU_STATS
+  _system.addOption(_systemStatsOp.addQuickKey(&_kS));
+  _systemStatsOp.onPaint([=](PicoPen *pen){
+    pen->clear();
+    pen->printAtF(0, 0, false, "Statistics line (F7) [ %s ]", zx_menu_stats() ? "On " : "Off");
+  });
+  _systemStatsOp.toggle([=]() {
+    zx_menu_stats_next();
+  });
 #endif
   _systemOp.onPaint([=](PicoPen *pen){
     pen->clear();

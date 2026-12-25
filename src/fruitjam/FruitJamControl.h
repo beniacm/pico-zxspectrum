@@ -6,6 +6,11 @@
 // port. See README-fruitjam.txt for the commands, and tools/jamctl.py for the PC side.
 
 #include <stdint.h>
+
+#if ZX_SPECTRUM_NEXT
+// Bytes free: the heap that is left and the free blocks in it
+uint32_t fj_free_ram();
+#endif
 #include <stdbool.h>
 
 class ZxSpectrum;

@@ -6,6 +6,7 @@
 // the linker script of the Next image (src/fruitjam/CMakeLists.txt).
 
 #include "FruitJamNext.h"
+#include "FruitJamStats.h"
 #include "FruitJamPsram.h"
 #include "FruitJamAudio.h"
 #include "ZxSpectrum.h"
@@ -422,6 +423,7 @@ static void fj_next_cap(uint32_t now) {
   fj_cap_last_us = now;
   fj_cap_last_wait = wait;
   fj_cap_last_outside = outside;
+  if (fj_stats_on) fj_stats_frame(frameUs, frameUs > waitUs ? frameUs - waitUs : 0);
   const uint32_t ft = fj_zx->frameTStates();
   const uint32_t busyCycles = fj_zx->nextBusyCycles();
   if (ft) {

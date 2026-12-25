@@ -28,6 +28,7 @@
 extern "C" uint32_t hstx_check(uint32_t *fifoStat);
 #if ZX_SPECTRUM_NEXT
 #include "FruitJamNext.h"
+#include "FruitJamStats.h"
 #endif
 #if FJ_WIFI
 #include "FruitJamNet.h"
@@ -251,7 +252,10 @@ extern "C" uint32_t fj_stack_used(uint32_t core);
 extern uint32_t fj_low_sp;
 extern uint32_t __StackBottom, __StackTop, __StackOneBottom, __StackOneTop;
 
-static uint32_t fj_free_ram() {
+#if !ZX_SPECTRUM_NEXT
+static   // (in the Next image the statistics line shows it too)
+#endif
+uint32_t fj_free_ram() {
   extern char __StackLimit;
   const struct mallinfo m = mallinfo();
   return (uint32_t)(&__StackLimit - (char*)sbrk(0)) + m.fordblks;
@@ -1266,7 +1270,7 @@ static void fj_cmd_help() {
 #endif
 #if ZX_SPECTRUM_NEXT
     "load <file.nex> | pause | run | frames <n> | nexstate | nexmem [pages|test [n]|dma|cpu|reset] | dcache [limit <n>]\n"
-    "esx [log|reset] | padb [fire|up|only] | padkeys [on|off|preset n|<control> <key>]\n"
+    "stats [on|off] | esx [log|reset] | padb [fire|up|only] | padkeys [on|off|preset n|<control> <key>]\n"
 #endif
     );
   fj_ok();
@@ -1690,6 +1694,14 @@ static void fj_command(char* s) {
 #if ZX_SPECTRUM_NEXT
   else if (!strcmp(cmd, "dcache")) fj_cmd_dcache(s);
   else if (!strcmp(cmd, "esx")) fj_cmd_esx(s);
+  else if (!strcmp(cmd, "stats")) {
+    // The statistics line on the picture: stats [on|off]; the text of the last second
+    char* w = fj_next(&s);
+    if (w && strcmp(w, "on") && strcmp(w, "off")) { fj_err("stats [on|off]"); return; }
+    if (w) fj_stats_set(!strcmp(w, "on"));
+    fj_printf("stats %s %s\n", fj_stats_on ? "on" : "off", fj_stats_text());
+    fj_ok();
+  }
   else if (!strcmp(cmd, "padb")) {
     // The setting "Pad B" for this run (the menu item saves it): padb [fire|up|only]
     char* w = fj_next(&s);

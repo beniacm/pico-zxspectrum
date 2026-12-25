@@ -61,6 +61,7 @@
 #include "FruitJamPsram.h"
 #if ZX_SPECTRUM_NEXT
 #include "FruitJamNext.h"
+#include "FruitJamStats.h"
 #include "PulseProcRoom.h"
 #include "FruitJamNextFiles.h"
 #else
@@ -172,6 +173,9 @@ static void __not_in_flash_func(fj_kbd)(hid_keyboard_report_t const *report, hid
     r = picoWinHidKeyboard.processHidReport(report, prev_report);
   }
   else {
+#if ZX_SPECTRUM_NEXT
+    fj_stats_key(report, prev_report);
+#endif
     r = keyboard1.processHidReport(report, prev_report);
   }
   if (r == 1) {
@@ -379,6 +383,7 @@ void __not_in_flash_func(main_loop)() {
 #if ZX_SPECTRUM_NEXT
     // Core 1 draws from the lines captured while the Z80 runs, from the machine as it is otherwise
     fj_next_running(run);
+    if (!run && !busy) fj_stats_pause();
 #endif
     if (run) {
       for (int i = 1; i < CPU_STEP_LOOP; ++i) {
@@ -446,6 +451,7 @@ void __not_in_flash_func(main_loop)() {
       loops = 0;
 #if ZX_SPECTRUM_NEXT
       fj_next_second();
+      if (fj_stats_on) fj_stats_second(control.framesPerSecond, 3500u << (zxSpectrum.speed() & 3), fj_free_ram());
 #endif
       gpio_put(FJ_LED_PIN, !gpio_get(FJ_LED_PIN));
     }

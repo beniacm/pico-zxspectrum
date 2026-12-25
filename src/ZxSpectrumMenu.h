@@ -154,6 +154,9 @@ private:
 
   PicoSelect _system;
   PicoOptionText _systemBootSelOp;
+#ifdef ZX_MENU_STATS
+  PicoOption _systemStatsOp;    // The statistics line on the picture (not saved)
+#endif
 
   PicoSlider _volume;
   PicoOnScreenKeyboard _keyboard;

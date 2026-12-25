@@ -171,6 +171,9 @@ endif()
 target_sources(ZxSpectrumFruitJam_720x576x50Hz_next PRIVATE FruitJamFsGuard.c)
 # The menu's screens "Pad test" and "Keys" (the joystick type Keys) in one window (next9, MIT)
 target_sources(ZxSpectrumFruitJam_720x576x50Hz_next PRIVATE FruitJamPadWin.cpp)
+# The statistics line below the picture (next17, MIT): F7, the menu (System) or "stats" on the control port
+target_sources(ZxSpectrumFruitJam_720x576x50Hz_next PRIVATE FruitJamStats.cpp ${CMAKE_CURRENT_LIST_DIR}/../ZxStatsLine.cpp)
+target_compile_definitions(ZxSpectrumFruitJam_720x576x50Hz_next PRIVATE ZX_HSTX_OVERLAY=1 ZX_MENU_STATS=1)
 # The sound in the HDMI signal (FruitJamHdmiAudio.c, MIT, from the core job; switched on and off in
 # the menu, off by default): data islands in the blanking of each line (FruitJamHstx.c), and the
 # I2S at exactly 48,000 samples a second (audio_i2s128.pio)

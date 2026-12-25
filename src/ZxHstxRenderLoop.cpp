@@ -537,11 +537,13 @@ void __not_in_flash_func(ZxHstxRenderLoop)(
 
   // This renderer can show the ULAplus palette, the Timex screen modes and what there is of the
   // ZX Spectrum Next, as the VGA one. This starts SysTick on this core too, which times the lines.
+#if !ZX_NEXT_RAM_PAGES
   zxSpectrum.nextReg()->colourHandler(zx_scanvideo_ulaplus_colour);
   zxSpectrum.nextReg()->nextColourHandler(zx_scanvideo_next_colour);
-#if !ZX_NEXT_RAM_PAGES
   zx_scanvideo_next_layers(zxSpectrum.nextReg(), zxSpectrum.memPtr(0));
 #else
+  // The handlers of nextInit, which do nothing, stay: the line function reads the palettes itself, and nothing in this
+  // image reads the tables that the other two fill (2.3 KB, which are not in the image so)
   // SysTick of this core times the lines (zx_scanvideo_next_layers starts it in the other images)
   systick_hw->rvr = 0x00ffffff;
   systick_hw->cvr = 0;

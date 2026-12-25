@@ -132,6 +132,16 @@ static int32_t fj_rs_pl, fj_rs_pr;          // The sample in before
 #endif
 static int32_t fj_rs_base = 65536 << 8;   // The slow part (8 more bits)
 static volatile bool fj_rs_on;
+// The ring ran dry (the menu, a stop, a main loop held by the card): it is filled with silence up to
+// the aim before the next sample. Filled by the rate alone, each start was up to 8 % too low in tone for
+// 0.4 s, and more after many short runs or a long hold: the slow part above went up to its limit, then
+// the ring was full and the Z80 waited for it for up to 2 s. While no samples come the rate stays
+static volatile bool fj_rs_dry = true;
+static uint32_t fj_rs_in;   // fj_in_count at the last block
+// After that the Z80 catches up with the display, up to a frame of samples at once, which is no sign of a
+// wrong rate: for so many blocks (85 ms) the slow part stays as it is
+#define FJ_RS_SETTLE 16
+static volatile uint32_t fj_rs_settle;
 static void __not_in_flash_func(fj_rs_follow)() {
   if (!fj_running) return;
   if (!fj_rs_on) {
@@ -143,9 +153,12 @@ static void __not_in_flash_func(fj_rs_follow)() {
 #endif
     return;
   }
+  if (fj_rs_dry || fj_rs_in == fj_in_count) return;
+  fj_rs_in = fj_in_count;
   const int32_t blocks = (int32_t)((fj_wb - fj_done) & (FJ_BLOCKS - 1));
   const int32_t err = blocks * FJ_BLOCK + (int32_t)fj_wi - (FJ_BLOCKS * FJ_BLOCK) / 2;
-  fj_rs_base -= err * 12;
+  if (fj_rs_settle) fj_rs_settle = fj_rs_settle - 1;
+  else fj_rs_base -= err * 12;
   if (fj_rs_base < (52429 << 8)) fj_rs_base = 52429 << 8;
   if (fj_rs_base > (81920 << 8)) fj_rs_base = 81920 << 8;
   int32_t s = (fj_rs_base >> 8) - err * 8;
@@ -175,6 +188,9 @@ static void __not_in_flash_func(fj_dma_irq)() {
     uint32_t *p = fj_ring + n * FJ_BLOCK;
     for (uint32_t i = 0; i < FJ_BLOCK; ++i) p[i] = 0;
     fj_filled[n] = true;
+#if ZX_SPECTRUM_NEXT
+    fj_rs_dry = true;
+#endif
     if (fj_wb == n) {
       fj_wb = (n + 1) & (FJ_BLOCKS - 1);
       fj_wi = 0;
@@ -323,7 +339,13 @@ void fruitJamAudioStereo(bool stereo) {
 
 bool fruitJamAudioIsStereo() { return fj_stereo; }
 
-void fruitJamAudioRunning(bool running) { fj_running = running; }
+void fruitJamAudioRunning(bool running) {
+#if ZX_SPECTRUM_NEXT
+  // Each start is the same, also after a stop too short to run the ring dry
+  if (running && !fj_running) fj_rs_dry = true;
+#endif
+  fj_running = running;
+}
 
 FruitJamAudioStats fruitJamAudioStats() {
   FruitJamAudioStats s;
@@ -455,6 +477,22 @@ void __not_in_flash_func(i2s_audio_handler)(uint32_t vA, uint32_t vB, uint32_t v
   const uint32_t w = ((uint32_t)l << 16) | ((uint32_t)r & 0xffff);
 #endif
   const uint32_t irq = save_and_disable_interrupts();
+#if ZX_SPECTRUM_NEXT
+  if (fj_rs_dry) {
+    // (a block for each sample, so that the interrupts are off for a short time only)
+    const uint32_t b = fj_wb;
+    if (fj_rs_on && ((b - fj_done) & (FJ_BLOCKS - 1)) < FJ_BLOCKS / 2 && !fj_filled[b]) {
+      for (uint32_t i = fj_wi; i < FJ_BLOCK; ++i) fj_ring[b * FJ_BLOCK + i] = 0;
+      fj_filled[b] = true;
+      fj_wb = (b + 1) & (FJ_BLOCKS - 1);
+      fj_wi = 0;
+      restore_interrupts(irq);
+      return;
+    }
+    fj_rs_dry = false;
+    fj_rs_settle = FJ_RS_SETTLE;
+  }
+#endif
 #if ZX_SPECTRUM_NEXT && FJ_RS_LINEAR
   // The samples out between the sample before (place 0) and this one (place 65536): at
   // fj_rs_phase, then every fj_rs_dt (1 or 2 of them, 0 when the ring is much too full)

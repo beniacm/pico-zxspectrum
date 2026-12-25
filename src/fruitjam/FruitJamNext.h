@@ -88,6 +88,10 @@ void fj_next_cap_get(uint32_t* khz, uint32_t* minSeen, bool* autoOn, bool reset,
 void fj_next_cap_free_get(uint32_t* tries, uint32_t* kept, uint32_t* last = 0);
 // The MHz the game used in the last frames (nextBusyCycles), x100: mean and 95th percentile
 void fj_next_busy(uint32_t* frames, uint32_t* mean100, uint32_t* p95_100, bool reset);
+// 4K of the PSRAM after the alternate ROM, for the text that the control port types (FruitJamInput.cpp). Only the CPU
+// may use it, through this address: a DMA channel must not wait for the PSRAM (see fj_use_dma)
+char* fj_next_type_buf();
+
 // The zxnDMA since the last reset: blocks, bytes, bytes in the PSRAM, time of the host in us,
 // cycles of the CPU the Z80 was stopped for
 void fj_next_dma_get(uint32_t* blocks, uint32_t* bytes, uint32_t* psramBytes, uint32_t* us, uint32_t* charged, bool reset);

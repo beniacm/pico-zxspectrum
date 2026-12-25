@@ -206,7 +206,14 @@ void fj_input_zx_key(uint8_t line, uint8_t mask, bool down) {
 // ---- Typing
 
 #define FJ_TYPE_SIZE 4096
+#if ZX_SPECTRUM_NEXT
+// (in the PSRAM: only core 0 uses it, for a character a frame)
+static_assert(FJ_TYPE_SIZE <= 0x1000, "fj_next_type_buf");
+char* fj_next_type_buf();   // (as in FruitJamNext.h, which would set the optimisation of all of this file)
+#define fj_type_buf (fj_next_type_buf())
+#else
 static char fj_type_buf[FJ_TYPE_SIZE];
+#endif
 static volatile uint32_t fj_type_head, fj_type_tail;
 static uint32_t fj_type_hold = 3, fj_type_gap = 3;
 static uint32_t fj_type_count;   // Frames left of the key or the gap

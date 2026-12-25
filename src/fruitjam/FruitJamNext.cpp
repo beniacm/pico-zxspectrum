@@ -30,6 +30,7 @@
 #define FJ_ALT_ROM_OFFSET (FJ_NEXT_PAGES * FJ_PAGE)   // The 32K of the alternate ROM, after the homes
 #define FJ_PAGE 0x2000
 #define FJ_NEXT_HOME_OFFSET 0       // Where the homes start in the PSRAM (below the 2 MB that the tests use)
+#define FJ_TYPE_OFFSET (FJ_ALT_ROM_OFFSET + 0x8000)   // The 4K of fj_next_type_buf, after it
 #define FJ_BUSY 64                  // Samples (in the last 16 to 32 frames) for a page to be busy
 #define FJ_DECAY_FRAMES 16          // The counts are halved every so many frames
 // A page that leaves the pins keeps its place for FJ_STAY_FRAMES too (1), or is free to go at once
@@ -73,6 +74,9 @@ static FruitJamNextStats fj_second;
 static inline uint8_t* fj_home(uint32_t page) {
   return (uint8_t*)FJ_PSRAM_BASE + FJ_NEXT_HOME_OFFSET + (page - FJ_NEXT_FIRST) * FJ_PAGE;
 }
+
+static_assert(FJ_NEXT_HOME_OFFSET + FJ_TYPE_OFFSET + 0x1000 <= (2u << 20), "the tests of the PSRAM use it from 2 MB on");
+char* fj_next_type_buf() { return (char*)FJ_PSRAM_BASE + FJ_NEXT_HOME_OFFSET + FJ_TYPE_OFFSET; }
 
 // ---- Copies
 
@@ -1062,8 +1066,10 @@ uint32_t __not_in_flash_func(fj_next_line)(uint32_t nl, uint32_t frame, uint16_t
         return n;
       }
       fj_in_live = false;
-      // (held: the machine is being reset or loaded, the line above once more)
-      if (fj_hold) return 0;
+      // (held: the machine is being reset or loaded, the line above once more. Only when the display needs it: such
+      // a line takes hardly any room, so the queue would have the lines of three frames, and after the reset the Z80
+      // would wait for the display to use them up)
+      if (fj_hold && !zx_hstx_can_wait()) return 0;
       continue;
     }
     fj_in_ring = true;

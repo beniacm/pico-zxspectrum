@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 fruit-bat
 #include "PulseProcTzxIndex.h"
+#include "PulseProcRoom.h"
+
+#if PULSE_PROC_ROOM
+bool pulseProcFull = false;
+// (not in the class: it is a part of ZxSpectrum, and the code of the Z80 would change with its size. One tape plays at a time)
+static bool counting;    // only counting the blocks (countAll)
+static uint32_t count;   // the blocks counted, 0 when they were not
+#endif
 
 PulseProcTzxIndex::PulseProcTzxIndex() : _bi(0)
 {}
@@ -275,14 +283,53 @@ int32_t PulseProcTzxIndex::skipGlue(InputStream *is) {
 }
 
 
+#if PULSE_PROC_ROOM
+// The tape ends, and the memory of its table is given back: nothing of it plays
+int32_t PulseProcTzxIndex::full() {
+  DBG_PULSE("PulseProcTzxIndex: Error too many blocks\n");
+  pulseProcFull = true;
+  std::vector<uint32_t>().swap(*_bi);
+  return PP_ERROR;
+}
+
+// The table does not fit twice, but perhaps once: count the blocks, ask for a table of just that size, and read them again from the first
+int32_t PulseProcTzxIndex::countAll(InputStream *is) {
+  const uint32_t first = (*_bi)[0];
+  std::vector<uint32_t>().swap(*_bi);
+  if (is->seek(first) < 0) return PP_ERROR;
+  counting = true;
+  int32_t bt, r = PP_CONTINUE;
+  while (r >= 0 && (bt = is->readByte()) >= 0) r = indexBlock(is, bt);
+  counting = false;
+  if (r < 0 || bt != -1) return PP_ERROR;
+  if (!pulse_proc_room(count * sizeof(uint32_t))) return full();
+  _bi->reserve(count);
+  return is->seek(first) < 0 ? PP_ERROR : PP_CONTINUE;
+}
+#endif
+
 int32_t PulseProcTzxIndex::indexBlock(InputStream *is, int32_t bt) {
   uint32_t pos = is->pos() - 1;
   DBG_PULSE("PulseProcTzxIndex: Indexing block type %02lX at %ld\n", bt, pos);
+#if PULSE_PROC_ROOM
+  pulse_proc_busy();
+  if ((counting ? count++ : _bi->size()) >= PULSE_PROC_TZX_MAX_BLOCKS) return full();
+  if (!counting) {
+    if (_bi->size() == _bi->capacity()) {
+      // It doubles, as push_back does: the old and the new one are there at the same time
+      const uint32_t n = _bi->capacity() ? _bi->capacity() * 2 : 16;
+      if (!pulse_proc_room(n * sizeof(uint32_t))) return _bi->size() && !count ? countAll(is) : full();
+      _bi->reserve(n);
+    }
+    _bi->push_back(pos);
+  }
+#else
   if (_bi->size() >= PULSE_PROC_TZX_MAX_BLOCKS) {
     DBG_PULSE("PulseProcTzxIndex: Error too many blocks\n");
     return PP_ERROR;
   }
   _bi->push_back(pos);
+#endif
   switch(bt) {
     // ID 10 - Standard speed data block
     case 0x10: return skipStandardSpeedData(is); 
@@ -347,6 +394,10 @@ int32_t PulseProcTzxIndex::advance(
   PulseProc **top
 ) {
   _bi->clear();
+#if PULSE_PROC_ROOM
+  counting = false;
+  count = 0;
+#endif
   
   while (true) {
     int32_t bt = is->readByte();

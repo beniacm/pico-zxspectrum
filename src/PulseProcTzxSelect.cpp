@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 fruit-bat
 #include "PulseProcTzxSelect.h"
+#include "PulseProcRoom.h"
 #include <cstring>
 
 PulseProcTzxSelect::PulseProcTzxSelect() 
@@ -47,6 +48,14 @@ int32_t __not_in_flash_func(PulseProcTzxSelect::advance)(
   _offsets.clear();
   if (_clearOptions) _clearOptions();
   while (n-- > 0) {
+#if PULSE_PROC_ROOM
+    // (a choice is an option of the menu, 88 bytes, and its text; the two lists that grow, 1,536 bytes at most, fit in what is to spare)
+    if (!pulseProcRoom(256)) {
+      release();
+      if (_clearOptions) _clearOptions();
+      return PP_ERROR;
+    }
+#endif
     const int8_t lo[] = {
       2,
       1

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 fruit-bat
 #include "PulseProcChain.h"
+#include "PulseProcRoom.h"
 
 PulseProcChain::PulseProcChain() :
   _is(0),
@@ -22,6 +23,9 @@ PulseProcChain::PulseProcChain() :
 
 void PulseProcChain::reset() {
   DBG_PULSE("PulseProcChain: reset \n");
+#if PULSE_PROC_ROOM
+  pulseProcFull = false;   // (it was about the tape before)
+#endif
   _ppTzx.release();
   _is = 0;
   _top = 0;
@@ -33,6 +37,9 @@ void PulseProcChain::reset() {
 
 void PulseProcChain::init(InputStream *is, PulseProc* top) {
   DBG_PULSE("PulseProcChain: init \n");
+#if PULSE_PROC_ROOM
+  pulseProcFull = false;   // (it was about the tape before)
+#endif
   _is = is;
   _top = top;
   _state = PP_CONTINUE;

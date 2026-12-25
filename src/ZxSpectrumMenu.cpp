@@ -1223,6 +1223,18 @@ void ZxSpectrumMenu::showTzxOptions() {
     true);
 }
 
+#if ZX_SPECTRUM_NEXT
+void ZxSpectrumMenu::tapeTooLong() {
+  ejectTape();
+  _tzxSelect.deleteOptions();
+  addTzxOption("OK");
+  _wiz.push(
+    &_tzxSelect,
+    [](PicoPen *pen){ pen->printAt(0, 0, false, "Tape too long: not enough memory for it"); },
+    true);
+}
+#endif
+
 void ZxSpectrumMenu::clearTzxOptions() {
   _tzxSelect.deleteOptions();
 }

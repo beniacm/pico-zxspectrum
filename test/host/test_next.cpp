@@ -12,6 +12,7 @@
 #include "ZxSpectrum.h"
 #undef private
 #include "MemInputStream.h"
+#include "PulseProcRoom.h"
 
 // ---- Stand-ins for the platform
 extern "C" uint32_t time_us_32(void) { static uint32_t t = 0; return t += 7; }
@@ -1044,6 +1045,84 @@ static void test_ctc_ports_and_interrupt(void) {
   TEST_ASSERT_EQUAL_HEX8(0x00, nrRead(0xC9) & 0x01);
 }
 
+// ---- A tape that wants more memory than there is (PulseProcRoom.h). heapLeft: what malloc has, the table of the blocks takes of it. (With the malloc
+// of the board, and the memory that the smaller tables leave in pieces: test/tape)
+static uint32_t heapLeft = 1 << 20, heapAsked = 0;
+static PulseProcChain* heapTape = 0;
+bool pulse_proc_room(uint32_t n) {
+  heapAsked = n;
+  return n + 3072 + (heapTape ? heapTape->_ppTzx._bi.capacity() * 4 : 0) <= heapLeft;
+}
+void pulse_proc_busy(void) {}
+static std::vector<uint8_t> tzxOf(const std::vector<uint8_t>& blocks) {
+  std::vector<uint8_t> d = { 'Z', 'X', 'T', 'a', 'p', 'e', '!', 0x1a, 1, 20 };
+  d.insert(d.end(), blocks.begin(), blocks.end());
+  return d;
+}
+static void tapeOf(PulseProcChain& c, const std::vector<uint8_t>& d, uint32_t left) {
+  static MemInputStream* is = 0;
+  heapTape = &c;
+  c.reset(); delete is; is = new MemInputStream(d.data(), d.size());
+  heapLeft = left;
+  c.loadTzx(is, 3500, true);
+  TEST_ASSERT_FALSE(pulseProcFull);
+  bool ear = false;
+  for (uint32_t n = 0; c.playing() && n < 20000; ++n) c.advance(1000, &ear);
+}
+void test_tape_too_long(void) {
+  static PulseProcChain c;
+  // 5,000 blocks with nothing in them (22, the end of a group): refused, with much memory by the limit of the code, with less of it before a table
+  // is asked for that is not there
+  const std::vector<uint8_t> many = tzxOf(std::vector<uint8_t>(5000, 0x22));
+  tapeOf(c, many, 1 << 20);
+  TEST_ASSERT_TRUE(pulseProcFull); TEST_ASSERT_TRUE(c.end()); TEST_ASSERT_EQUAL(4096 * 4, heapAsked);
+  tapeOf(c, many, 9176);        // (9,800 free, the file open)
+  TEST_ASSERT_TRUE(pulseProcFull); TEST_ASSERT_TRUE(c.end()); TEST_ASSERT_EQUAL(1024 * 4, heapAsked);
+  tapeOf(c, many, 1000);
+  TEST_ASSERT_TRUE(pulseProcFull); TEST_ASSERT_TRUE(c.end()); TEST_ASSERT_EQUAL(16 * 4, heapAsked);
+  // The table does not fit while the one half as long is there, but alone: the blocks are counted, and the table is just as long. The tape after a
+  // refused one plays
+  for (uint32_t k : { 1024u, 1526u, 1527u }) {
+    tapeOf(c, tzxOf(std::vector<uint8_t>(k, 0x22)), 9176);
+    TEST_ASSERT_EQUAL(k == 1527, pulseProcFull); TEST_ASSERT_TRUE(c.end()); TEST_ASSERT_EQUAL(k * 4, heapAsked);
+    TEST_ASSERT_EQUAL(k == 1527 ? 0 : k, c._ppTzx._bi.size());
+    TEST_ASSERT_EQUAL(k == 1527 ? 0 : k, c._ppTzx._bi.capacity());
+    for (uint32_t i = 0; i < c._ppTzx._bi.size(); ++i) TEST_ASSERT_EQUAL(10 + i, c._ppTzx._bi[i]);
+  }
+  // Cut off while it is counted: a broken tape, not one too long
+  std::vector<uint8_t> cut(600, 0x22);
+  cut.push_back(0x10); cut.push_back(0);
+  tapeOf(c, tzxOf(cut), 6000);
+  TEST_ASSERT_FALSE(pulseProcFull); TEST_ASSERT_TRUE(c.end());
+  // A generalized data block (19) with 256 symbols of 8 pulses: 4,608 bytes
+  std::vector<uint8_t> gen = { 0x19, 0, 0x20, 0, 0, 0, 0, 1, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0 };
+  gen.resize(gen.size() + 0x2000 - 14, 1);
+  const std::vector<uint8_t> genTape = tzxOf(gen);
+  tapeOf(c, genTape, 6000);
+  TEST_ASSERT_TRUE(pulseProcFull); TEST_ASSERT_TRUE(c.end()); TEST_ASSERT_EQUAL(256 * 9 * 2, heapAsked);
+  // A select block (28) with 255 choices, each asks: shown (the tape waits), and refused without memory
+  for (uint32_t left : { 12000u, 3300u }) {
+    const uint32_t k = 255;
+    std::vector<uint8_t> sel = { 0x28, (uint8_t)(1 + 4 * k), (uint8_t)((1 + 4 * k) >> 8), (uint8_t)k };
+    for (uint32_t i = 0; i < k; ++i) { sel.push_back(1); sel.push_back(0); sel.push_back(1); sel.push_back('A'); }
+    const std::vector<uint8_t> selTape = tzxOf(sel);
+    tapeOf(c, selTape, left);
+    TEST_ASSERT_EQUAL(left == 3300, pulseProcFull); TEST_ASSERT_EQUAL(left == 12000, c.paused());
+  }
+  // What was said of a refused tape does not hold for the next one, a .tap too, nor with no tape in
+  static const uint8_t tap[] = { 2, 0, 0xff, 0xff };
+  static MemInputStream tapStream(tap, sizeof(tap));
+  tapeOf(c, many, 1000);
+  TEST_ASSERT_TRUE(pulseProcFull);
+  c.loadTap(&tapStream, 3500);
+  TEST_ASSERT_FALSE(pulseProcFull); TEST_ASSERT_TRUE(c.playing());
+  tapeOf(c, many, 1000);
+  TEST_ASSERT_TRUE(pulseProcFull);
+  c.reset();
+  TEST_ASSERT_FALSE(pulseProcFull);
+  heapLeft = 1 << 20;
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_z80n_simple);
@@ -1084,5 +1163,6 @@ int main(void) {
   RUN_TEST(test_esx_automap_off);
   RUN_TEST(test_nr02_soft_reset);
   RUN_TEST(test_nr02_hard_reset);
+  RUN_TEST(test_tape_too_long);
   return UNITY_END();
 }

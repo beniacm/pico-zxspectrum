@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 fruit-bat
 #include "PulseProcSymdefs.h"
+#include "PulseProcRoom.h"
 
 PulseProcSymdefs::PulseProcSymdefs(std::vector<uint16_t>* sd) :
   _sd(sd),
@@ -31,6 +32,9 @@ int32_t PulseProcSymdefs::advance(
     DBG_PULSE("PulseProcSymdefs: Error symbol table too large (%ld entries)\n", n);
     return PP_ERROR;
   }
+#if PULSE_PROC_ROOM
+  if (n > _sd->capacity() && !pulseProcRoom(n * sizeof(uint16_t))) return PP_ERROR;
+#endif
   _sd->reserve(n);
   
   int32_t r;

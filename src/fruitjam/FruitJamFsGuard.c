@@ -142,11 +142,35 @@ static uint32_t fj_dc_free(void) {
   return (uint32_t)(&__StackLimit - (char*)sbrk(0)) + (uint32_t)m.fordblks;
 }
 
+#if ZX_SPECTRUM_NEXT
+// In one piece, and FJ_DCACHE_SPARE after it: tried, with the malloc that says no (the one of the SDK stops the firmware)
+extern void* __real_malloc(size_t);
+extern void __real_free(void*);
+bool pulse_proc_room(uint32_t bytes) {
+  void* const a = __real_malloc(bytes);
+  void* const b = a ? __real_malloc(FJ_DCACHE_SPARE) : 0;
+  __real_free(b);
+  __real_free(a);
+  return b != 0;
+}
+// (a tape of the most blocks is read three times at most, so this ends)
+void pulse_proc_busy(void) {
+  watchdog_update();
+  fj_main_progress();
+}
+// More files than this are not sorted: 2,000 take 23,000 to 39,000 reads of the card (test/menu/sortreads.py), up to 35 s at the 0.9 ms a read of the
+// board; 3,000 in reverse order take 63,000, and after FJ_DCACHE_FEED_MS the watchdog starts the board again
+#define FJ_DCACHE_SORTED 2000u
+#endif
+
 bool fj_dcache_room(uint32_t entries) {
   fj_dc_entries = entries;
   // the index (2 bytes an entry), the stack of spans, the two entries the sort holds
   const uint32_t need = entries * 2u + 128u + 2u * (uint32_t)sizeof(FILINFO) + FJ_DCACHE_SPARE;
   fj_dc_big = (fj_dc_limit && entries > fj_dc_limit) || fj_dc_free() < need;
+#if ZX_SPECTRUM_NEXT
+  if (!fj_dc_big) fj_dc_big = entries > FJ_DCACHE_SORTED || !pulse_proc_room(entries * 2u);
+#endif
   return !fj_dc_big;
 }
 

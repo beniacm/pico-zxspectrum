@@ -199,6 +199,9 @@ public:
   void removeMessage();
   
   void showTzxOptions();
+#if ZX_SPECTRUM_NEXT
+  void tapeTooLong();   // out with it, and say why
+#endif
   void clearTzxOptions();
   void addTzxOption(const char *);
   void tzxOption(std::function<void(uint32_t option)> tzxOption) { _tzxOption = tzxOption; }

@@ -61,6 +61,7 @@
 #include "FruitJamPsram.h"
 #if ZX_SPECTRUM_NEXT
 #include "FruitJamNext.h"
+#include "PulseProcRoom.h"
 #include "FruitJamNextFiles.h"
 #else
 #define FJ_PROF_START(v)
@@ -342,6 +343,12 @@ void __not_in_flash_func(main_loop)() {
     const bool busy = fj_control_poll();
     FJ_PROF_END(FJ_PROF_CONTROL, p0);
 #if ZX_SPECTRUM_NEXT
+    // (the tape is read while the Z80 runs, long after it was chosen)
+    if (pulseProcFull) {
+      pulseProcFull = false;
+      picoRootWin.tapeTooLong();
+      toggleMenu = !showMenu;
+    }
     // A .nex chosen in the menu (loaded here, high in the stack), as "load" on the control port
     if (picoRootWin.nexPending()) {
       fj_next_hold(true);

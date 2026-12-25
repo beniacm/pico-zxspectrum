@@ -4,6 +4,7 @@
 
 #include <pico/stdlib.h>
 #include "PulseProc.h"
+#include "PulseProcRoom.h"
 #include <vector>
 
 // Upper bound on the number of blocks indexed in a TZX file, to bound heap use
@@ -14,6 +15,10 @@
 class PulseProcTzxIndex : public PulseProc {
 private:
   std::vector<uint32_t>* _bi;
+#if PULSE_PROC_ROOM
+  int32_t full();
+  int32_t countAll(InputStream *is);
+#endif
   
   int32_t indexBlock(InputStream *is, int32_t bt);
   int32_t skipSingle(InputStream *is, const int8_t* l, uint32_t n, uint32_t m);

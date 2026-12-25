@@ -39,6 +39,7 @@ foreach(target
   builtin
   fruitjam_pad
   stats
+  send
 )
   add_executable(${target}_tests
     ${PULSE_PROC_SRC}
@@ -66,6 +67,8 @@ target_include_directories(fruitjam_pad_tests PRIVATE ${PICO_FOLDER}/pico-hid-ho
 target_compile_definitions(fruitjam_pad_tests PRIVATE HID_JOY_FIRST_XY=1 _UNITY_TEST_)
 # (its printf formats are for the 32 bit ARM compiler)
 target_compile_options(fruitjam_pad_tests PRIVATE -Wno-format)
+
+target_include_directories(send_tests PRIVATE ${PICO_PROJECT_FOLDER}/src/fruitjam)
 
 target_sources(stats_tests PRIVATE ${PICO_PROJECT_FOLDER}/src/ZxStatsLine.cpp)
 target_include_directories(stats_tests PRIVATE ${PICO_FOLDER}/pico-dvi-menu/src)

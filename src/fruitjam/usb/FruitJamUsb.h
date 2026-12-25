@@ -28,6 +28,15 @@ uint32_t fj_usb_write_space(void);
 
 void fj_usb_flush(void);
 
+// The next byte that fj_usb_read would give, -1 if there is none
+int fj_usb_peek(void);
+
+// Throw away what waits to be sent
+void fj_usb_write_clear(void);
+
+// How often a program on the PC closed the port since the start
+uint32_t fj_usb_drops(void);
+
 // picotool asked for a restart (the reset interface) and its time has come: the main loop restarts
 bool fj_usb_restart_due(void);
 

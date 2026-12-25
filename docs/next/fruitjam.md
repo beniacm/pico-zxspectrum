@@ -715,6 +715,14 @@ port under `/sys/class/tty` (Linux). The commands most people need:
 | `jamnet.py dl list` | the results of the last search |
 | `jamnet.py dl host [<host> [port] [save]]` | shows or sets the service |
 
+A `download` or a `dump` can be stopped (since next-jam-18): Ctrl-C in `jamctl.py`, or a
+timeout, sends the byte 0x18 (CAN); the board throws away what waits to be sent, answers
+`ERR transfer stopped` after a line end and takes commands again. It also gives up when the
+port is closed, and when the PC has the port open but takes nothing for 10 s (a dump: 2 s).
+Before, the rest of the file stayed waiting for the next program that opened the port. The
+transfers themselves are as before, so an older `jamctl.py` works with a newer image and the
+other way round. An `upload` that stops ends after 5 s, as before.
+
 A file sent with `upload` while the board runs shows up in the menu after 5 (refresh) in its
 list. Several commands can go in one call, split by `--`, for example
 `jamctl.py reset 48 -- wait 3 -- type "PRINT 1\n" -- dump a.png`. `jamctl.py --help` lists the

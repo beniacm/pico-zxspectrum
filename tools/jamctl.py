@@ -103,6 +103,30 @@ class Jam:
             b += c
         return bytes(b)
 
+    def read_data(self, n):
+        """The data of a download or a dump. Ctrl-C and a timeout stop the transfer on the board too."""
+        try:
+            return self.read_exact(n)
+        except (KeyboardInterrupt, TimeoutError):
+            self.stop()
+            raise
+
+    def stop(self, wait=3):
+        """Stop a transfer from the board (images since next-jam-18). True: the board has stopped."""
+        old = self.s.timeout
+        self.s.timeout = 0.2
+        try:
+            self.s.write(b'\x18\n')
+            tail = b''
+            end = time.monotonic() + wait
+            while time.monotonic() < end:
+                tail = (tail + self.s.read(4096))[-64:]
+                if tail.endswith(b'\nERR transfer stopped\n'):
+                    return True
+            return False
+        finally:
+            self.s.timeout = old
+
     def upload(self, data, path):
         crc = zlib.crc32(data) & 0xffffffff
         self.s.write(('upload %s %d %08x\n' % (path, len(data), crc)).encode())
@@ -126,7 +150,7 @@ class Jam:
         if not l.startswith('DATA '):
             raise RuntimeError(l)
         n = int(l.split()[1])
-        data = self.read_exact(n)
+        data = self.read_data(n)
         self.line()  # The end of the data
         l = self.line()
         crc = int(l.split()[1], 16)
@@ -144,7 +168,7 @@ class Jam:
             raise RuntimeError(l)
         w, h, _, n = l.split()[1:5]
         w, h, n = int(w), int(h), int(n)
-        data = self.read_exact(n)
+        data = self.read_data(n)
         self.line()
         crc = int(self.line().split()[1], 16)
         if self.line() != 'OK':
@@ -273,4 +297,7 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit('stopped')

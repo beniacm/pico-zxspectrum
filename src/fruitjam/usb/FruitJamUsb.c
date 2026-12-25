@@ -171,6 +171,16 @@ void tud_cdc_line_coding_cb(uint8_t itf, const cdc_line_coding_t* coding) {
   if (coding->bit_rate == 1200) rom_reset_usb_boot_extra(-1, 0, false);
 }
 
+// The port opened or closed (DTR)
+static volatile uint32_t fj_drops;
+
+void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts) {
+  (void)itf; (void)rts;
+  if (!dtr) ++fj_drops;
+}
+
+uint32_t fj_usb_drops(void) { return fj_drops; }
+
 // ---- The task in an interrupt
 
 static uint fj_usb_irq;
@@ -229,6 +239,20 @@ uint32_t fj_usb_write_space(void) {
   const uint32_t r = tud_cdc_connected() ? tud_cdc_write_available() : 0;
   fj_unlock();
   return r;
+}
+
+int fj_usb_peek(void) {
+  fj_lock();
+  uint8_t c;
+  const int r = tud_cdc_available() && tud_cdc_peek(&c) ? c : -1;
+  fj_unlock();
+  return r;
+}
+
+void fj_usb_write_clear(void) {
+  fj_lock();
+  tud_cdc_write_clear();
+  fj_unlock();
 }
 
 void fj_usb_flush(void) {

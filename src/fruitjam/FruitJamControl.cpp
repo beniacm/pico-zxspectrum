@@ -52,25 +52,32 @@ extern "C" uint32_t hstx_check(uint32_t *fifoStat);
 #include <stdlib.h>
 #include <ctype.h>
 #include <unistd.h>
+#include "FruitJamSend.h"
 #include <stdarg.h>
 
 static FruitJamControlContext* fj_ctx;
 
 // ---- Output
 
-static void fj_out(const char* s, uint32_t n) {
+// The PC took nothing for 2 s: until it reads again nothing is waited for
+static bool fj_out_stuck;
+
+// False: not all of it went out
+static bool fj_out(const char* s, uint32_t n) {
   const uint8_t* p = (const uint8_t*)s;
   absolute_time_t until = make_timeout_time_ms(2000);
   while (n) {
-    if (!fj_usb_connected()) return;
+    if (!fj_usb_connected()) return false;
     const uint32_t w = fj_usb_write(p, n);
+    if (w) fj_out_stuck = false;
     p += w;
     n -= w;
     if (n) {
-      if (time_reached(until)) return;
+      if (fj_out_stuck || time_reached(until)) { fj_out_stuck = true; return false; }
       sleep_us(100);
     }
   }
+  return true;
 }
 
 static void fj_puts(const char* s) { fj_out(s, strlen(s)); }
@@ -153,6 +160,7 @@ static uint8_t* fj_bank_ptr(uint32_t b, uint32_t o) {
 }
 static uint32_t fj_buf_n;
 static absolute_time_t fj_deadline;
+static FjSendWatch fj_watch;
 
 // The screen dump
 static uint32_t fj_dump_line, fj_dump_lines;
@@ -494,6 +502,7 @@ static void fj_cmd_download(const char* path) {
   fj_mode = FJ_DOWNLOAD;
   fj_left = fj_total = f_size(&fj_file);
   fj_xcrc = 0;
+  fj_watch.begin(fj_usb_drops(), to_ms_since_boot(get_absolute_time()));
   fj_printf("DATA %lu\n", (unsigned long)fj_total);
 }
 
@@ -504,6 +513,7 @@ static void fj_cmd_dump() {
   fj_xcrc = 0;
   fj_mode = FJ_DUMP;
   fj_deadline = make_timeout_time_ms(5000);
+  fj_watch.begin(fj_usb_drops(), to_ms_since_boot(get_absolute_time()));
   fj_printf("DUMP %u %lu rgb333 %lu\n", 720, (unsigned long)fj_dump_lines, (unsigned long)(fj_dump_lines * 720 * 2));
 }
 
@@ -2045,11 +2055,29 @@ static void fj_upload_poll() {
   }
 }
 
+// A download or a dump that the PC does not want any more, see FruitJamSend.h
+static FjSend fj_send_check(uint32_t space) {
+  return fj_watch.check(fj_usb_drops(), fj_usb_connected(), fj_usb_peek(), space, to_ms_since_boot(get_absolute_time()));
+}
+
+// Back to the command line. What still waits to be sent is thrown away; a PC that is there gets
+// a line for it, after an unknown part of the data
+static void fj_send_end(FjSend why) {
+  fj_mode = FJ_LINE;
+  fj_usb_write_clear();
+  if (why == FJ_SEND_STOP) {
+    uint8_t c;
+    fj_usb_read(&c, 1);
+  }
+  if (why != FJ_SEND_GONE) { fj_puts("\n"); fj_err("transfer stopped"); }
+}
+
 static void fj_download_poll() {
   while (fj_left) {
     uint32_t space = fj_usb_write_space();
-    if (!space) return;
-    if (!fj_usb_connected()) { fj_left = 0; break; }
+    const FjSend st = fj_send_check(space);
+    if (st == FJ_SEND_WAIT) return;
+    if (st != FJ_SEND_GO) { f_close(&fj_file); fj_send_end(st); return; }
     UINT r;
     const uint32_t want = space < sizeof(fj_buf) ? space : sizeof(fj_buf);
     if (f_read(&fj_file, fj_buf, want < fj_left ? want : fj_left, &r) != FR_OK || !r) { fj_left = 0; break; }
@@ -2065,6 +2093,9 @@ static void fj_download_poll() {
 
 static void fj_dump_poll() {
   if (!fj_dump_asked) {
+    // With room or without: fj_out below waits for room
+    const FjSend st = fj_send_check(1);
+    if (st != FJ_SEND_GO) { fj_send_end(st); return; }
     const uint32_t n = fj_dump_lines - fj_dump_line < ZX_HSTX_DUMP_LINES ? fj_dump_lines - fj_dump_line : ZX_HSTX_DUMP_LINES;
     ZxHstxDumpRequest(fj_dump_line, n);
     fj_dump_asked = true;
@@ -2078,7 +2109,7 @@ static void fj_dump_poll() {
   for (uint32_t i = 0; i < n; ++i) {
     const uint8_t* l = (const uint8_t*)ZxHstxDumpLine(i);
     fj_xcrc = fj_crc(fj_xcrc, l, 720 * 2);
-    fj_out((const char*)l, 720 * 2);
+    if (!fj_out((const char*)l, 720 * 2)) { fj_send_end(fj_usb_connected() ? FJ_SEND_STUCK : FJ_SEND_GONE); return; }
   }
   fj_dump_line += n;
   fj_dump_asked = false;
@@ -2129,6 +2160,8 @@ bool fj_control_poll() {
     for (uint32_t i = 0; i < n; ++i) {
       const char ch = b[i];
       if (ch == '\r') continue;
+      // A stop for a transfer that had ended by itself
+      if (ch == FJ_SEND_STOP_BYTE) { fj_line_n = 0; continue; }
       if (ch == '\n') {
         fj_line[fj_line_n] = 0;
         fj_line_n = 0;

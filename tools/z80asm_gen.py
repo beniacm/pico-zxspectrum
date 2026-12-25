@@ -49,6 +49,17 @@ def handler(table, ops, lines, name=None):
     for o in ops: tables[table][o] = lab
     return lab
 
+# ---- the traps of the tape routines ----
+# While ZxSpectrum catches the tape routines of the 48 BASIC ROM, the first word of the fetch window
+# has bit 17 (ZxSpectrum::nextPaceWatch: only when the ROM has these two opcodes there). The fetch at
+# the two addresses must then be the callback: the handlers of the two opcodes look at PC first and
+# end the loop there, with R as before the fetch, and the C does the instruction. So no other
+# instruction pays for the traps. (r1 is free at the start of both)
+TRAPS = {0x21: 0x04C2, 0x14: 0x0556}
+def trap(op, lines):
+    return ['subw r1, r6, #0x%04x' % TRAPS[op], 'cbz r1, 8f', '7:'] + lines + \
+        ['8:', 'ldr r1, [r5, #64]', 'lsls r1, r1, #14', 'bpl 7b', 'subs r9, #1', 'b done']
+
 # ---- small pieces (lines) ----
 def ld(reg, rd, size='b'):
     return ['ldr%s %s, [r4, #%d]' % (size, rd, OFF[reg])]
@@ -807,6 +818,8 @@ for o in range(256):
         if _names[o] == 'xy_illegal': tables['xy'][o] = 'xy_main'
         elif _names[o] == 'xy_cb_prefix': tables['xy'][o] = 'xy_cb'
 tables['main'][0xCB] = 'pre_cb'; tables['main'][0xED] = 'pre_ed'; tables['main'][0xDD] = 'pre_dd'; tables['main'][0xFD] = 'pre_fd'
+for i, (lab, lines) in enumerate(bodies):
+    if lab in ('op_main_21', 'op_main_14'): bodies[i] = (lab, trap(int(lab[-2:], 16), lines))
 # ---- the handlers in RAM and in flash ----
 # In the section of the loop (RAM on the board) only the handlers that run most, by the opcode
 # counts (tools/z80asm_hot.txt, from host/out/ophist of tools/ophist.py: half the mean of all

@@ -950,8 +950,9 @@ void ZxSpectrum::tapeTrapUpdate() {
   // The ROM that has the tape routines: the one of a machine with one ROM, the 48 BASIC ROM of the 128K
   const uint8_t* tapeRom = _romFixed ? _romFixed : zx_128k_rom_2;
 #if ZX_SPECTRUM_NEXT
-  // Not while a .nex runs: the trap needs the opcode fetch through a function, which turns off
-  // the fast run of the Z80 (nextStretch and the asm loop). Before the one copy of the ROMs (see
+  // Not while a .nex runs: the trap needs the opcode fetch through a function, which turned off
+  // the fast run of the Z80 (nextStretch and the asm loop) until the fetch window knew the two
+  // addresses (see nextPaceFetch). Before the one copy of the ROMs (see
   // ZxSpectrum.h) the trap never matched there; with it, the many .nex that keep the 48 BASIC ROM
   // in the slot from 0x0000 ran slower (R-Type: the cap fell to 6 MHz, 8,500 early lines in 15 s
   // against 600). A .nex does not load from tape through the ROM.
@@ -962,7 +963,7 @@ void ZxSpectrum::tapeTrapUpdate() {
   if (_files && (_nr[0x0A] & 0x10)) {
     _Z80.fetch_opcode = fetchNext;
     _Z80.hook = hookTrap;
-    nextPaceFetch();   // (it stays fetchNext: the window of the plain fetch, none)
+    nextPaceFetch();   // (it stays fetchNext: the window of the plain fetch, all but 0x0008)
     return;
   }
 #endif
@@ -974,7 +975,7 @@ void ZxSpectrum::tapeTrapUpdate() {
     _Z80.fetch_opcode = fetchTrap;
     _Z80.hook = hookTrap;
 #if ZX_SPECTRUM_NEXT
-    nextPaceFetch();   // (it stays fetchTrap: the window of the plain fetch, none)
+    nextPaceFetch();   // (it stays fetchTrap: the window of the plain fetch, all but the two)
 #endif
   }
   else {
@@ -1336,7 +1337,7 @@ template<bool turbo> inline __attribute__((always_inline)) uint32_t ZxSpectrum::
 {
   // c is in T-states at 3.5 MHz, which the time of the sound, the tape and the frame is counted in
 #if ZX_SPECTRUM_NEXT
-  const uint32_t c = z80StepNext(32);
+  const uint32_t c = z80StepNext(nextStepLen());
 #else
   const uint32_t c = turbo ? speedTime(z80StepTurbo(32 << _speed)) : z80Step(32);
 #endif

@@ -159,7 +159,8 @@ void ZxSpectrum::nextReset() {
 // it would be now, which costs time but not exactness: such a step goes by stepScanlineNext).
 void ZxSpectrum::nextSlcLim() {
   const uint32_t target = _lineInt == 0 ? _frameLines - 1 : _lineInt - 1;
-  _lane.slcLim = _copper.on() ? 0 : (_cvc == target && _slc < 128) ? 128 : _lineT;
+  // (in the last line of the frame up to its last 32 T-states: these go by nextStepLen)
+  _lane.slcLim = _copper.on() ? 0 : (_cvc == target && _slc < 128) ? 128 : _sl + 1 < _frameLines ? _lineT : _lineT - 32;
 }
 
 // Register 0x03 bits 6-4: 1 48K, 2 128K, 3 +3, 4 Pentagon (0 is taken as 128K)
@@ -309,14 +310,10 @@ static constexpr uint8_t zxNextNoStepBytes[256] = {};
 // The Z80 in the wait loop at s (per cycles round, m the byte it reads, see nextWaitLoop) for a
 // run of cycles, as z80_run(cycles) would run it, without running it: the times round at once,
 // the instructions of a part round one by one. Only when the loop goes round all the run (the
-// JR goes with the flags of m) and no opcode fetch would be seen (the plain fetch, or the one of
-// the pace routine when it is not recording and its head is not in the loop). Gives the cycles
+// JR goes with the flags of m) and no opcode fetch would be seen (nextFetchPlain). Gives the cycles
 // run, 0 when it cannot (the run is then done as before).
 uint32_t ZX_NEXT_RUN_A(ZxSpectrum::nextWaitRun)(uint32_t pc, uint32_t s, uint32_t m, uint32_t per, uint32_t cycles) {
-  const Z80Read plain = readByte;
-  if (_Z80.fetch_opcode != plain) {
-    if (_Z80.fetch_opcode != paceFetch || _pace.rec || (uint16_t)(_pace.head - s) < 8) return 0;
-  }
+  if (!nextFetchPlain(s)) return 0;
 #ifdef ZX_NEXT_WAIT_CHECK
   _waitBefore = _Z80;
 #endif
@@ -463,10 +460,16 @@ void ZX_NEXT_RUN_B(ZxSpectrum::nextPaceFetch)() {
   if (want && _Z80.fetch_opcode == plain) _Z80.fetch_opcode = paceFetch;
   else if (!want && _Z80.fetch_opcode == paceFetch) _Z80.fetch_opcode = plain;
   nextPaceWatch();
+  // The tape traps: all plain, with bit 17 for the two addresses, which the Z80 knows by their
+  // opcodes (see ZxNextZ80.c); not when the ROM has other bytes there. The esxDOS calls: all but 0x0008
+  const Z80Read f = _Z80.fetch_opcode, trap = fetchTrap, next = fetchNext;
+  if (f == trap && nextTrapRom()) _mmu.fetchWindow(0x30000, 0x1FFFF);
+  if (f == next && !_tapeTrapOn) _mmu.fetchWindow(0x0008, 0xFFFF);
 }
 
 // Where the opcode fetch the Z80 has now is a plain read, for the Z80 of ZxNextZ80.c: all for
-// readByte, all but the head for paceFetch while it does not record, none for the others. To be
+// readByte, all but the head for paceFetch while it does not record, none for the others (the tape
+// traps and the esxDOS calls: see nextPaceFetch). To be
 // called after each change of the fetch callback, of the head or of the recording.
 inline void ZxSpectrum::nextPaceWatch() {
   const Z80Read f = _Z80.fetch_opcode, plain = readByte, pace = paceFetch;
@@ -1035,7 +1038,7 @@ uint32_t ZX_NEXT_RUN_A(ZxSpectrum::nextSteps)() {
     // (after a step that was not run, the next ones of the same kind at once: nextStretch)
     if (_stretch && nextStretch()) break;
     ZX_NEXT_WHY(ZX_NEXT_WHY_CSTEPS);
-    const uint32_t c = z80StepNextBody<true>(32);
+    const uint32_t c = z80StepNextBody<true>(nextStepLen());
     if (!nextStepEnd(c)) break;
   }
   nextBeeperFlush();
@@ -1081,6 +1084,7 @@ bool ZX_NEXT_RUN_A(ZxSpectrum::nextStretch)() {
 #endif
   const uint32_t kind = _stretch;
   _stretch = 0;
+  if (nextStepLen() < 32) return false;
   if (_lane.intHold || _ctc.intOn() || _Z80.request || _Z80.resume || _Z80.halt_line || _pulseChain.playing()) return false;
   const uint32_t q = _lane.q16;
   ZxNextPace& p = _pace;
@@ -1102,8 +1106,7 @@ bool ZX_NEXT_RUN_A(ZxSpectrum::nextStretch)() {
   uint32_t m, start;
   const uint32_t per = nextWaitLoop(pc, m, start);
   if (!per) return false;
-  const Z80Read plain = readByte;
-  if (_Z80.fetch_opcode != plain && (_Z80.fetch_opcode != paceFetch || p.rec || (uint16_t)(p.head - start) < 8)) return false;
+  if (!nextFetchPlain(start)) return false;
   ZxNextWaitLoop w;
   if (!nextWaitPrep(start, m, per, w)) return false;
   return nextStretchRun<0>(q, &w);
@@ -1322,12 +1325,7 @@ void ZX_NEXT_RUN_A(ZxSpectrum::stepScanlineNext)(uint32_t c) {
     if (++_sl >= _frameLines) {
       _sl = 0;
       _intStatus |= 1;
-      if (!_ulaIntOff && _intSource == SyncToCpu) {
-        z80_int(&_Z80, true);
-        _lane.intHold = 32;
-        _fcf = _fc;
-        _fc = 0;
-      }
+      if (!_ulaIntOff && _intSource == SyncToCpu) nextFrameInt();
       _next.frame();
       // The pace routine of converted games: looked for a few times a second
       if (_waitSkip && !_pace.head && ++_pace.search >= 16) {
@@ -1358,6 +1356,18 @@ void ZX_NEXT_RUN_A(ZxSpectrum::stepScanlineNext)(uint32_t c) {
     }
   }
   nextSlcLim();
+}
+
+// The interrupt of the ULA, at the start of the frame: _slc T-states of the frame have gone (the end
+// of the instruction that was running). The pulse is 32 T-states long, 36 on the 128K at 3.5 MHz.
+inline __attribute__((always_inline)) void ZxSpectrum::nextFrameInt() {
+  const uint32_t length = _lineT == 228 && _speed == 0 ? 36 : 32;
+  if (_slc < length) {
+    z80_int(&_Z80, true);
+    _lane.intHold = length - _slc;
+  }
+  _fcf = _fc;
+  _fc = 0;
 }
 
 // Clocks of 28 MHz since the reset, in the middle of an instruction too

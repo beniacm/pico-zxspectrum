@@ -597,6 +597,9 @@ op_main_11:
 	NEXT 10
 
 op_main_21:
+	subw r1, r6, #0x04c2
+	cbz r1, 8f
+7:
 	lsls r1, r6, #19
 	cmn r1, #1048576
 	bcs .Lfw5
@@ -621,6 +624,12 @@ op_main_21:
 	adds r6, #3
 	uxth r6, r6
 	NEXT 10
+8:
+	ldr r1, [r5, #64]
+	lsls r1, r1, #14
+	bpl 7b
+	subs r9, #1
+	b done
 
 #if ZX_NEXT_Z80_ASM_RAM >= 17
 op_main_31:
@@ -825,6 +834,9 @@ op_main_0d:
 	NEXT 4
 
 op_main_14:
+	subw r1, r6, #0x0556
+	cbz r1, 8f
+7:
 	ldrb r0, [r4, #105]
 	adds r1, r0, #1
 	uxtb r1, r1
@@ -838,6 +850,12 @@ op_main_14:
 	adds r6, #1
 	uxth r6, r6
 	NEXT 4
+8:
+	ldr r1, [r5, #64]
+	lsls r1, r1, #14
+	bpl 7b
+	subs r9, #1
+	b done
 
 op_main_15:
 	ldrb r0, [r4, #105]
@@ -1590,7 +1608,7 @@ op_main_37:
 	NEXT 4
 
 #endif
-#if ZX_NEXT_Z80_ASM_RAM >= 19
+#if ZX_NEXT_Z80_ASM_RAM >= 21
 op_main_41:
 	movs r11, #0
 	ldrb r0, [r4, #100]
@@ -1600,6 +1618,7 @@ op_main_41:
 	NEXT 4
 
 #endif
+#if ZX_NEXT_Z80_ASM_RAM >= 15
 op_main_42:
 	movs r11, #0
 	ldrb r0, [r4, #105]
@@ -1608,6 +1627,7 @@ op_main_42:
 	uxth r6, r6
 	NEXT 4
 
+#endif
 #if ZX_NEXT_Z80_ASM_RAM >= 21
 op_main_43:
 	movs r11, #0
@@ -1622,6 +1642,16 @@ op_main_43:
 op_main_44:
 	movs r11, #0
 	ldrb r0, [r4, #109]
+	strb r0, [r4, #101]
+	adds r6, #1
+	uxth r6, r6
+	NEXT 4
+
+#endif
+#if ZX_NEXT_Z80_ASM_RAM >= 21
+op_main_45:
+	movs r11, #0
+	ldrb r0, [r4, #108]
 	strb r0, [r4, #101]
 	adds r6, #1
 	uxth r6, r6
@@ -1816,7 +1846,7 @@ op_main_67:
 	uxth r6, r6
 	NEXT 4
 
-#if ZX_NEXT_Z80_ASM_RAM >= 17
+#if ZX_NEXT_Z80_ASM_RAM >= 19
 op_main_66:
 	movs r11, #0
 	ldrh r1, [r4, #108]
@@ -3273,7 +3303,7 @@ op_main_eb:
 	uxth r6, r6
 	NEXT 4
 
-#if ZX_NEXT_Z80_ASM_RAM >= 15
+#if ZX_NEXT_Z80_ASM_RAM >= 17
 op_main_e9:
 	movs r11, #0
 	ldrh r6, [r4, #108]
@@ -3429,25 +3459,6 @@ op_cb_08:
 	orr r11, r2, r3
 	strb r11, [r4, #96]
 	strb r0, [r4, #101]
-	NEXT 8
-
-#endif
-#if ZX_NEXT_Z80_ASM_RAM >= 21
-op_cb_0b:
-	adds r9, #1
-	strb r0, [r4, #81]
-	adds r6, #2
-	uxth r6, r6
-	ldrb r1, [r4, #104]
-	and r3, r1, #1
-	lsrs r0, r1, #1
-	orr r0, r0, r1, lsl #7
-	uxtb r0, r0
-	add r2, r10, r0
-	ldrb r2, [r2, #1024]
-	orr r11, r2, r3
-	strb r11, [r4, #96]
-	strb r0, [r4, #104]
 	NEXT 8
 
 #endif
@@ -5145,10 +5156,20 @@ op_main_40:
 	uxth r6, r6
 	NEXT_C 4
 
-#if ZX_NEXT_Z80_ASM_RAM < 19
+#if ZX_NEXT_Z80_ASM_RAM < 21
 op_main_41:
 	movs r11, #0
 	ldrb r0, [r4, #100]
+	strb r0, [r4, #101]
+	adds r6, #1
+	uxth r6, r6
+	NEXT_C 4
+
+#endif
+#if ZX_NEXT_Z80_ASM_RAM < 15
+op_main_42:
+	movs r11, #0
+	ldrb r0, [r4, #105]
 	strb r0, [r4, #101]
 	adds r6, #1
 	uxth r6, r6
@@ -5175,6 +5196,7 @@ op_main_44:
 	NEXT_C 4
 
 #endif
+#if ZX_NEXT_Z80_ASM_RAM < 21
 op_main_45:
 	movs r11, #0
 	ldrb r0, [r4, #108]
@@ -5183,6 +5205,7 @@ op_main_45:
 	uxth r6, r6
 	NEXT_C 4
 
+#endif
 #if ZX_NEXT_Z80_ASM_RAM < 15
 op_main_46:
 	movs r11, #0
@@ -5441,7 +5464,7 @@ op_main_65:
 	uxth r6, r6
 	NEXT_C 4
 
-#if ZX_NEXT_Z80_ASM_RAM < 17
+#if ZX_NEXT_Z80_ASM_RAM < 19
 op_main_66:
 	movs r11, #0
 	ldrh r1, [r4, #108]
@@ -7927,7 +7950,7 @@ op_main_ff:
 .Lw139:
 	NEXT_C 11
 
-#if ZX_NEXT_Z80_ASM_RAM < 15
+#if ZX_NEXT_Z80_ASM_RAM < 17
 op_main_e9:
 	movs r11, #0
 	ldrh r6, [r4, #108]
@@ -8152,7 +8175,6 @@ op_cb_0a:
 	strb r0, [r4, #105]
 	NEXT_C 8
 
-#if ZX_NEXT_Z80_ASM_RAM < 21
 op_cb_0b:
 	adds r9, #1
 	strb r0, [r4, #81]
@@ -8170,7 +8192,6 @@ op_cb_0b:
 	strb r0, [r4, #104]
 	NEXT_C 8
 
-#endif
 op_cb_0c:
 	adds r9, #1
 	strb r0, [r4, #81]

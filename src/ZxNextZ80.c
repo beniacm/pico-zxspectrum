@@ -359,12 +359,28 @@ typedef zuint8 (* Insn)(Z80 *self);
 		return self->fetch_opcode(CONTEXT, address);
 		}
 
+	/* The opcode of an instruction without a prefix, in z80_run: bit 17 of the first word of the
+	   window (its fetches are then all plain) is the traps of the tape routines, SA-BYTES
+	   and LD-BYTES of the 48 BASIC ROM: the fetch at these two addresses is the callback (also in
+	   ZxNextZ80Asm.S, see tools/z80asm_gen.py; the byte before both is a RET, so they are
+	   never the opcode after a prefix) */
+	static Z_ALWAYS_INLINE zuint8 zxn_fetch_first(Z80 *self, zuint16 address)
+		{
+		zuint32 const *window = (zuint32 const *)((zuint8 *const *)CONTEXT + 16);
+
+		if (__builtin_expect((window[0] & 0x20000) && (address == 0x04C2 || address == 0x0556), 0))
+			return self->fetch_opcode(CONTEXT, address);
+		return zxn_fetch_opcode(self, address);
+		}
+
 #	define FETCH_OPCODE(address) zxn_fetch_opcode(self, (zuint16)(address))
+#	define FETCH_FIRST(address)  zxn_fetch_first(self, (zuint16)(address))
 #	define FETCH(address)	      zxn_read(self, (zuint16)(address))
 #	define READ(address)	      zxn_read(self, (zuint16)(address))
 #	define WRITE(address, value) zxn_write(self, (zuint16)(address), (zuint8)(value))
 #else
 #	define FETCH_OPCODE(address) self->fetch_opcode(CONTEXT, address)
+#	define FETCH_FIRST(address)  self->fetch_opcode(CONTEXT, address)
 #	define FETCH(address)	      self->fetch	(CONTEXT, address)
 #	define READ(address)	      self->read	(CONTEXT, address)
 #	define WRITE(address, value) self->write	(CONTEXT, address, value)
@@ -3647,11 +3663,11 @@ Z80_API ZXN_RAM_A(z80_run) ZXN_RUN_ATTRIBUTES zusize z80_run(Z80 *self, zusize c
 
 		R++;
 #		ifdef ZX_NEXT_Z80_FAST
-			DATA[0] = FETCH_OPCODE(PC);
+			DATA[0] = FETCH_FIRST(PC);
 			ZXN_HIST(0, DATA[0]);
 			self->cycles += zxn_insn(self, DATA[0]);
 #		else
-			self->cycles += insn_table[DATA[0] = FETCH_OPCODE(PC)](self);
+			self->cycles += insn_table[DATA[0] = FETCH_FIRST(PC)](self);
 #		endif
 		}
 

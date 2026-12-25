@@ -271,7 +271,20 @@ private:
   void nextBeeper();
   uint32_t nextWaitLoopAt(uint32_t s, uint32_t& m, uint32_t& n);
   uint32_t nextWaitLoop(uint32_t pc, uint32_t& m, uint32_t& start);
-  void nextPaceWatch();
+  inline void nextPaceWatch();
+  // The ROM in the slot from 0x0000 has the first opcodes of SA-BYTES and LD-BYTES (and a RET before
+  // each), as the Z80 needs it for the traps in the fetch window (see nextPaceWatch)
+  inline bool nextTrapRom() {
+    const uint8_t* m = _mmu.memaddr(0);
+    return m[ZX_SPECTRUM_TAPE_SA_BYTES] == 0x21 && m[ZX_SPECTRUM_TAPE_LD_BYTES] == 0x14 &&
+      m[ZX_SPECTRUM_TAPE_SA_BYTES - 1] == 0xC9 && m[ZX_SPECTRUM_TAPE_LD_BYTES - 1] == 0xC9;
+  }
+  // The opcode fetches of a wait loop at s (8 bytes) are all plain (a trap is never in one: it has
+  // neither of the two opcodes)
+  inline bool nextFetchPlain(uint32_t s) {
+    const uint32_t* w = _mmu.fetchWindow();
+    return w[1] == 0x1FFFF || (w[1] == 0xFFFF && (uint16_t)(w[0] - s) >= 8);
+  }
   uint32_t nextWaitRun(uint32_t pc, uint32_t s, uint32_t m, uint32_t per, uint32_t cycles);
   bool nextWaitPrep(uint32_t s, uint32_t m, uint32_t per, ZxNextWaitLoop& w);
   uint32_t nextWaitGo(const ZxNextWaitLoop& w, uint32_t pc, uint32_t cycles);
@@ -316,6 +329,15 @@ private:
   bool nextStretch();
   void nextBeeperFlush();
   void nextSlcLim();
+  void nextFrameInt();
+  // The T-states of the next step of the Z80: 32, or less in the last line of the frame, so that a
+  // step ends at the end of the frame and the interrupt comes with the first instruction that ends
+  // there or later, as in the real machine (not up to a whole step late)
+  inline uint32_t nextStepLen() const {
+    if (_sl + 1 < _frameLines) return 32;
+    const uint32_t left = _lineT - _slc;   // (_slc < _lineT between the steps)
+    return left < 32 ? left : 32;
+  }
   bool nextPortWrite(uint16_t address, uint8_t value);
   int32_t nextPortRead(uint16_t address);
   inline void nextLog(uint32_t kind, uint32_t number, uint32_t value) { if (_log) _log(kind, number, value); }
@@ -424,7 +446,14 @@ private:
     if (!(address & 0x0001)) {
       uint8_t kb = _keyboard1->read(address);
       if (_keyboard2) kb &= _keyboard2->read(address);
+#if ZX_SPECTRUM_NEXT && !defined(EAR_PIN)
+      // Bit 6: the tape while it plays. Else nothing is at the EAR socket, and the ULA reads there what
+      // it puts out itself: bit 4 of the last OUT to the port, as the 48K of issue 3 and the
+      // 128K do (issue 2: bit 3 too)
+      return (kb & 0xBF) | ((_pulseChain.playing() ? _ear ^ _earInvert : _port254 >> 4) & 1) << 6;
+#else
       return (kb & 0xBF) | (((_ear ^ _earInvert) << 6) & (1 << 6));
+#endif
     }else
     if (address == 0xFFFD) {
       return _ay.readData();

@@ -240,7 +240,7 @@ Since next-jam-16, in both Fruit Jam images ("Keys", the pad test and `usb desc`
 image only).
 
 **The Retro Games joystick** (USB id 1c59:0024) has its own decoder, made from the reports of one
-stick. Up to next-jam-15 it went through the generic code and did not work in games. The stick
+stick. Up to next-jam-15 it went through the generic code, where only button 2 was Kempston fire. The stick
 gives the directions. Its eight buttons are counted here in the order they were pressed for the
 recording; which one is where on the stick was not noted, so look at the pad test:
 
@@ -253,10 +253,11 @@ recording; which one is where on the stick was not noted, so look at the pad tes
 | 8 | byte 6, bit 3 | opens the menu, as Start | closes the menu |
 
 - What each button does is this firmware's choice; the stick does not say it.
-- The two axes are bytes 0 and 1 (00, 7f at rest, ff). That 00 is left and up is **assumed** from
-  the usual sense and the order of the movements.
-- **Not seen** on the stick: a hat, two buttons at once, a button together with a direction. A
-  hat, if one ever reports, is taken as the DragonRise's; bits 4 to 7 of byte 6 are not used.
+- The two axes are bytes 0 and 1 (00, 7f at rest, ff). That 00 is left and up was taken from
+  the usual sense and the order of the movements in the recording.
+- Its descriptor (90 bytes) names X once, Y four times and 8 buttons, and no hat. Bits 4 to 7 of
+  byte 6 are not used. Two buttons at once, and a button together with a direction, are not in the
+  recording.
 - "Pad B" is not applied to it: "Up, stick up off" would take away the stick's up.
 - The pad test names it, and shows the buttons as A B X Y L R Select Start in the order of the
   table.
@@ -269,9 +270,9 @@ recording; which one is where on the stick was not noted, so look at the pad tes
   still sets that bit as well). Buttons 3 and 4 are bits 5 and 6. With the Sinclair types all four
   were fire already.
 - Button 4 together with button 2 opens the menu, as before; with button 1 it now does too.
-- Some sticks name the X axis several times in one item of their descriptor. The last one counted
-  before, which can be a copy of the other axis: then left and right give nothing. Now the first X
-  and the first Y count.
+- Some sticks name X or Y several times in one item of their descriptor. The last one counted
+  before; now the first X and the first Y count. With X named several times the last one can be a
+  copy of the other axis, and then left and right gave nothing.
 - Xbox type pads (not HID) are unchanged: there button A is bit 7 and button B is fire.
 - "Pad B" and "Keys" do not act on these. The pad test shows their id and the directions.
 
@@ -793,17 +794,23 @@ frame.
 
 - **The reports** came from one stick on a board running next-jam-15's image, through `usb`: rest,
   the four directions, the four diagonals and the eight buttons, one at a time.
-- **On a board: not yet tried.** The decoder, the generic path and `usb desc` have only run in
-  tests on the PC.
+- **On a board** (25 December 2026) ran the image built with `FJ_BOOT_MENU`, in its flash partition
+  (md5 `9a491fca...`):
+  - it starts by itself, at 50 frames a second, with 11,160 bytes of free RAM at the 128K start
+    menu and no hang record;
+  - `usb` names the stick "Retro Games joystick" and takes it as a pad;
+  - `usb desc` read its descriptor: 90 bytes, X once, Y four times, 8 buttons, no hat;
+  - the DragonRise pad's behaviour with the three settings of "Pad B", checked with 7 pad reports
+    sent through the control port in a game, is unchanged.
+- **By hand**: the real joystick was tried on that image and reported to work. Nothing more
+  detailed was noted: not which buttons, which game, or whether the menu button was used.
 - **PC**: `test/host/test_fruitjam_pad.cpp` has six more tests (19 in all). `test_retro_seen` feeds
   the 17 reports of the stick; `test_retro_pad_b` checks that no value of "Pad B" changes what it
   gives; `test_generic_fire` and `test_generic_first_x_and_y` run pico-hid-host's descriptor parser
   and `ZxSpectrumHidJoystick` with made-up descriptors.
-- **Why it did not work before**, from the code: buttons 1, 3 and 4 were not Kempston fire, only
-  button 2 was. The directions depend on the stick's descriptor, which was not read. Public
-  mappings of this stick for PCs have its two axes as numbers 0 and 4, which fits a descriptor
-  that names X four times and then Y; with that one, left and right gave nothing, up gave up and
-  left, and down gave down and right.
+- **Before**, from the code: only button 2 was Kempston fire; button 1 set bit 7, and buttons 3 and
+  4 bits 5 and 6. The directions should have worked: the last Y of its descriptor is a copy of the
+  first.
 
 ### Timing, tapes, sound, memory and big files (next-jam-15)
 
@@ -1221,7 +1228,13 @@ On one network with one access point, on 21 December, with the next-jam-3 releas
 
 ## Not tested
 
-- **All of next-jam-16 on a board**: see [above](#the-retro-games-joystick-next-jam-16).
+- **Of next-jam-16** (see [its tests](#the-retro-games-joystick-next-jam-16)):
+  - the release image without `FJ_BOOT_MENU`, and the plain Fruit Jam image, on a board: the same
+    source built with `FJ_BOOT_MENU` is what ran;
+  - any USB stick or pad other than the Retro Games joystick and the DragonRise pad: the generic
+    code, with button 1 as fire, ran in tests on the PC only;
+  - the DragonRise pad and the joystick plugged in together;
+  - which button of the joystick is which, and each of its functions by itself.
 - **The release image of next-jam-15 on a board** (see
   [its tests](#timing-tapes-sound-memory-and-big-files-next-jam-15)): the same source built with
   `FJ_BOOT_MENU` is what ran.
@@ -1399,7 +1412,7 @@ The open points are also issues of this fork, linked by number below.
   1.7 to 1.8 MB). Up to next-jam-3, a card about 8 times slower than the board's own could have
   made the 8 s watchdog restart the board during a load. next-jam-4 feeds the watchdog for each
   piece it reads.
-- **Free RAM** is about 11.3 KB at the start in next-jam-15 (next-jam-16 takes 144 bytes more; three colour tables that nothing
+- **Free RAM** is about 11.3 KB at the start in next-jam-15 (11,160 bytes in next-jam-16; three colour tables that nothing
   reads are out, and the text typed by the control port is in the PSRAM). It was about 5.8 KB in
   next-jam-10 (about 5,840 bytes; 5,960 in
   next-jam-9, 6,416 in next-jam-8, 6,440 in next-jam-7, 6,464 in next-jam-6, 7,040 in
@@ -1489,8 +1502,8 @@ Built this way with the versions listed below, each release's tag gives its imag
 
 | Image | Release | md5 |
 |---|---|---|
-| `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-16 (candidate), the Retro Games joystick, button 1 as fire | `7eb54b90c600b16f471d540193a18279` |
-| the same target with `-DFJ_BOOT_MENU=ON` | next-jam-16 (candidate) | `9a491fcadfd8702d07ef1020a33502d8` |
+| `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-16 (tag `next-jam-16`), the Retro Games joystick, button 1 as fire | `7eb54b90c600b16f471d540193a18279` |
+| the same target with `-DFJ_BOOT_MENU=ON` | next-jam-16, the image that ran on the board | `9a491fcadfd8702d07ef1020a33502d8` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-15 (tag `next-jam-15`), timing, tapes, memory, big files | `f41d8b580ea47654827d9fcadc204d96` |
 | the same target with `-DFJ_BOOT_MENU=ON` | next-jam-15, the image that ran on the board | `4830594edb873360ae0f3e54d79876f4` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-10 (tag `next-jam-10`), Next register 0x02 (BREAK in nxc's menu) | `0654c4fc7e5314eb73b7daca9f3fcf98` |
@@ -1503,7 +1516,7 @@ Built this way with the versions listed below, each release's tag gives its imag
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-3 (tag `next-jam-3`), the downloader | `a0eef4d39bc61a25aedf52aabff43055` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-2 (tag `next-jam-2`), HDMI sound | `1bb62726f5d70a058da8f8bd95162e96` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-1 (tag `next-jam-1`) | `edbbc5cefe29db09f7e74a9cc574337d` |
-| `ZxSpectrumFruitJam_720x576x50Hz.uf2` (plain) | next-jam-16 (candidate) | `f0083f218900233b8ce4dcda620d53c0` |
+| `ZxSpectrumFruitJam_720x576x50Hz.uf2` (plain) | next-jam-16 | `f0083f218900233b8ce4dcda620d53c0` |
 | `ZxSpectrumFruitJam_720x576x50Hz.uf2` (plain) | next-jam-15 | `58e41f8c6cc7ae173bffe6a3ad291a8a` |
 | `ZxSpectrumFruitJam_720x576x50Hz.uf2` (plain) | next-jam-1 to next-jam-10, built with `1797768000` | `5cc30c31f9f3f88bd4dec341b74ccd38` |
 

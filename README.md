@@ -10,7 +10,8 @@
 > **New on the Fruit Jam (next-jam-8 to next-jam-16)**
 >
 > * The Retro Games USB joystick (1c59:0024) has its own decoder, and button 1
->   is fire on any USB HID stick (next-jam-16, not yet tried on a board)
+>   is fire on any USB HID stick (next-jam-16; the joystick tried by hand, no
+>   other stick)
 > * The USB pad: B as the only "up" (jump), any Spectrum key on any button,
 >   a pad test screen, page keys in the menu
 > * Games with nxc's own start menu: choose cheats and colours at each start

@@ -397,8 +397,8 @@ static void fj_cmd_status() {
   fj_printf("hstx_tables_changed %lu fifo_stat %08lx csr %08lx\n", (unsigned long)hbad, (unsigned long)fifoStat, (unsigned long)hstx_ctrl_hw->csr);
   fj_printf("video_queue missed_lines %lu skipped_lines %lu lead_min %ld lead_min_last_frame %ld half_lines %s half_frames %lu\n", (unsigned long)v.missedLines,
     (unsigned long)v.skippedLines, (long)(int32_t)v.leadMin, (long)(int32_t)v.leadFrameMin, v.half ? "on" : "off", (unsigned long)v.halfFrames);
-  fj_printf("video_frames ran_dry %lu restarts %lu frame_us %lu late_line_irqs %lu line_irq_us %lu..%lu\n",
-    (unsigned long)v.badFrames, (unsigned long)v.restarts, (unsigned long)v.frameUs, (unsigned long)hstx_bad_lines, (unsigned long)hstx_line_min, (unsigned long)hstx_line_max);
+  fj_printf("video_frames ran_dry %lu restarts %lu frame_us %lu late_line_irqs %lu line_irq_us %lu..%lu late_frames %lu\n",
+    (unsigned long)v.badFrames, (unsigned long)v.restarts, (unsigned long)v.frameUs, (unsigned long)hstx_bad_lines, (unsigned long)hstx_line_min, (unsigned long)hstx_line_max, (unsigned long)v.lateFrames);
   hstx_line_min = 0xffffffff;
   hstx_line_max = 0;
   fj_printf("audio rate %lu samples %lu underruns %lu silent_blocks %lu codec %s speaker %s headphones %s volume %lu\n",

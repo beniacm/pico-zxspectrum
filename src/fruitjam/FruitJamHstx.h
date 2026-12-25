@@ -51,6 +51,7 @@ typedef struct {
   uint32_t badFrames;      // Frames whose time was not the nominal one of the mode (to 2 us)
   uint32_t frameUs;        // The time of the last frame in us
   uint32_t restarts;       // Times the output was started again after it ran out of data
+  uint32_t lateFrames;     // Frame interrupts that came late (the picture was in time)
 } hstx_stats_t;
 
 // Set up the HSTX, its pins and two DMA channels. The system clock must be 270 MHz.

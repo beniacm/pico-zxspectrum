@@ -100,8 +100,12 @@ static volatile uint32_t hstx_skipped;    // lines the renderer did not make, be
 static volatile uint32_t hstx_bad_frames; // frames whose time was not the nominal one (a lost sync)
 static volatile uint32_t hstx_frame_us;   // the time of the last frame
 static uint32_t hstx_frame_t;             // when the last frame ended, 0 at the start
-static uint32_t hstx_nominal_us;          // the time of a frame of the mode
-static uint32_t hstx_prev_frame_us;       // the time of the frame before, 0 for none
+static uint32_t hstx_nominal;             // the time of a frame of the mode, in pixels (27 to a us)
+#define HSTX_OFF_FRAMES 64
+#define HSTX_OFF_LIMIT (3 * 27)
+static int32_t hstx_off;                  // how far the frames are from their time, added up, in pixels
+static uint32_t hstx_off_n;               // for how many frames it has been over HSTX_OFF_LIMIT
+static volatile uint32_t hstx_late_frames; // frames whose interrupt only came late
 static volatile bool hstx_need_restart;   // the HSTX has run out of data: start it again
 static volatile uint32_t hstx_restarts;
 static uint32_t hstx_line_t;              // when the last line interrupt came
@@ -185,7 +189,7 @@ static void __not_in_flash_func(hstx_dma_irq)() {
   dma_hw->intr = 1u << hstx_dma_data;
   const uint32_t lines = hstx_cur_lines;
   const uint32_t ra = dma_hw->ch[hstx_dma_list].read_addr;
-  const uint32_t t = time_us_32();
+  uint32_t t = time_us_32();
   // Where the list channel is (the entries it has started: the one being sent is the last)
   uint32_t region, e = 0;
   if (ra < hstx_ring_addr) {
@@ -238,20 +242,29 @@ static void __not_in_flash_func(hstx_dma_irq)() {
     // Each frame must take the time of the mode. When the HSTX has run out of data (the DMA was
     // held up), the frame was longer, and the monitor has lost the picture: after that the output
     // stays wrong until the HSTX is started again, so the renderer does that (hstx_restart).
-    // This interrupt can come late too, which makes one frame look longer and the next shorter by
-    // the same time; so two frames are taken together.
+    // This interrupt can come late too (core 1 waits for the flash or the PSRAM), which makes one
+    // frame look longer and the next shorter by the same time. So the difference is added up: after
+    // a late interrupt it is gone with the next one that is in time, after a lost sync it stays. The
+    // interrupt was seen late in 8 frames one after the other, by the same 5 us: so only a difference that no
+    // frame of HSTX_OFF_FRAMES is without is a lost sync.
     if (hstx_frame_t) {
-      uint32_t d = t - hstx_frame_t;
+      const uint32_t d = t - hstx_frame_t;
       hstx_frame_us = d;
-      if (hstx_prev_frame_us) {
-        const uint32_t two = d + hstx_prev_frame_us;
-        if (two + 3 < 2 * hstx_nominal_us || two > 2 * hstx_nominal_us + 3) {
+      hstx_off += (int32_t)(d * 27 - hstx_nominal);
+      if (hstx_off <= HSTX_OFF_LIMIT) {
+        if (hstx_off_n) hstx_late_frames = hstx_late_frames + hstx_off_n;
+        // (counted on from here: this interrupt was in time, or before one that was late itself)
+        hstx_off = 0;
+        hstx_off_n = 0;
+      }
+      else {
+        if (++hstx_off_n == HSTX_OFF_FRAMES) {
           hstx_bad_frames = hstx_bad_frames + 1;
           hstx_need_restart = true;
-          d = hstx_nominal_us;   // Not counted again with the next frame
+          hstx_off = 0;
+          hstx_off_n = 0;
         }
       }
-      hstx_prev_frame_us = d;
     }
     hstx_frame_t = t;
     if (hstx_stop) {
@@ -330,7 +343,7 @@ uint32_t __not_in_flash_func(hstx_lines)() { return hstx_cur_lines; }
 hstx_stats_t hstx_stats() {
   const hstx_timing_t *t = &hstx_timings[hstx_cur_mode];
   const uint32_t h = t->hFront + t->hSync + t->hBack + t->hActive;
-  hstx_stats_t s = { hstx_frames, hstx_late, (uint32_t)((uint64_t)2 * h * clock_get_hz(clk_sys) / 27000000), hstx_skipped, hstx_bad_frames, hstx_frame_us, hstx_restarts };
+  hstx_stats_t s = { hstx_frames, hstx_late, (uint32_t)((uint64_t)2 * h * clock_get_hz(clk_sys) / 27000000), hstx_skipped, hstx_bad_frames, hstx_frame_us, hstx_restarts, hstx_late_frames };
   return s;
 }
 
@@ -545,10 +558,10 @@ void hstx_start(hstx_mode_t mode) {
   const hstx_timing_t *t = &hstx_timings[mode];
   hstx_cur_mode = mode;
   hstx_cur_lines = t->vActive >> 1;
-  hstx_nominal_us = (uint32_t)(((uint64_t)(t->hFront + t->hSync + t->hBack + t->hActive) *
-    (t->vFront + t->vSync + t->vBack + t->vActive) + 13) / 27);
+  hstx_nominal = (t->hFront + t->hSync + t->hBack + t->hActive) * (t->vFront + t->vSync + t->vBack + t->vActive);
   hstx_frame_t = 0;
-  hstx_prev_frame_us = 0;
+  hstx_off = 0;
+  hstx_off_n = 0;
   hstx_need_restart = false;
 #if FJ_HDMI_AUDIO
   hstx_hdmi_stopping = false;

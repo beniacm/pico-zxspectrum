@@ -63,6 +63,7 @@ struct ZxHstxRenderStats {
   bool half;                 // Making half the lines now
   uint32_t badFrames;        // Frames sent with a time other than the nominal one (should be 0)
   uint32_t frameUs;          // The time of the last frame sent, in us
+  uint32_t lateFrames;       // Frame interrupts that only came late: the picture was not touched
   uint32_t restarts;         // Times the output had run dry and was started again (should be 0)
 };
 ZxHstxRenderStats ZxHstxRenderLoopStats(bool reset);

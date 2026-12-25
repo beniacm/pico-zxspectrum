@@ -505,6 +505,7 @@ ZxHstxRenderStats ZxHstxRenderLoopStats(bool reset) {
   s.badFrames = h.badFrames;
   s.frameUs = h.frameUs;
   s.restarts = h.restarts;
+  s.lateFrames = h.lateFrames;
   if (reset) zx_hstx_max_cycles = 0;
   return s;
 }

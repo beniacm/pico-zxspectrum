@@ -52,6 +52,7 @@ set(zxspectrum_fruitjam_common_src ${zxspectrum_common_src})
 list(REMOVE_ITEM zxspectrum_fruitjam_common_src ${CMAKE_CURRENT_LIST_DIR}/../ZxSpectrumAudioI2s.cpp)
 list(FILTER zxspectrum_fruitjam_common_src EXCLUDE REGEX "ZxSpectrumAudioI2s\\.cpp$")
 
+option(FJ_BOOT_MENU "Images for the partitions of the boot chooser" OFF)
 foreach(target
   ZxSpectrumFruitJam_720x576x50Hz
   ZxSpectrumFruitJam_720x576x50Hz_psram
@@ -104,6 +105,12 @@ foreach(target
   # The input of the board reads every HID report first (pico-hid-host, src/hid_app.c)
   target_compile_definitions(${target} PRIVATE HID_APP_REPORT_HOOK=1)
 
+  # FJ_BOOT_MENU (default OFF): the image for a flash partition of the boot chooser (chooser/), with
+  # "machine" on the control port and the other machines in the menu (System). OFF: the image as before.
+  if (FJ_BOOT_MENU)
+    target_compile_definitions(${target} PRIVATE ZX_MENU_MACHINE=1)
+  endif()
+
   pico_enable_stdio_usb(${target} 0)
   pico_enable_stdio_uart(${target} 0)
 
@@ -114,6 +121,13 @@ endforeach()
 # These keep 270 MHz (their speed comes from the sound, whose rate is exact only at 270 and 288)
 target_compile_definitions(ZxSpectrumFruitJam_720x576x50Hz PRIVATE ZX_SPECTRUM_INT_SRC=SyncToDisplay VREG_VSEL=VREG_VOLTAGE_1_20)
 target_compile_definitions(ZxSpectrumFruitJam_720x576x50Hz_psram PRIVATE ZX_SPECTRUM_INT_SRC=SyncToDisplay ZX_FRUITJAM_RAM_IN_PSRAM=1 VREG_VSEL=VREG_VOLTAGE_1_20)
+
+if (FJ_BOOT_MENU)
+  # The plain image can go into another partition than the Next image, to try the chooser with two: so it
+  # has its own settings file (their sizes differ)
+  target_compile_definitions(ZxSpectrumFruitJam_720x576x50Hz PRIVATE FJ_SETTINGS_FILE=".config-standin")
+  add_subdirectory(chooser)
+endif()
 
 # The Next tier (ZX_SPECTRUM_NEXT=1, see README-core.txt and README-next-jam.txt): the hardware of the
 # ZX Spectrum Next, .nex files, the pages of the Next in the PSRAM with a cache of pages in the RAM

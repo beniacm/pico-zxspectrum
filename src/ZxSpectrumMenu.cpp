@@ -37,6 +37,12 @@ const char* zx_menu_hdmi_audio_name();
 void zx_menu_hdmi_audio_next();
 #endif
 
+#ifdef ZX_MENU_MACHINE
+// From the board (FruitJamControl.cpp): the other firmware images that the boot chooser can start
+const char* zx_menu_machine_name(uint32_t slot);
+void zx_menu_machine_start(uint32_t slot);
+#endif
+
 #ifdef DEBUG_ZX_MENU
 #define DBG_PRINTF(...) printf(__VA_ARGS__)
 #else
@@ -479,6 +485,24 @@ ZxSpectrumMenu::ZxSpectrumMenu(
 
   _system.addOption(_systemBootSelOp.addQuickKey(&_k1));
   _system.enableQuickKeys();
+#ifdef ZX_MENU_MACHINE
+  // One item for each other image in the flash (none, and no RAM, without the boot chooser)
+  for (uint32_t i = 0, k = 1; i < 4; ++i) {   // (FJ_BOOT_SLOTS)
+    const char* name = zx_menu_machine_name(i);
+    if (!name) continue;
+    char t[32];
+    snprintf(t, sizeof(t), "Change to machine: %s", name);
+    PicoOptionText* op = new PicoOptionText(t);
+    op->addQuickKey(getQuickKey(k++));
+    op->toggle([=]() {
+      _wizUtils.confirm(
+        [=](PicoPen *pen){ pen->printAtF(0, 0, false, "Restart as %s, now and at each start?", zx_menu_machine_name(i)); },
+        [=]() { zx_menu_machine_start(i); }
+      );
+    });
+    _system.addOption(op);
+  }
+#endif
   _systemOp.onPaint([=](PicoPen *pen){
     pen->clear();
     pen->printAtF(0, 0, false,"%-*s", _wizCol1Width, "System");

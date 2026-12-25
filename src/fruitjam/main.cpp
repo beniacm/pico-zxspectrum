@@ -103,9 +103,12 @@ static ZxSpectrum zxSpectrum(
   &joystick,
   &mouse
 );
+#ifndef FJ_SETTINGS_FILE
+#define FJ_SETTINGS_FILE ".config"
+#endif
 static ZxSpectrumFileSettings zxSpectrumSettings(
   &sdCard0,
-  "zxspectrum", ".config"
+  "zxspectrum", FJ_SETTINGS_FILE
 );
 static ZxSpectrumMenu picoRootWin(
   &sdCard0,

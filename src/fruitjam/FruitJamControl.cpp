@@ -39,6 +39,9 @@ extern "C" uint32_t hstx_check(uint32_t *fifoStat);
 #include "pico/stdlib.h"
 #include "pico/bootrom.h"
 #include "hardware/watchdog.h"
+#ifdef ZX_MENU_MACHINE
+#include "chooser/FruitJamBoot.h"
+#endif
 #include "hardware/clocks.h"
 #include "hardware/dma.h"
 #include "hardware/pio.h"
@@ -1200,6 +1203,46 @@ static void fj_cmd_nexmem(char* args) {
 }
 #endif
 
+#ifdef ZX_MENU_MACHINE
+// ---- The other personalities (chooser/FruitJamBoot.h): the menu and "machine"
+static const char* const fj_slot_names[FJ_BOOT_SLOTS] = FJ_BOOT_NAMES;
+
+// The name of the personality of a partition that can be started from here, or 0
+const char* zx_menu_machine_name(uint32_t slot) {
+  const uint32_t v = fj_boot_info();
+  return v && slot < FJ_BOOT_SLOTS && slot != FJ_BOOT_INFO_SLOT(v) && (fj_boot_present() & (1u << slot)) ? fj_slot_names[slot] : 0;
+}
+void zx_menu_machine_start(uint32_t slot) {
+  fj_boot_request(slot, true);
+  fj_clock_restart();
+}
+
+static void __attribute__((noinline)) fj_cmd_machine(char* s) {
+  static const char* const why[] = FJ_WHY_NAMES;
+  const uint32_t v = fj_boot_info();
+  if (!v) { fj_err("started without the boot chooser"); return; }
+  const char* w = fj_next(&s);
+  if (!w) {
+    const uint32_t saved = FJ_BOOT_INFO_SAVED(v);
+    fj_printf("machine running %s why %s saved %s present %lx given_up %lx chooser_us %lu\n", fj_slot_names[FJ_BOOT_INFO_SLOT(v) % FJ_BOOT_SLOTS],
+      why[FJ_BOOT_INFO_WHY(v) % 5], saved < FJ_BOOT_SLOTS ? fj_slot_names[saved] : "none", (unsigned long)fj_boot_present(),
+      (unsigned long)FJ_BOOT_INFO_BAD(v), (unsigned long)powman_hw->scratch[4]);
+    fj_ok();
+    return;
+  }
+  const char* o = fj_next(&s);
+  for (uint32_t i = 0; i < FJ_BOOT_SLOTS; ++i) {
+    if (strcmp(w, fj_slot_names[i]) || (o && strcmp(o, "save"))) continue;
+    if (!(fj_boot_present() & (1u << i))) { fj_err("no image in that partition"); return; }
+    fj_ok();
+    sleep_ms(50);
+    fj_boot_request(i, o != 0);
+    fj_clock_restart();
+  }
+  fj_err("machine [next|element|classic|sam [save]]");
+}
+#endif
+
 static void fj_cmd_help() {
   fj_puts(
 #if FJ_WIFI
@@ -1214,6 +1257,9 @@ static void fj_cmd_help() {
     "dump | speed normal|fast|max|turbo <n> | volume [n] | clock | speaker on|off | phones on|off | sound [off|speaker|phones|both] | stereo on|off\n"
     "codec <page> <reg> [value] | codecdump | video 576|480 | psram | quicksave <n> | quickload <n>\n"
     "bootsel | reboot | bench | hw | audiosteps | beepfreq\n"
+#ifdef ZX_MENU_MACHINE
+    "machine [next|element|classic|sam [save]]\n"
+#endif
 #if FJ_WIFI
     "wifi status|ver|mac|scan|join <ssid> <password> [save]|leave|resolve <host>|get <host[:port]> <path> [file]|stats|abort\n"
     "dl search <term> [page] | dl get <id> [name] | dl list | dl host [<host> [port] [save]]\n"
@@ -1915,6 +1961,9 @@ static void fj_command(char* s) {
     }
   }
   else if (!strcmp(cmd, "bootsel")) { fj_ok(); sleep_ms(50); rom_reset_usb_boot_extra(-1, 0, false); }
+#ifdef ZX_MENU_MACHINE
+  else if (!strcmp(cmd, "machine")) fj_cmd_machine(s);
+#endif
   else if (!strcmp(cmd, "reboot")) { fj_ok(); sleep_ms(50); fj_clock_restart(); }
   else if (!strcmp(cmd, "clock")) {
     // The system clock (one clock, FruitJamClock.h)

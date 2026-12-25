@@ -666,7 +666,8 @@ void __not_in_flash_func(ZxHstxRenderLoop)(
 #if ZX_SPECTRUM_NEXT
     // Half the lines: every second line of the area is the line above once more (not while a dump
     // is taken, and not the lines of the text)
-    if (ZX_HSTX_NO_TEXT && zx_hstx_half && inArea && (nl & 1) && zx_hstx_dump_state != 2) {
+    const bool halfSkip = zx_hstx_half && inArea && (nl & 1) && zx_hstx_dump_state != 2;
+    if (ZX_HSTX_NO_TEXT && halfSkip) {
       zx_hstx_q[pos] = ln;
       zx_hstx_q[pos + 1] = 0;
       __dmb();
@@ -682,10 +683,8 @@ void __not_in_flash_func(ZxHstxRenderLoop)(
     uint32_t n;
     zx_hstx_source_wait = 0;
 #if ZX_HSTX_OVERLAY
-    if (text) {
-      zxStatsPixels(text, textRow, px);
-      n = HSTX_PIXELS;
-    }
+    // (A line of the area under the text is asked for all the same: the Z80 waits when its lines are not taken)
+    if (text && (!inArea || halfSkip)) n = HSTX_PIXELS;
     else
 #endif
     if (!inArea && !showMenu) {
@@ -699,6 +698,12 @@ void __not_in_flash_func(ZxHstxRenderLoop)(
     }
 #else
     uint32_t n = source(nl, frame, px);
+#endif
+#if ZX_HSTX_OVERLAY
+    if (text) {
+      zxStatsPixels(text, textRow, px);
+      n = HSTX_PIXELS;
+    }
 #endif
     // For tests of slow lines (control port "linedelay"): the source takes at least this long
     if (zx_hstx_test_delay) while (((t0 - systick_hw->cvr) & 0xffffff) < zx_hstx_test_delay) tight_loop_contents();

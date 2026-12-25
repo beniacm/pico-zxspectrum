@@ -21,6 +21,7 @@ static uint64_t now;                 // The clock
 static uint32_t mode, fillNext;
 static hstx_fill_t fillFn;
 static uint32_t sourceCost, sourceCalls, otherCost, stopFrame;
+static bool asked[288];   // The lines of the area the source was asked for
 static struct { const uint16_t* px; uint32_t kind; } sending[2];
 static uint16_t screen[HSTX_LINES_MAX][HSTX_PIXELS];   // The last frame that has been sent
 struct Stop {};
@@ -72,6 +73,7 @@ void pcw_prepare_scanvideo_scanline_80(struct scanvideo_scanline_buffer* sb, uin
 // A line of the area: its number in all pixels
 static uint32_t source(uint32_t nl, uint32_t, uint16_t* px) {
   ++sourceCalls;
+  asked[nl] = true;
   now += sourceCost;
   for (uint32_t i = 0; i < HSTX_PIXELS / 2; ++i) px[i] = 0x1000 + nl;
   return HSTX_PIXELS / 2;
@@ -147,6 +149,8 @@ static void test_case() {
       const Result r = runFrames(1, 5, 8000, bits);
       TEST_ASSERT_EQUAL(0, r.missed);
       checkFrame((uint32_t)-8, 224);
+      // The lines of the area under the text are taken from the machine too, which waits for that
+      for (uint32_t i = 8; i < 248; ++i) TEST_ASSERT_TRUE(asked[i]);
       break;
     }
     case 3: {   // The menu: no text

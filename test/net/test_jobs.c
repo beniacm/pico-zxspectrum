@@ -19,6 +19,9 @@
      only below 3.4.0; the retries in both;
    - an error byte to the count or state question (3.4.0 sends one now and then): asked again,
      one try; error bytes that go on still end the try (the GET again).
+   - "wifi get" of card images (8 MB and 1 byte, 34, 64 and 70 MB), with pauses of the sender and
+     of the card, and a segment lost near the end; more than a full card or 1,000,000,000 bytes
+     is an error and leaves no file; a download from the service stays at 8 MB.
    test_jobs     (run.sh builds and runs it) */
 #include "FruitJamNet.h"
 #include "FruitJamWifi.h"
@@ -43,11 +46,15 @@ static void check(int ok, const char* what) {
 }
 
 static uint32_t crc32(uint32_t crc, const uint8_t* p, uint32_t n) {
-  crc = ~crc;
-  while (n--) {
-    crc ^= *p++;
-    for (int k = 0; k < 8; ++k) crc = crc & 1 ? 0xedb88320u ^ (crc >> 1) : crc >> 1;
+  static uint32_t t[256];
+  if (!t[1]) {
+    for (uint32_t i = 0; i < 256; ++i) {
+      t[i] = i;
+      for (int k = 0; k < 8; ++k) t[i] = t[i] & 1 ? 0xedb88320u ^ (t[i] >> 1) : t[i] >> 1;
+    }
   }
+  crc = ~crc;
+  while (n--) crc = t[(crc ^ *p++) & 255] ^ (crc >> 8);
   return ~crc;
 }
 
@@ -63,7 +70,11 @@ void fruitJamAudioResetShared(void) { ++resets; }
 
 // ---- One card file in the RAM
 
-static uint8_t card[400000];
+#define BIG (70u * 1024u * 1024u)
+static uint8_t card[BIG + 100000];
+static uint32_t cardMax = sizeof(card);   // the room on the card
+static uint32_t cardPauseEvery;           // the card stands still for 1.5 s once in so many bytes (0: never)
+static uint32_t cardPauses;
 static uint32_t cardSize;
 static int cardOpen, cardRemoved;
 
@@ -80,7 +91,8 @@ FRESULT f_open(FIL* fp, const char* path, BYTE mode) {
 FRESULT f_close(FIL* fp) { fp->open = 0; cardOpen = 0; return FR_OK; }
 FRESULT f_read(FIL* fp, void* b, UINT n, UINT* r) { (void)fp; (void)b; (void)n; *r = 0; return FR_DISK_ERR; }
 FRESULT f_write(FIL* fp, const void* b, UINT n, UINT* w) {
-  if (!fp->open || fp->pos + n > sizeof(card)) return FR_DISK_ERR;
+  if (!fp->open || fp->pos + n > cardMax) return FR_DISK_ERR;
+  if (cardPauseEvery && (fp->pos + n) / cardPauseEvery != fp->pos / cardPauseEvery) { fake_us += 1500000; ++cardPauses; }
   memcpy(card + fp->pos, b, n);
   fp->pos += n;
   if (fp->pos > cardSize) cardSize = fp->pos;
@@ -101,6 +113,9 @@ static struct {
   int loseTries;          // ...in the first loseTries connections
   uint32_t step;          // bytes that come in per question of the job
 } sc;
+static uint32_t sendPauseEvery;   // the sender stands still for 10 s once in so many bytes (0: never)
+static uint32_t sendPauses;
+static uint64_t sendUntil;
 
 static struct {
   int conns;              // connections made (the try)
@@ -132,7 +147,9 @@ static uint32_t lastInLen[2];
 // More of the stream comes into the ESP
 static void esp_arrive(void) {
   if (esp.closed || esp.freed) return;
+  if (fake_us < sendUntil) return;
   uint32_t n = sc.step;
+  if (sendPauseEvery && (esp.next + n) / sendPauseEvery != esp.next / sendPauseEvery) { sendUntil = fake_us + 10000000; ++sendPauses; }
   while (n && esp.next < sc.len && esp.buffered < sizeof(esp.buf)) {
     // The lost segment
     if (esp.conns <= sc.loseTries && esp.next == sc.loseAt) {
@@ -338,8 +355,8 @@ int spi_read_blocking(spi_inst_t* s, uint8_t tx, uint8_t* dst, size_t len) {
 
 // ---- The replies (the data of server.py /t/len/<n>)
 
-static uint8_t body[300000];
-static uint8_t reply[340000];
+static uint8_t body[BIG];
+static uint8_t reply[BIG + 100000];
 
 static void make_body(uint32_t n) {
   uint64_t x = (uint64_t)n * 2654435761u + 12345;
@@ -526,6 +543,58 @@ int main(void) {
     const int ok = resets - r0 == (v ? 0 : 1) && fk.joins - j0 == 2;
     check(ok, t);
     printf("%s %s\n", ok ? "ok  " : "FAIL", t);
+  }
+  // ---- Card images by "wifi get" (NINA 3.4.0 from here on)
+  {
+    static const uint32_t size[4] = { 8u * 1024u * 1024u + 1, 34u * 1024u * 1024u, 64u * 1024u * 1024u, BIG };
+    char t[160];
+    for (int i = 0; i < 4; ++i) {
+      snprintf(t, sizeof(t), "wifi get of %u bytes", size[i]);
+      good(t, run(0, size[i], size[i], 0, 0, 2920), size[i], 1);
+    }
+    // The sender stands still for 10 s and the card for 1.5 s, about every 7 and 5 MB
+    sendPauseEvery = 7000000;
+    cardPauseEvery = 5000000;
+    sendPauses = cardPauses = 0;
+    good("wifi get of 70 MB with pauses", run(0, BIG, BIG, 0, 0, 2920), BIG, 1);
+    snprintf(t, sizeof(t), "the pauses: %u of the sender, %u of the card", sendPauses, cardPauses);
+    check(sendPauses >= 10 && cardPauses >= 14, t);
+    printf("%s %s\n", sendPauses >= 10 && cardPauses >= 14 ? "ok  " : "FAIL", t);
+    good("wifi get of 70 MB with pauses, a segment lost at 69 MB in try 1", run(0, BIG, BIG, 69u * 1024u * 1024u, 1, 2920), BIG, 2);
+    sendPauseEvery = cardPauseEvery = 0;
+    // The card is full after 20 MB
+    cardMax = 20u * 1024u * 1024u;
+    const FjNetResult* r = run(0, BIG, BIG, 0, 0, 2920);
+    int ok = r && r->err && r->why && !strcmp(r->why, "cannot write") && r->tries == 1 && cardRemoved;
+    check(ok, "a full card: cannot write, file removed");
+    if (ok) printf("ok   a full card: %s, file removed\n", r->why);
+    cardMax = sizeof(card);
+    // A length above the limit: refused on the header
+    make_body(1000);
+    sc.len = make_reply(0, 1000, 1000000001u);
+    sc.loseTries = 0;
+    esp.conns = 0;
+    const char* why;
+    check(fj_net_get("example.test", 80, "/t/x", "/zxspectrum/downloads/x.img", 0, &why), "a get starts");
+    for (int i = 0; i < 100000 && fj_net_busy(); ++i) { fj_net_poll(); fake_us += 1000; }
+    r = fj_net_result();
+    ok = r->err && r->why && !strcmp(r->why, "too big") && r->bytes == 0 && cardRemoved;
+    check(ok, "1,000,000,001 bytes: too big, file removed");
+    if (ok) printf("ok   1,000,000,001 bytes: %s, file removed\n", r->why);
+    // The service (a download by its id) stays at 8 MB
+    for (int i = 0; i < 2; ++i) {
+      const uint32_t n = 8u * 1024u * 1024u + (uint32_t)i;
+      make_body(n);
+      sc.len = make_reply(0, n, n);
+      esp.conns = 0;
+      check(fj_net_download(1, "x.nex", &why), "a download starts");
+      for (int k = 0; k < 2000000 && fj_net_busy(); ++k) { fj_net_poll(); fake_us += 1000; }
+      r = fj_net_result();
+      ok = i ? r->err && r->why && !strcmp(r->why, "too big") && r->bytes == 0 && cardRemoved : !r->err && r->bytes == n && cardSize == n;
+      snprintf(t, sizeof(t), "a download of the service, %u bytes: %s", n, r->why ? r->why : "saved");
+      check(ok, t);
+      if (ok) printf("ok   %s\n", t);
+    }
   }
   printf("test_jobs: %d passed, %d failed\n", passes, fails);
   return fails ? 1 : 0;

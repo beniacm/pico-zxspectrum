@@ -41,8 +41,11 @@ static const char* fj_net_folder(const char* name) {
 #ifndef FJ_NET_CHUNK
 #define FJ_NET_CHUNK 2048
 #endif
-// The largest download (a .nex of the Next can be big) and the largest list reply
+// The largest download from the service (a .nex of the Next can be big), the largest file of
+// "wifi get" (a card image: what the length parser takes, below the 4 GB of FAT32; a full card
+// ends it with "cannot write") and the largest list reply
 #define FJ_NET_MAX_FILE (8u * 1024u * 1024u)
+#define FJ_NET_MAX_GET 1000000000u
 #define FJ_NET_MAX_LIST 8192u
 // Waiting for the reply of a quick command
 #define FJ_NET_QUICK_US 50000
@@ -549,7 +552,7 @@ bool fj_net_get(const char* host, uint16_t port, const char* path, const char* f
   if (!fj_net_begin(FJ_NET_GET, why)) return false;
   if (!fj_net_get_start(host, port, path, why)) { fj_net_finish(-1, *why); return false; }
   fj_http.header = header;
-  fj_http.maxBody = FJ_NET_MAX_FILE;
+  fj_http.maxBody = FJ_NET_MAX_GET;
   if (file) {
     // The card file: inside /zxspectrum only, with a safe name in the folder given
     const char* slash = strrchr(file, '/');

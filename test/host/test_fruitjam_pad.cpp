@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 pico-zxspectrum contributors
 // The decoding of the reports of the DragonRise pad of the Fruit Jam build (FruitJamPad.h),
-// with made-up reports, and the Sinclair joystick ports.
+// with made-up reports, and the Sinclair joystick ports; of the Retro Games joystick, with reports
+// of the stick; and of any other HID stick through pico-hid-host (with its patch) and
+// ZxSpectrumHidJoystick, as the Fruit Jam images use them.
 #include "unity.h"
+#include "tusb.h"
+#include "hid_host_joy.h"
+#include "ZxSpectrumHidJoystick.h"
 // The setting "Pad B" of the Next image (FJ_PAD_B_SETTING is on with ZX_SPECTRUM_NEXT); the
 // decoding of the bits is the same with it off
 #define FJ_PAD_B_SETTING 1
@@ -362,6 +367,138 @@ void test_pad_keys_names_and_steps(void) {
   }
 }
 
+// ---- The Retro Games joystick 1c59:0024
+
+static fj_pad_state_t retro(uint8_t x, uint8_t y, uint8_t b5, uint8_t b6) {
+  const uint8_t r[8] = { x, y, y, y, y, b5, b6, 0x40 };
+  fj_pad_state_t s = { 0xaa, 0xaa, 0xaa };
+  TEST_ASSERT_TRUE(fj_retro_decode(r, 8, &s));
+  return s;
+}
+
+void test_retro_ids(void) {
+  TEST_ASSERT_TRUE(fj_is_retro(0x1c59, 0x0024));
+  TEST_ASSERT_FALSE(fj_is_retro(0x1c59, 0x0026));
+  TEST_ASSERT_FALSE(fj_is_dragonrise(0x1c59, 0x0024));
+  TEST_ASSERT_TRUE(fj_is_own_pad(0x1c59, 0x0024));
+  TEST_ASSERT_TRUE(fj_is_own_pad(0x0079, 0x0006));
+  TEST_ASSERT_FALSE(fj_is_own_pad(0x0079, 0x0024));
+}
+
+// Every report that was seen: rest, the directions, the diagonals, the eight buttons
+void test_retro_seen(void) {
+  static const struct { uint8_t r[8]; uint8_t joy, extra; uint16_t controls; } t[] = {
+    {{0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x0f, 0x00, 0x40}, 0, 0, 0},
+    {{0x7f, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x40}, FJ_JOY_UP, 0, FJ_CTL_UP},
+    {{0x7f, 0xff, 0xff, 0xff, 0xff, 0x0f, 0x00, 0x40}, FJ_JOY_DOWN, 0, FJ_CTL_DOWN},
+    {{0x00, 0x7f, 0x7f, 0x7f, 0x7f, 0x0f, 0x00, 0x40}, FJ_JOY_LEFT, 0, FJ_CTL_LEFT},
+    {{0xff, 0x7f, 0x7f, 0x7f, 0x7f, 0x0f, 0x00, 0x40}, FJ_JOY_RIGHT, 0, FJ_CTL_RIGHT},
+    {{0x00, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x40}, FJ_JOY_UP | FJ_JOY_LEFT, 0, FJ_CTL_UP | FJ_CTL_LEFT},
+    {{0xff, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x40}, FJ_JOY_UP | FJ_JOY_RIGHT, 0, FJ_CTL_UP | FJ_CTL_RIGHT},
+    {{0xff, 0xff, 0xff, 0xff, 0xff, 0x0f, 0x00, 0x40}, FJ_JOY_DOWN | FJ_JOY_RIGHT, 0, FJ_CTL_DOWN | FJ_CTL_RIGHT},
+    {{0x00, 0xff, 0xff, 0xff, 0xff, 0x0f, 0x00, 0x40}, FJ_JOY_DOWN | FJ_JOY_LEFT, 0, FJ_CTL_DOWN | FJ_CTL_LEFT},
+    {{0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x1f, 0x00, 0x40}, FJ_JOY_FIRE, 0, FJ_CTL_A},
+    {{0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x2f, 0x00, 0x40}, FJ_JOY_FIRE, 0, FJ_CTL_B},
+    {{0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x4f, 0x00, 0x40}, FJ_JOY_FIRE, 0, FJ_CTL_X},
+    {{0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x8f, 0x00, 0x40}, FJ_JOY_FIRE, 0, FJ_CTL_Y},
+    {{0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x0f, 0x01, 0x40}, 0, FJ_PAD_L, FJ_CTL_L},
+    {{0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x0f, 0x02, 0x40}, 0, FJ_PAD_R, FJ_CTL_R},
+    {{0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x0f, 0x04, 0x40}, 0, FJ_PAD_SELECT, FJ_CTL_SELECT},
+    {{0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x0f, 0x08, 0x40}, 0, FJ_PAD_START, FJ_CTL_START},
+  };
+  for (uint32_t i = 0; i < sizeof(t) / sizeof(t[0]); ++i) {
+    fj_pad_state_t s = { 0xaa, 0xaa, 0xaa };
+    TEST_ASSERT_TRUE(fj_retro_decode(t[i].r, 8, &s));
+    TEST_ASSERT_EQUAL_HEX8(t[i].joy, s.joy);
+    TEST_ASSERT_EQUAL_HEX8(t[i].extra, s.extra);
+    TEST_ASSERT_EQUAL_HEX16(t[i].controls, fj_pad_controls(&s));
+    // The Sinclair ports: any of buttons 1 to 4 is fire
+    if (t[i].joy == FJ_JOY_FIRE) TEST_ASSERT_EQUAL_HEX8(0xef, fj_joy_sinclair(s.joy, true));
+    TEST_ASSERT_FALSE(fj_retro_decode(t[i].r, 6, &s));
+  }
+}
+
+// Made up, not seen on the stick: a button with a direction, two buttons, the dead zone, a hat, the
+// other bits of byte 6
+void test_retro_made_up(void) {
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_DOWN | FJ_JOY_LEFT | FJ_JOY_FIRE, retro(0x00, 0xff, 0x1f, 0).joy);
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_FIRE, retro(0x7f, 0x7f, 0xff, 0).joy);
+  TEST_ASSERT_EQUAL_HEX8(FJ_PAD_L | FJ_PAD_START, retro(0x7f, 0x7f, 0x0f, 0x09).extra);
+  TEST_ASSERT_EQUAL_HEX8(0, retro(0x40, 0xc0, 0x0f, 0).joy);
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_LEFT | FJ_JOY_DOWN, retro(0x3f, 0xc1, 0x0f, 0).joy);
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_UP | FJ_JOY_LEFT, retro(0x7f, 0x7f, 0x07, 0).joy);
+  TEST_ASSERT_EQUAL_HEX8(0, retro(0x7f, 0x7f, 0x0f, 0xf0).extra);
+  TEST_ASSERT_EQUAL_HEX8(0, retro(0x7f, 0x7f, 0x0f, 0xf0).joy);
+}
+
+// "Pad B" is not for this stick: "Up" and "Up, stick up off" change nothing
+void test_retro_pad_b(void) {
+  const uint8_t axis[3] = { 0x00, 0x7f, 0xff };
+  for (uint32_t x = 0; x < 3; ++x) for (uint32_t y = 0; y < 3; ++y) for (uint32_t b = 0; b < 16; ++b) {
+    const fj_pad_state_t s = retro(axis[x], axis[y], (uint8_t)((b << 4) | 0x0f), 0);
+    TEST_ASSERT_EQUAL_HEX8(s.joy, fj_pad_b_up(s.joy, s.ab));
+    TEST_ASSERT_EQUAL_HEX8(s.joy, fj_pad_b_only(s.joy, s.ab));
+  }
+  const fj_pad_state_t up = retro(0x7f, 0x00, 0x0f, 0);
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_UP, fj_pad_b_only(up.joy, up.ab));
+}
+
+// ---- Any other HID stick: pico-hid-host reads its descriptor and its reports
+
+extern "C" uint32_t tuh_hid_millis(void) { return 1; }
+
+// Five bytes of axes, a hat of 4 bits, 12 buttons: the usual cheap stick, with these usages
+static tusb_hid_simple_joystick_t* stick(uint8_t a0, uint8_t a1, uint8_t a2, uint8_t a3, uint8_t a4) {
+  const uint8_t d[] = {
+    0x05, 0x01, 0x09, 0x04, 0xa1, 0x01, 0xa1, 0x02,
+    0x75, 0x08, 0x95, 0x05, 0x15, 0x00, 0x26, 0xff, 0x00,
+    0x09, a0, 0x09, a1, 0x09, a2, 0x09, a3, 0x09, a4, 0x81, 0x02,
+    0x75, 0x04, 0x95, 0x01, 0x25, 0x07, 0x09, 0x39, 0x81, 0x42,
+    0x75, 0x01, 0x95, 0x0c, 0x25, 0x01, 0x05, 0x09, 0x19, 0x01, 0x29, 0x0c, 0x81, 0x02,
+    0xc0, 0xc0
+  };
+  tuh_hid_free_simple_joysticks();
+  tuh_hid_joystick_parse_report_descriptor(d, sizeof(d), 1, 0);
+  tusb_hid_simple_joystick_t* j = tuh_hid_get_simple_joystick(1, 0, 0);
+  TEST_ASSERT_NOT_NULL(j);
+  return j;
+}
+
+// As FruitJamInput.cpp fj_generic
+static uint8_t generic(tusb_hid_simple_joystick_t* j, uint8_t x, uint8_t y, uint8_t b5) {
+  const uint8_t r[8] = { x, y, y, y, y, b5, 0x00, 0x40 };
+  tusb_hid_simple_joystick_process_report(j, r, 8);
+  ZxSpectrumHidJoystick hid;
+  return fj_generic_joy(hid.getjoystate(j), j->buttons.length != 0);
+}
+
+void test_generic_fire(void) {
+  tusb_hid_simple_joystick_t* j = stick(0x30, 0x31, 0x32, 0x32, 0x35);   // X Y Z Z Rz
+  TEST_ASSERT_EQUAL_HEX8(0, generic(j, 0x7f, 0x7f, 0x0f));
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_BT0 | FJ_JOY_FIRE, generic(j, 0x7f, 0x7f, 0x1f));   // button 1
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_FIRE, generic(j, 0x7f, 0x7f, 0x2f));                // button 2
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_FIRE2, generic(j, 0x7f, 0x7f, 0x4f));
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_FIRE3, generic(j, 0x7f, 0x7f, 0x8f));
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_LEFT | FJ_JOY_UP | FJ_JOY_FIRE, generic(j, 0x00, 0x00, 0x2f));
+  // An Xbox type pad (no buttons in a descriptor) is as before
+  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_BT0, fj_generic_joy(FJ_JOY_BT0, false));
+}
+
+// X named four times, then Y: the first X counts (with the last one, left and right gave nothing and
+// up gave up and left)
+void test_generic_first_x_and_y(void) {
+  for (uint32_t k = 0; k < 2; ++k) {
+    tusb_hid_simple_joystick_t* j = k ? stick(0x30, 0x31, 0x31, 0x31, 0x31) : stick(0x30, 0x30, 0x30, 0x30, 0x31);
+    TEST_ASSERT_EQUAL_UINT16(0, j->axis_x1.start);
+    TEST_ASSERT_EQUAL_UINT16(k ? 8 : 32, j->axis_y1.start);
+    TEST_ASSERT_EQUAL_HEX8(0, generic(j, 0x7f, 0x7f, 0x0f));
+    TEST_ASSERT_EQUAL_HEX8(FJ_JOY_LEFT, generic(j, 0x00, 0x7f, 0x0f));
+    TEST_ASSERT_EQUAL_HEX8(FJ_JOY_RIGHT, generic(j, 0xff, 0x7f, 0x0f));
+    TEST_ASSERT_EQUAL_HEX8(FJ_JOY_UP, generic(j, 0x7f, 0x00, 0x0f));
+    TEST_ASSERT_EQUAL_HEX8(FJ_JOY_DOWN, generic(j, 0x7f, 0xff, 0x0f));
+  }
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_rest);
@@ -377,5 +514,11 @@ int main(void) {
   RUN_TEST(test_pad_controls);
   RUN_TEST(test_pad_keys_table);
   RUN_TEST(test_pad_keys_names_and_steps);
+  RUN_TEST(test_retro_ids);
+  RUN_TEST(test_retro_seen);
+  RUN_TEST(test_retro_made_up);
+  RUN_TEST(test_retro_pad_b);
+  RUN_TEST(test_generic_fire);
+  RUN_TEST(test_generic_first_x_and_y);
   return UNITY_END();
 }

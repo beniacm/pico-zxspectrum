@@ -153,8 +153,9 @@ void FjPadWin::paintTest(PicoPen* pen) {
   fj_input_pad_view(&v);
   char b[96];
   const bool dr = v.kind == FJ_VIEW_DRAGONRISE;
+  const bool retro = fj_is_retro(v.vid, v.pid);
   if (dr && (v.vid || v.pid)) {
-    snprintf(b, sizeof(b), "Pad: DragonRise %04x:%04x", v.vid, v.pid);
+    snprintf(b, sizeof(b), "Pad: %s %04x:%04x", retro ? "Retro Games joystick" : "DragonRise", v.vid, v.pid);
   }
   else if (dr) {
     snprintf(b, sizeof(b), "Pad: no USB pad; a report from the control port");
@@ -202,6 +203,7 @@ void FjPadWin::paintTest(PicoPen* pen) {
   static const char* const types[4] = { "Kempston", "Sinclair, keys 1-5", "Sinclair, keys 6-0", "Keys" };
   static const char* const padb[3] = { "Fire", "Up", "Up, stick up off" };
   if (v.type == FJ_VIEW_KEYS) snprintf(b, sizeof(b), "Joystick type: %s (Pad B is not used with it)", types[v.type]);
+  else if (retro) snprintf(b, sizeof(b), "Joystick type: %s (Pad B is not for this stick)", types[v.type]);
   else snprintf(b, sizeof(b), "Joystick type: %s, Pad B: %s", types[v.type], padb[fj_input_pad_b() % 3]);
   fj_line(pen, 0, 6, b);
   pen->printAt(0, 7, false, "The game gets: ");

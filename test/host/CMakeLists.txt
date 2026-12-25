@@ -50,6 +50,22 @@ foreach(target
   set_tests_properties(${target}_suite PROPERTIES TIMEOUT 300)
 endforeach()
 
+# Other USB sticks: the joystick code of pico-hid-host (with patches/pico-hid-host-fruitjam.patch) as
+# the Fruit Jam images build it, with a stand-in for TinyUSB
+target_sources(fruitjam_pad_tests PRIVATE
+  ${PICO_FOLDER}/pico-hid-host/src/hid_host_joy.c
+  ${PICO_FOLDER}/pico-hid-host/src/hid_host_common.c
+  ${PICO_FOLDER}/pico-hid-host/src/hid_host_utils.c
+  ${PICO_FOLDER}/pico-hid-host/src/hid_rip.c
+  ${PICO_FOLDER}/pico-hid-host/src/hid_ri.c
+  ${PICO_PROJECT_FOLDER}/src/ZxSpectrumHidJoystick.cpp
+  ${PICO_PROJECT_FOLDER}/src/ZxSpectrumJoystick.cpp
+)
+target_include_directories(fruitjam_pad_tests PRIVATE ${PICO_FOLDER}/pico-hid-host/src)
+target_compile_definitions(fruitjam_pad_tests PRIVATE HID_JOY_FIRST_XY=1 _UNITY_TEST_)
+# (its printf formats are for the 32 bit ARM compiler)
+target_compile_options(fruitjam_pad_tests PRIVATE -Wno-format)
+
 # The built in tapes, made as the firmware build makes them
 include(${PICO_PROJECT_FOLDER}/builtin_tapes.cmake)
 zx_builtin_tapes_header(${CMAKE_CURRENT_BINARY_DIR}/builtin_tapes)

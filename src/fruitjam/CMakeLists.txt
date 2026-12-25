@@ -104,6 +104,8 @@ foreach(target
   target_compile_definitions(${target} PRIVATE ${ZxSpectrumFruitJam_defines})
   # The input of the board reads every HID report first (pico-hid-host, src/hid_app.c)
   target_compile_definitions(${target} PRIVATE HID_APP_REPORT_HOOK=1)
+  # Of several X or Y in one item of a HID descriptor the first one counts (pico-hid-host, src/hid_host_joy.c)
+  target_compile_definitions(${target} PRIVATE HID_JOY_FIRST_XY=1)
 
   # FJ_BOOT_MENU (default OFF): the image for a flash partition of the boot chooser (chooser/), with
   # "machine" on the control port and the other machines in the menu (System). OFF: the image as before.

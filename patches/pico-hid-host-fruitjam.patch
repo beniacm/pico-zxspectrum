@@ -1,18 +1,20 @@
 Fruit Jam change to pico-hid-host (https://github.com/fruit-bat/pico-hid-host), needed
 by the Fruit Jam images only.
 
-It adds a hook, hid_app_report_hook(), that sees every HID report before it is handled.
-The Fruit Jam input code uses it for USB pads. Without HID_APP_REPORT_HOOK defined (the
-Pico 1 builds), the code is the same as before.
+It adds two hooks: hid_app_report_hook() sees every HID report before it is handled (the
+Fruit Jam input code uses it for USB pads), and hid_app_mount_hook() sees the report
+descriptor of each interface as it is mounted. With HID_JOY_FIRST_XY defined, the first of
+several X or Y usages in one item of a joystick's descriptor counts, not the last. Without
+HID_APP_REPORT_HOOK and HID_JOY_FIRST_XY defined (the Pico 1 builds), the code is the same
+as before.
 
 Made against commit 35662a0f2741bbfb5c3783fcc0f9ffb59c28b9d9. Apply in the pico-hid-host
 clone:
     patch -p1 < ../pico-zxspectrum/patches/pico-hid-host-fruitjam.patch
 
-diff -ruN a/src/hid_app.c b/src/hid_app.c
---- a/src/hid_app.c	2026-12-18 14:39:54.000000000 +0100
-+++ b/src/hid_app.c	2026-12-20 01:07:41.000000000 +0100
-@@ -77,6 +77,13 @@
+--- a/src/hid_app.c
++++ b/src/hid_app.c
+@@ -77,6 +77,15 @@
  TU_ATTR_WEAK void process_mouse_report(hid_mouse_report_t const * report) {}
  
  static void process_generic_report(uint8_t dev_addr, uint8_t instance, uint8_t const* report, uint16_t len);
@@ -22,11 +24,24 @@ diff -ruN a/src/hid_app.c b/src/hid_app.c
 +// HID_APP_REPORT_HOOK can define this, for example to handle a pad itself or to show the report.
 +// Without the define the code is as before.
 +TU_ATTR_WEAK void hid_app_report_hook(uint8_t dev_addr, uint8_t instance, uint8_t const* report, uint16_t len) {}
++// The report descriptor of an interface as it is mounted (NULL and 0 if it was too long to read)
++TU_ATTR_WEAK void hid_app_mount_hook(uint8_t dev_addr, uint8_t instance, uint8_t const* desc_report, uint16_t desc_len) {}
 +#endif
  //--------------------------------------------------------------------+
  // HID Keyboard
  //--------------------------------------------------------------------+
-@@ -274,6 +281,10 @@
+@@ -180,6 +189,10 @@
+ // therefore report_desc = NULL, desc_len = 0
+ void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const* desc_report, uint16_t desc_len)
+ {
++#ifdef HID_APP_REPORT_HOOK
++  hid_app_mount_hook(dev_addr, instance, desc_report, desc_len);
++#endif
++
+   printf("HID device address = %d, instance = %d is mounted\r\n", dev_addr, instance);
+ 
+   printf("HID Report Description \r\n");
+@@ -274,6 +287,10 @@
  {
    uint8_t const itf_protocol = tuh_hid_interface_protocol(dev_addr, instance);
  
@@ -37,3 +52,30 @@ diff -ruN a/src/hid_app.c b/src/hid_app.c
    switch (itf_protocol)
    {
      // case HID_ITF_PROTOCOL_KEYBOARD:
+--- a/src/hid_host_joy.c
++++ b/src/hid_host_joy.c
+@@ -132,8 +132,24 @@
+ 
+   if (pstate->usage_count == 0) return;
+ 
++#ifdef HID_JOY_FIRST_XY
++  bool had_x = false;
++  bool had_y = false;
++#endif
+   for (uint32_t i = 0; i < jdata->report_count; ++i) {
+     uint32_t eusage = pstate->usages[i < pstate->usage_count ? i : pstate->usage_count - 1];
++#ifdef HID_JOY_FIRST_XY
++    // Some sticks name X or Y several times in one item (X X X X Y): the first one counts, the others
++    // are skipped. Without the define the last one counts, as before.
++    if (eusage == HID_RIP_EUSAGE(HID_USAGE_PAGE_DESKTOP, HID_USAGE_DESKTOP_X)) {
++      if (had_x) eusage = 0;
++      had_x = true;
++    }
++    else if (eusage == HID_RIP_EUSAGE(HID_USAGE_PAGE_DESKTOP, HID_USAGE_DESKTOP_Y)) {
++      if (had_y) eusage = 0;
++      had_y = true;
++    }
++#endif
+     switch (eusage) {
+       // Seems to be common usage for gamepads.
+       // Probably needs a lot more thought...

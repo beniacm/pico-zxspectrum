@@ -75,8 +75,10 @@ static inline uint8_t* fj_home(uint32_t page) {
   return (uint8_t*)FJ_PSRAM_BASE + FJ_NEXT_HOME_OFFSET + (page - FJ_NEXT_FIRST) * FJ_PAGE;
 }
 
-static_assert(FJ_NEXT_HOME_OFFSET + FJ_TYPE_OFFSET + 0x1000 <= (2u << 20), "the tests of the PSRAM use it from 2 MB on");
+#define FJ_DESC_OFFSET (FJ_TYPE_OFFSET + 0x1000)      // The 8K of fj_next_desc_buf, after that
+static_assert(FJ_NEXT_HOME_OFFSET + FJ_DESC_OFFSET + 0x2000 <= (2u << 20), "the tests of the PSRAM use it from 2 MB on");
 char* fj_next_type_buf() { return (char*)FJ_PSRAM_BASE + FJ_NEXT_HOME_OFFSET + FJ_TYPE_OFFSET; }
+uint8_t* fj_next_desc_buf() { return (uint8_t*)FJ_PSRAM_BASE + FJ_NEXT_HOME_OFFSET + FJ_DESC_OFFSET; }
 
 // ---- Copies
 

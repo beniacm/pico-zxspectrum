@@ -8,7 +8,8 @@
 //     keyboard code of the emulator (ZxSpectrumHidKeyboard) or of the menu;
 //   - the keys of the Spectrum pressed by the control port (and "type") are a second keyboard
 //     of the Spectrum (keyboard2 of ZxSpectrum), which is ANDed with the first one;
-//   - the pads: the DragonRise pad 0079:0006 (FruitJamPad.h), other pads through the generic HID
+//   - the pads: the DragonRise pad 0079:0006 and the Retro Games joystick 1c59:0024 have their
+//     own decoders (FruitJamPad.h), other pads go through the generic HID
 //     code of pico-hid-host, the simulated pad reports and the simulated joystick bits are ORed.
 
 #include "ZxSpectrumJoystick.h"
@@ -57,14 +58,14 @@ public:
 void fj_input_pad_b(uint8_t mode);
 uint8_t fj_input_pad_b();
 
-// The joystick type "Keys" (next9): each control of the DragonRise pad presses the Spectrum key of
+// The joystick type "Keys" (next9): each control of a pad with its own decoder presses the Spectrum key of
 // a table (FruitJamPad.h, FJ_PAD_KEYS entries, FJ_KEY codes); nothing goes to the joystick ports
 // from that pad then. Not in the menu. The table is changed in place; then call ..._changed().
 void fj_input_pad_keys_on(bool on);
 bool fj_input_pad_keys_on();
 uint8_t* fj_input_pad_table();
 void fj_input_pad_table_changed();
-// The controls (FJ_CTL_...) of the DragonRise pads and the reports of the control port, together
+// The controls (FJ_CTL_...) of those pads and the reports of the control port, together
 uint16_t fj_input_pad_controls();
 // Once a frame from the main loop: the keys that the pad presses (the type Keys, or Select = Enter
 // and L = Space), and L and R as Page Up and Page Down while the menu is shown
@@ -75,7 +76,7 @@ bool fj_input_pad_screen();
 
 // What the menu's "Pad test" shows of pad 0 (the pad of the menu and of Kempston)
 #define FJ_VIEW_NONE       0
-#define FJ_VIEW_DRAGONRISE 1   // the DragonRise pad, or a report sent by the control port
+#define FJ_VIEW_DRAGONRISE 1   // a pad with its own decoder (vid and pid say which), or a report sent by the control port
 #define FJ_VIEW_GENERIC    2   // another USB pad, through the generic HID code
 #define FJ_VIEW_KEMPSTON   0   // type: the game reads Kempston
 #define FJ_VIEW_SINCLAIR_1 1   //   Sinclair, keys 1-5
@@ -146,6 +147,12 @@ void fj_input_pad_keys(uint8_t extra, bool menu);
 int fj_input_usb_list(char* buf, int n);
 // The last report of any device, and the state of the pads as decoded
 int fj_input_usb_report(char* buf, int n);
+#if ZX_SPECTRUM_NEXT
+// The HID report descriptor of an interface (0 to 3) of a device that is mounted, else NULL: len is
+// its whole length, the first FJ_USB_DESC_MAX bytes are kept
+#define FJ_USB_DESC_MAX 400
+const uint8_t* fj_input_usb_desc(uint8_t dev, uint8_t inst, uint32_t* len);
+#endif
 
 // The pad, by its VID:PID; the hook of pico-hid-host calls this
 extern "C" void hid_app_report_hook(uint8_t dev_addr, uint8_t instance, uint8_t const* report, uint16_t len);

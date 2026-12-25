@@ -210,6 +210,8 @@ void fj_input_zx_key(uint8_t line, uint8_t mask, bool down) {
 // (in the PSRAM: only core 0 uses it, for a character a frame)
 static_assert(FJ_TYPE_SIZE <= 0x1000, "fj_next_type_buf");
 char* fj_next_type_buf();   // (as in FruitJamNext.h, which would set the optimisation of all of this file)
+#define FJ_NEXT_DESC_SIZE 0x2000
+uint8_t* fj_next_desc_buf();
 #define fj_type_buf (fj_next_type_buf())
 #else
 static char fj_type_buf[FJ_TYPE_SIZE];
@@ -332,6 +334,11 @@ static uint16_t fj_last_len;
 static uint8_t fj_last[16];
 static uint32_t fj_last_count;
 
+// The report of the Retro Games joystick (in flash: RAM is short, and it sends only 100 a second)
+static void __attribute__((noinline)) fj_retro_report(uint8_t const* report, uint16_t len, fj_pad_state_t* s) {
+  fj_retro_decode(report, len, s);
+}
+
 extern "C" void __not_in_flash_func(hid_app_report_hook)(uint8_t dev_addr, uint8_t instance, uint8_t const* report, uint16_t len) {
   fj_last_dev = dev_addr;
   fj_last_inst = instance;
@@ -340,22 +347,28 @@ extern "C" void __not_in_flash_func(hid_app_report_hook)(uint8_t dev_addr, uint8
   fj_last_count++;
   uint16_t vid = 0, pid = 0;
   tuh_vid_pid_get(dev_addr, &vid, &pid);
-  if (!fj_is_dragonrise(vid, pid)) return;
+  if (!fj_is_own_pad(vid, pid)) return;
   // The pad of this device, or a free one
   int32_t p = -1;
   for (int32_t i = 0; i < FJ_PADS; ++i) if (fj_pads[i].dev == dev_addr) p = i;
   for (int32_t i = 0; i < FJ_PADS && p < 0; ++i) if (!fj_pads[i].dev || !tuh_mounted(fj_pads[i].dev)) p = i;
   if (p < 0) return;
   fj_pads[p].dev = dev_addr;
-  fj_dragonrise_decode(report, len, &fj_pads[p].s);
+  if (fj_is_retro(vid, pid)) fj_retro_report(report, len, &fj_pads[p].s);
+  else fj_dragonrise_decode(report, len, &fj_pads[p].s);
 #if ZX_SPECTRUM_NEXT
   fj_view_keep(p, report, len, false);
 #endif
 }
 
-static bool fj_dev_is_dragonrise(uint8_t dev) {
+static bool fj_dev_is_own(uint8_t dev) {
   uint16_t vid = 0, pid = 0;
-  return tuh_vid_pid_get(dev, &vid, &pid) && fj_is_dragonrise(vid, pid);
+  return tuh_vid_pid_get(dev, &vid, &pid) && fj_is_own_pad(vid, pid);
+}
+
+// Another pad: button 1 of a HID one is fire too (an Xbox type pad has no buttons from a descriptor)
+static uint8_t fj_generic(ZxSpectrumHidJoystick& hid, tusb_hid_simple_joystick_t* j) {
+  return fj_generic_joy(hid.getjoystate(j), j->buttons.length != 0);
 }
 
 uint8_t FruitJamJoystick::joy(uint32_t pad) {
@@ -365,13 +378,13 @@ uint8_t FruitJamJoystick::joy(uint32_t pad) {
     j |= fj_sim_report[pad].joy;
     j |= fj_sim_joy[pad];
   }
-  // Other pads, through the generic code: the first one that is not a DragonRise is pad 0, and so on
+  // Other pads, through the generic code: the first one without a decoder here is pad 0, and so on
   tusb_hid_simple_joystick_t* js[4];
   const uint32_t n = tuh_hid_get_simple_joysticks(js, 4);
   uint32_t k = 0;
   for (uint32_t i = 0; i < n; ++i) {
-    if (fj_dev_is_dragonrise(js[i]->key.elements.dev_addr) || !js[i]->has_values) continue;
-    if (k++ == pad) j |= _hid.getjoystate(js[i]);
+    if (fj_dev_is_own(js[i]->key.elements.dev_addr) || !js[i]->has_values) continue;
+    if (k++ == pad) j |= fj_generic(_hid, js[i]);
   }
   return j;
 }
@@ -410,7 +423,7 @@ void zx_pad_keys_set(bool on, const uint8_t* table) {
 static FruitJamJoystick* fj_joystick_self;   // the one of main.cpp
 FruitJamJoystick::FruitJamJoystick() { fj_joystick_self = this; }
 
-// The bits of one DragonRise state for the game, with the setting; none with the type Keys
+// The bits of one pad's state for the game, with the setting; none with the type Keys
 static inline uint8_t fj_pad_game(const fj_pad_state_t& s) {
   if (fj_pad_keys_flag) return 0;
   if (fj_pad_b_mode == FJ_PAD_B_FIRE) return s.joy;
@@ -430,8 +443,8 @@ uint8_t FruitJamJoystick::joyGame(uint32_t pad) {
   const uint32_t n = tuh_hid_get_simple_joysticks(js, 4);
   uint32_t k = 0;
   for (uint32_t i = 0; i < n; ++i) {
-    if (fj_dev_is_dragonrise(js[i]->key.elements.dev_addr) || !js[i]->has_values) continue;
-    if (k++ == pad) j |= _hid.getjoystate(js[i]);
+    if (fj_dev_is_own(js[i]->key.elements.dev_addr) || !js[i]->has_values) continue;
+    if (k++ == pad) j |= fj_generic(_hid, js[i]);
   }
   return j;
 }
@@ -500,12 +513,36 @@ int fj_input_usb_list(char* buf, int n) {
     if (!tuh_mounted(d)) continue;
     uint16_t vid = 0, pid = 0;
     tuh_vid_pid_get(d, &vid, &pid);
-    const char* what = fj_is_dragonrise(vid, pid) ? "DragonRise pad" : "";
+    const char* what = fj_is_dragonrise(vid, pid) ? "DragonRise pad" : fj_is_retro(vid, pid) ? "Retro Games joystick" : "";
     o += snprintf(buf + o, n - o, "dev %u %04x:%04x %s\n", d, vid, pid, what);
     if (o >= n) return n - 1;
   }
   return o;
 }
+
+#if ZX_SPECTRUM_NEXT
+// The HID report descriptor of each interface as it was mounted, for "usb desc" (in the PSRAM, after
+// the text to type; the interface of a device that is mounted has been written since the start)
+struct FjDesc { uint16_t len; uint8_t d[FJ_USB_DESC_MAX]; };
+static_assert(sizeof(FjDesc) * 5 * 4 <= FJ_NEXT_DESC_SIZE, "fj_next_desc_buf");
+static FjDesc* fj_desc(uint8_t dev, uint8_t inst) {
+  return dev >= 1 && dev <= 5 && inst < 4 ? (FjDesc*)fj_next_desc_buf() + (dev - 1) * 4 + inst : NULL;
+}
+
+extern "C" void hid_app_mount_hook(uint8_t dev_addr, uint8_t instance, uint8_t const* desc, uint16_t len) {
+  FjDesc* e = fj_desc(dev_addr, instance);
+  if (!e) return;
+  e->len = desc ? len : 0;
+  if (desc) memcpy(e->d, desc, len < FJ_USB_DESC_MAX ? len : FJ_USB_DESC_MAX);
+}
+
+const uint8_t* fj_input_usb_desc(uint8_t dev, uint8_t inst, uint32_t* len) {
+  const FjDesc* e = fj_desc(dev, inst);
+  if (!e || !tuh_hid_mounted(dev, inst)) return NULL;
+  *len = e->len;
+  return e->d;
+}
+#endif
 
 int fj_input_usb_report(char* buf, int n) {
   int o = snprintf(buf, n, "last dev %u inst %u len %u count %lu:", fj_last_dev, fj_last_inst, fj_last_len, (unsigned long)fj_last_count);
@@ -532,7 +569,7 @@ void fj_input_pad_keys(uint8_t extra, bool menu) {
   fj_keys_apply();
 }
 #else
-// The controls of the DragonRise pads (and of the reports of the control port), together
+// The controls of the pads with a decoder here (and of the reports of the control port), together
 uint16_t fj_input_pad_controls() {
   uint16_t c = 0;
   for (uint32_t p = 0; p < FJ_PADS; ++p) {
@@ -607,7 +644,7 @@ void fj_input_pad_view(fj_pad_view_t* v) {
     const uint32_t n = tuh_hid_get_simple_joysticks(js, 4);
     for (uint32_t i = 0; i < n && !v->kind; ++i) {
       const uint8_t d = js[i]->key.elements.dev_addr;
-      if (fj_dev_is_dragonrise(d) || !js[i]->has_values) continue;
+      if (fj_dev_is_own(d) || !js[i]->has_values) continue;
       v->kind = FJ_VIEW_GENERIC;
       tuh_vid_pid_get(d, &v->vid, &v->pid);
     }

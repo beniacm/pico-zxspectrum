@@ -1246,7 +1246,7 @@ static void __attribute__((noinline)) fj_cmd_machine(char* s) {
 static void fj_cmd_help() {
   fj_puts(
 #if FJ_WIFI
-    "status | hangclear | usb | menu | reset 48|128|rom <n> | load <path> | tape status|play|pause|eject|traps [on|off]\n"
+    "status | hangclear | usb [desc] | menu | reset 48|128|rom <n> | load <path> | tape status|play|pause|eject|traps [on|off]\n"
 #else
     "status | usb | menu | reset 48|128|rom <n> | load <path> | tape status|play|pause|eject|traps [on|off]\n"
 #endif
@@ -1296,6 +1296,21 @@ static void __attribute__((noinline)) fj_cmd_usb() {
 }
 
 #if ZX_SPECTRUM_NEXT
+// usb desc: the HID report descriptors of the devices, as they were mounted
+static void __attribute__((noinline)) fj_cmd_usb_desc() {
+  for (uint8_t d = 1; d <= CFG_TUH_DEVICE_MAX + CFG_TUH_HUB; ++d) {
+    for (uint8_t i = 0; i < 4; ++i) {
+      uint32_t n;
+      const uint8_t* p = fj_input_usb_desc(d, i, &n);
+      if (!p) continue;
+      fj_printf("desc dev %u inst %u len %lu:", d, i, (unsigned long)n);
+      for (uint32_t k = 0; k < n && k < FJ_USB_DESC_MAX; ++k) fj_printf(k & 31 ? " %02x" : "\n %02x", p[k]);
+      fj_printf("\n");
+    }
+  }
+  fj_ok();
+}
+
 // A test of the card guard (FruitJamFsGuard.c) that cannot change the card: each call is on a
 // path outside /zxspectrum that does not exist, in a way that creates nothing; with the guard the
 // answer is FR_DENIED (7), without it FR_NO_FILE (4) or FR_NO_PATH (5)
@@ -1624,6 +1639,9 @@ static void fj_command(char* s) {
       (unsigned long)(f.milliHz % 1000), (unsigned long)f.crossings, (unsigned long)f.samples, (unsigned long)f.rateHz);
     fj_ok();
   }
+#if ZX_SPECTRUM_NEXT
+  else if (!strcmp(cmd, "usb") && !strncmp(s, "desc", 4)) fj_cmd_usb_desc();
+#endif
   else if (!strcmp(cmd, "usb")) fj_cmd_usb();
 #if ZX_SPECTRUM_NEXT
   else if (!strcmp(cmd, "fsguard")) fj_cmd_fsguard();

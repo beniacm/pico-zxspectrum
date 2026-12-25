@@ -86,9 +86,13 @@ the options to choose at each start (see [Games with nxc's menu](#games-with-nxc
   - Delete asks first and needs "2" (Yes), or Down and Enter. 1 or Enter alone answer No.
   - A list cannot go above its own folder.
   - The first time a folder is listed, or after 5, the board reads it and sorts the names. A
-    folder of 255 `.nex` files takes about 1.8 s; then it opens in about 0.1 s. A folder too big
-    to sort in the free memory (more than about 1,900 entries) is listed in the order of the
+    folder of 255 `.nex` files takes about 1.8 s; then it opens in about 0.1 s. A folder of
+    more than 2,000 files, or too big to sort in the free memory, is listed in the order of the
     card, and the menu says "Too many files to sort: listed in card order (Esc)".
+- **Long tapes** (since next-jam-15): a `.tzx` whose tables do not fit in the free memory is
+  taken out, and the menu opens with "Tape too long: not enough memory for it" and OK. Before, it
+  stopped the firmware, and the watchdog restarted the board. With the memory that is usually
+  free, about 1,900 blocks play; more than 4,096 are always refused.
 - **Input**: a USB keyboard is the Spectrum keyboard. A USB pad is a Kempston joystick (or a
   Sinclair one, menu Joystick), or in the Next image since next-jam-9 it can press keys of your
   choice (the joystick type Keys); see [The pad](#the-pad-and-the-setting-pad-b).
@@ -590,7 +594,8 @@ port under `/sys/class/tty` (Linux). The commands most people need:
 | `jamctl.py dump screen.png` | the picture as it is now, as a PNG. A dump stops the Z80 for about 7 s, so the sound is silent while it runs: do not judge the sound during dumps |
 | `jamctl.py hdmiaudio on save` | HDMI sound on, and kept (`off` turns it off; alone it shows the state) |
 | `jamctl.py sound phones` | sound out: `off`, `speaker`, `phones` or `both` |
-| `jamctl.py status` | the board's state: clock, temperature, counters |
+| `jamctl.py status` | the board's state: clock, temperature, counters (since next-jam-15 also `late_frames`, the frame interrupts that only came late) |
+| `jamctl.py machine` | (only an image built with `FJ_BOOT_MENU`) see [Several images in the flash](#several-images-in-the-flash-the-boot-chooser) |
 | `jamctl.py reset 48` | a plain 48K (or `reset 128`) |
 | `jamctl.py help` | the list of all the board's commands |
 | `jamctl.py dcache` | (Next image, next-jam-5) the last file list the menu made: entries, card reads, time, sorted or not. `dcache limit <n>` (for tests) leaves folders of more than n entries unsorted; `dcache limit 0` goes back to the heap's limit |
@@ -603,7 +608,7 @@ port under `/sys/class/tty` (Linux). The commands most people need:
 | `jamnet.py wifi status` | the WiFi state (`ver`, `mac`, `scan`, `leave`, `abort` too) |
 | `jamnet.py wifi stats` | the counters: jobs, SPI commands and errors, bytes, the longest step of the network code in the main loop (`poll_max_us`), free RAM, `misframed_replies`, `longest_reply_us`; `stats reset` sets them to 0. A line `wifi nina_num 304 paced_reads 0 reset_before_join 0 asked_again 0` gives the NINA version read at the start (major x 100 + minor; 0 = not known yet), what the image chose for it, and the questions that were asked again |
 | `jamnet.py wifi resolve <host>` | a DNS lookup |
-| `jamnet.py wifi get <host[:port]> <path> [file]` | any HTTP GET, to the count or to a card file (for tests); it prints `tries n`, the number of times the GET was sent |
+| `jamnet.py wifi get <host[:port]> <path> [file]` | any HTTP GET, to the count or to a card file; it prints `tries n`, the number of times the GET was sent. Since next-jam-15 it takes a file of up to 1,000,000,000 bytes (8 MB before: "too big"); about 360 KB a second to the card on NINA 3.4.0. The free space is not checked first: a full card ends with "cannot write" and the file is removed. For a big file give `-t <secs>` before the command, longer than the transfer. A download from the service (`dl get`, the menu) stays at 8 MB |
 | `jamnet.py wifi pins`, `wifi raw`, `wifi ready` | checks of the SPI link to the ESP |
 | `jamnet.py dl search <words> [page]` | a search on the service |
 | `jamnet.py dl get <id> [name]` | downloads one result to the card |
@@ -630,6 +635,55 @@ port runs, the port takes only `wifi leave`, `wifi abort` and `wifi stats`. Whil
 menu window runs, `upload`, `download` and `bench` are refused. `status` has a line
 `dlwin mode .. job .. try .. msg ..` with the state of the window (never the network name or the
 password).
+
+## Several images in the flash: the boot chooser
+
+This is an option for people who build their own images (since next-jam-15). The release image is
+one image for the whole flash and does not need any of it.
+
+`cmake -DFJ_BOOT_MENU=ON` builds two things: `FruitJamChooser.uf2`, a small program for the start
+of the flash with a partition table, and the Next image with the command `machine` on the control
+port and the items "Change to machine: ..." in the menu (System). Without the option every image
+is built as if the chooser did not exist, byte for byte.
+
+| Partition | Place | Size | UF2 family |
+|---|---|---|---|
+| (the chooser) | 0x000000 | 64 KB | absolute |
+| config: the saved choice | 0x010000 | 8 KB | none |
+| 0 `next` | 0x020000 | 8192 KB | rp2350-arm-s, 0x4e584a31 |
+| 1 `element` | 0x820000 | 4096 KB | 0x454c4d31 |
+| 2 `classic` | 0xc20000 | 1952 KB | 0x434c5331 |
+| 3 `sam` | 0xe08000 | 1952 KB | 0x53414d31 |
+
+Only the Next image is published. The other three are places with a name, for images of your own;
+`src/fruitjam/chooser/FruitJamBoot.h` says what such an image must do (in short: feed the
+watchdog, never switch it off, and have a way into BOOTSEL). The boot ROM maps a partition to the
+start of the flash, so an image is linked as always and has all the RAM.
+
+- **Which one starts**: the one asked for by `machine <name>` (once) or by `machine <name> save`
+  and the menu (kept over power-off), else the one of a button held at the start (button 2
+  `element`, button 3 `classic`, button 3 until the LED blinks `sam`, both `next`), else the saved
+  one, else `next`. An empty partition or a cut-off image is passed over.
+- **Failed starts**: the watchdog runs from the chooser's first line. An image whose watchdog
+  runs out within 30 s of its start three times in a row is given up and the next one is tried;
+  with none left the board is in BOOTSEL.
+- **Writing it**, in BOOTSEL: `picotool load --ignore-partitions -v FruitJamChooser.uf2`, then
+  into BOOTSEL again so that the new table is read, then `picotool load -v -p 0 <image>.uf2`.
+  `tools/mkcombined.py` makes one file of the chooser and the images.
+- **Back to one image**: `picotool load --ignore-partitions -x <image>.uf2`.
+
+**An image built with the option and no chooser in the flash** is linked to the same addresses
+and has the same UF2 family as the release image. It finds no note of the chooser, has no
+"Change to machine" item, and `machine` answers "started without the boot chooser". This is read
+from the code and the file; that image was not run without the chooser.
+
+Tested on one board (chip revision A4): images that hang, that crash, that restart for ever, half
+an image and a damaged one, no image, a damaged and an erased chooser: each ends in another image
+or in BOOTSEL, without a hand at the board. (These were made with an earlier chooser of three
+partitions; the one here starts the images on the board and passes the test on the PC.) The
+chooser takes 0.8 ms. Not tested: the buttons, a
+start after power-off, and a `.uf2` dropped on the drive with the table in the flash.
+`test/chooser/choosertest.sh` runs the chooser and its saved choice on the PC.
 
 ## What was tested, and how
 
@@ -680,6 +734,50 @@ frame.
     no fault, the display never ran dry, and the chip stayed at 39 to 42.7 degrees C.
   - The Chase H.Q. soak had 24 sound underruns and 831 early lines in the 20 minutes, at stage
     starts and crashes.
+
+### Timing, tapes, sound, memory and big files (next-jam-15)
+
+next-jam-15 holds five steps after next-jam-10. **What ran on the board is the image built with
+`FJ_BOOT_MENU`, in partition 0 behind the boot chooser** (md5
+`4830594edb873360ae0f3e54d79876f4`). The release image without that option (`f41d8b58...`) is
+built from the same source and was **not run on a board**. The steps before it were tested in the
+same way, each as an image with the option. Keys and commands came through the control port.
+
+- **The frame interrupt, tape traps, bit 6 of port 0xFE** (first step):
+  - A tape made for the test (BASIC, then a screen) as `.tap` and `.tzx`, on the 48K and the
+    128K, with the traps and as pulses: 8 of 8 loaded.
+  - While the tape traps are on, three plain programs took 27.5 to 28.8 % of core 0 instead of
+    32.5 to 34.4 %, a fourth 27 % instead of 28 %.
+  - Test programs that depend on the exact machine still show faults (below).
+- **The screen bytes kept with the line** (second step): in a program for the Pentagon that
+  changes the screen in step with the raster, the HDMI pictures now differ from the PC harness in
+  0 to 7 of 256 lines, against 33 to 64 before.
+- **The check of the HDMI sync** (third step), provoked in measuring builds: a frame interrupt
+  20 us late once does not start the output again; a frame time lost for good by 20 us or by 5 us
+  starts it again once.
+- **No stall after a reset** (fourth step): in 30 runs of the stall test 0 skips and 0
+  sound underruns (next-jam-10: 2 skips, 83 underruns).
+- **Late lines on the road in Chase H.Q. Speed**, three runs of 480 s each: 23, 75 and 20 early
+  lines with the fourth step, 26, 0 and 0 with next-jam-10; no underrun in any of them.
+- **The fifth step, the image named above**:
+  - `wifi get` from a PC in the same network: 8,388,609, 35,651,584 and 67,108,864 bytes, each
+    at the first try with the right CRC, at 360 to 376 KB a second. While they ran: 50 frames a
+    second, no underrun, 19 to 92 early lines.
+  - A `.tzx` of 5,000 blocks: refused with the message, OK goes back, and the next tape loads. The
+    same file on the fourth step's image restarted the board. Tapes with 1,000 and 1,500 empty
+    blocks before a good one load. A turbo `.tzx` loads.
+  - A folder of 2,100 files: listed in card order with the message after 2.7 s, no restart.
+  - `test/menu/menucheck.py`: no check failed (the folder of 255 files and the one of menu
+    builds). The test set: 10 of 10 at 49.96 to 50.04 frames a second with 0 early lines. No
+    hang record.
+  - 990 characters typed through the control port: all right, one underrun.
+  - Free RAM 11,304 bytes 19 s after the start (next-jam-10 measured the same way: 5,584).
+- **PC**: `next_tests` 39 of 39, the pad tests 13 of 13, all 9 suites of `test/host`;
+  `test/net/run.sh` with 58 job checks and 130 reader checks; `test/tape/run.sh`: 17 named cases
+  and 1,287 over all sizes of the heap, never a stop; `test/chooser/choosertest.sh`: 184 checks.
+- **Unchanged**: the four Pico 1 images are the same to the byte. The plain Fruit Jam image has
+  changed for the first time (the check of the HDMI sync). It was run on the board once with that
+  change (a snapshot and a tape, the picture steady, no restart of the output).
 
 ### nxc's menu and register 0x02 (next-jam-10)
 
@@ -1053,6 +1151,13 @@ On one network with one access point, on 21 December, with the next-jam-3 releas
 
 ## Not tested
 
+- **The release image of next-jam-15 on a board** (see
+  [its tests](#timing-tapes-sound-memory-and-big-files-next-jam-15)): the same source built with
+  `FJ_BOOT_MENU` is what ran.
+- **Anything of next-jam-8 to next-jam-15 by hand**: no pad in the hand, no real USB keyboard, no
+  button of the board, no WiFi password typed in the menu, nobody listening, no start after a
+  real power-off.
+- **`wifi get` of more than 64 MB** on the board (the PC test has 70 MB).
 - **The setting "Pad B" on other DragonRise pads.** It was tested with pad reports sent
   through the control port and by hand on one pad. Which letter is printed on the button that
   the image takes as B (bit 6 of byte 5 of the report) can differ from pad to pad.
@@ -1122,6 +1227,8 @@ The open points are also issues of this fork, linked by number below.
   upstream's (the key handler, FatFs, the card). A bigger stack would have to move to the main
   RAM: not done.
 - **The tape** ([issue 4](https://github.com/beniacm/pico-zxspectrum/issues/4)):
+  - **Long tapes** (since next-jam-15): about 1,900 blocks play with the memory that is usually
+    free; more are refused, and more than 4,096 always.
   - A tape plays from when it goes in, so a loader started much later finds it at its end.
     Start the loader first, or load the tape again from the window while the loader waits.
     (Putting the tape in paused would need a change in the tape traps for all tapes; not done.)
@@ -1176,11 +1283,22 @@ The open points are also issues of this fork, linked by number below.
     clean.
   - **Chase H.Q. Orig pace on the road** has 0 to 58 early lines in a run, varying from run to
     run (the same on next-jam-4).
-  - **A burst of early lines at a start.** In the first half second after the Z80 is set
+  - **Chase H.Q. Speed on the road**: some early lines now and then, 20 to 75 in 8 minutes on
+    next-jam-15's fourth step, 0 to 26 on next-jam-10. In one more run of 8 minutes it had 650,
+    next-jam-10 had 40. Not explained.
+  - **A burst of early lines at a start** (measured up to next-jam-10). In the first half second after the Z80 is set
     running from a pause, there were 27 to 127 early lines and a few sound underruns. In the
     first 4 s after a `.nex` load there were 0 to 129 early lines and about 90 underruns,
     because the sound ring runs empty while the file loads. These vary from run to run, and
-    are the same with HDMI sound on or off.
+    are the same with HDMI sound on or off. Since next-jam-15 the sound ring is filled with
+    silence before a start: a start from a pause gave 35 to 222 early lines and no underrun.
+- **Programs that need the exact machine.** There is no memory or I/O contention and no floating
+  bus, and the border and the paper change per line only, so border pictures and effects within
+  a line come out wrong. The Pentagon's frame length can be set with `nextreg 3 0xc0` on the 128K.
+- **Sound breaks while many files are deleted**: 300 files made on the card gave 40 underruns,
+  deleting them 188; one refused tape gave 6.
+- **A restart of the HDMI output after a real loss of sync takes up to 1.3 s longer** than before
+  next-jam-15, because the check now waits for 64 frames.
 - **White** is about 3 % darker than 255 (RGB565 out)
   ([issue 12](https://github.com/beniacm/pico-zxspectrum/issues/12)).
 - **Hardware and set-ups not tried yet**
@@ -1210,7 +1328,9 @@ The open points are also issues of this fork, linked by number below.
   1.7 to 1.8 MB). Up to next-jam-3, a card about 8 times slower than the board's own could have
   made the 8 s watchdog restart the board during a load. next-jam-4 feeds the watchdog for each
   piece it reads.
-- **Free RAM** is about 5.8 KB at the start in next-jam-10 (about 5,840 bytes; 5,960 in
+- **Free RAM** is about 11.3 KB at the start in next-jam-15 (three colour tables that nothing
+  reads are out, and the text typed by the control port is in the PSRAM). It was about 5.8 KB in
+  next-jam-10 (about 5,840 bytes; 5,960 in
   next-jam-9, 6,416 in next-jam-8, 6,440 in next-jam-7, 6,464 in next-jam-6, 7,040 in
   next-jam-5, 9,152 in next-jam-2). The `esx` figures of the control port take 452 bytes, the
   setting "Pad B" 68, L and R in the menu 8, and the Keys and pad test screens 400 bytes of
@@ -1261,12 +1381,18 @@ found: `sh test/hdmiaudio/run.sh`.
 
 A host test of the downloader (gcc and Python 3, no board and no network): `sh test/net/run.sh`
 (port 8791, or `PORT=...`). It builds `FruitJamNet.c`, `FruitJamWifi.c` and `FruitJamHttp.c`
-for the PC and runs the GET job against a fake ESP at the SPI bytes (`test_jobs.c`, 44 cases,
-with the NINA versions),
+for the PC and runs the GET job against a fake ESP at the SPI bytes (`test_jobs.c`, 58 checks,
+with the NINA versions and files of up to 70 MB),
 then feeds the HTTP and list readers canned replies in random pieces, and real replies of a
 local test server through a socket (`test_net.c`, 130 checks). The test
 server `test/net/server.py` serves small test files made by `test/net/maketaps.py`;
 `test/net/step2.py` runs the HTTP checks on the board against it.
+
+A test of long tapes and big folders with the malloc of the board: `sh test/tape/run.sh`. It
+builds the tape classes and `FruitJamFsGuard.c` for the Cortex-M33 (`arm-none-eabi-g++`, and
+`qemu-arm` to run them; pico-emu-utils and pimoroni-pico beside pico-zxspectrum).
+
+The boot chooser on the PC: `sh test/chooser/choosertest.sh` (gcc).
 
 The menu's file lists: `python3 test/menu/sortreads.py` counts the card reads of the folder
 sort on the PC, for upstream's pivot and the one of the Next image, and stops with an error if
@@ -1282,6 +1408,7 @@ release from clean (a new build folder) with its date. Do not reuse a build fold
 
 | Release | `SOURCE_DATE_EPOCH` | Date in the menu |
 |---|---|---|
+| next-jam-15 | `1797940800` (22 December 2026, 12:00 UTC) | Dec 22 2026 |
 | next-jam-10, next-jam-9, next-jam-8, next-jam-7, next-jam-6, next-jam-5, next-jam-4, next-jam-3 | `1797854400` (21 December 2026, 12:00 UTC) | Dec 21 2026 |
 | next-jam-2, next-jam-1 | `1797768000` (20 December 2026, 12:00 UTC) | Dec 20 2026 |
 
@@ -1289,6 +1416,8 @@ Built this way with the versions listed below, each release's tag gives its imag
 
 | Image | Release | md5 |
 |---|---|---|
+| `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-15 (tag `next-jam-15`), timing, tapes, memory, big files | `f41d8b580ea47654827d9fcadc204d96` |
+| the same target with `-DFJ_BOOT_MENU=ON` | next-jam-15, the image that ran on the board | `4830594edb873360ae0f3e54d79876f4` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-10 (tag `next-jam-10`), Next register 0x02 (BREAK in nxc's menu) | `0654c4fc7e5314eb73b7daca9f3fcf98` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-9 (tag `next-jam-9`), the joystick type Keys and the pad test | `2e7570ca9138a098772e7572cbf5a0ef` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-8 (tag `next-jam-8`), "Pad B: Up, stick up off", L and R as page keys in the menu | `67f4e72cb45f9cac78ddfe7169fc3976` |
@@ -1299,10 +1428,14 @@ Built this way with the versions listed below, each release's tag gives its imag
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-3 (tag `next-jam-3`), the downloader | `a0eef4d39bc61a25aedf52aabff43055` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-2 (tag `next-jam-2`), HDMI sound | `1bb62726f5d70a058da8f8bd95162e96` |
 | `ZxSpectrumFruitJam_720x576x50Hz_next.uf2` | next-jam-1 (tag `next-jam-1`) | `edbbc5cefe29db09f7e74a9cc574337d` |
-| `ZxSpectrumFruitJam_720x576x50Hz.uf2` (plain) | all ten, built with `1797768000` | `5cc30c31f9f3f88bd4dec341b74ccd38` |
+| `ZxSpectrumFruitJam_720x576x50Hz.uf2` (plain) | next-jam-15 | `58e41f8c6cc7ae173bffe6a3ad291a8a` |
+| `ZxSpectrumFruitJam_720x576x50Hz.uf2` (plain) | next-jam-1 to next-jam-10, built with `1797768000` | `5cc30c31f9f3f88bd4dec341b74ccd38` |
 
-The plain image has not changed since next-jam-1, but its md5 depends on the date it is built
-with: with the date of next-jam-3 to next-jam-10 (`1797854400`) it is
+There are no releases next-jam-11 to next-jam-14: these were steps between next-jam-10 and
+next-jam-15, one or more commits each.
+
+The plain image did not change from next-jam-1 to next-jam-10, but its md5 depends on the date it
+is built with: with the date of next-jam-3 to next-jam-10 (`1797854400`) it is
 `874e06532a6e17b9e103b28fde74911e`.
 
 The versions:
@@ -1330,6 +1463,7 @@ The files of this fork are MIT, as pico-zxspectrum is, with these exceptions:
 | `test/menu/menucheck.py`, `test/menu/sortreads.py` | MIT | new: the file list check on the board, and the count of the sort's card reads on the PC |
 | `tools/packrun.py`, `tools/wavgaps.py` | MIT | new: the figures of a `.nex` run on the board, and the gaps in a recorded sound |
 | `src/fruitjam/FruitJamPadWin.cpp`, `src/fruitjam/FruitJamPadWin.h` | MIT | new (next-jam-9): the menu's "Keys" and "Pad test" screens, one window in the Fruit Jam code; the menu library is not changed |
+| `src/PulseProcRoom.h`, `src/fruitjam/chooser/`, `test/chooser/`, `test/tape/`, `tools/mkcombined.py` | MIT | new (next-jam-15): the check of the memory for a tape, the boot chooser, their tests, and the maker of the combined file |
 
 Each of these files carries its SPDX line and says where it comes from.
 

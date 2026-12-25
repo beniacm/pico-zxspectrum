@@ -4,8 +4,25 @@
 > **This is a fork** of [fruit-bat/pico-zxspectrum](https://github.com/fruit-bat/pico-zxspectrum),
 > and this branch (`next-light`) is its own line of work: it adds a part of
 > the ZX Spectrum Next to the emulator, for a Pico on the Pimoroni VGA Demo
-> Base. What is added behaves as on a real Next, so a program written for it
-> runs on a Next too.
+> Base and for the Adafruit Fruit Jam. What is added behaves as on a real
+> Next, so a program written for it runs on a Next too.
+>
+> **New on the Fruit Jam (next-jam-8 to next-jam-15)**
+>
+> * The USB pad: B as the only "up" (jump), any Spectrum key on any button,
+>   a pad test screen, page keys in the menu
+> * Games with nxc's own start menu: choose cheats and colours at each start
+> * Files of up to 1 GB over WiFi with `wifi get` (tried up to 64 MB)
+> * Very long tapes are refused with a message, they no longer restart the board
+> * Closer timing: the frame interrupt, and effects that change the screen in
+>   step with the raster; the right pitch from the start of the sound
+> * About 11 KB of free RAM (it was 6), a steadier HDMI picture
+> * For your own builds: a boot chooser for up to four images in the flash
+>
+> These were tested through the control port, not by hand: see
+> [what was tested](docs/next/fruitjam.md#what-was-tested-and-how).
+>
+> **On the Pico**
 >
 > * ULAplus and the Timex screen modes (hi-colour, hi-res 512x192)
 > * Next registers: palettes with 9 bit colour, LoRes and Radastan, the

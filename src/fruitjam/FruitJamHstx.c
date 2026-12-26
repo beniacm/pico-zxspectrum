@@ -100,7 +100,9 @@ static volatile uint32_t hstx_skipped;    // lines the renderer did not make, be
 static volatile uint32_t hstx_bad_frames; // frames whose time was not the nominal one (a lost sync)
 static volatile uint32_t hstx_frame_us;   // the time of the last frame
 static uint32_t hstx_frame_t;             // when the last frame ended, 0 at the start
+#if ZX_SPECTRUM_NEXT
 static volatile uint32_t hstx_first_t;    // when the first line of a frame was filled last, 0 at the start
+#endif
 static uint32_t hstx_nominal;             // the time of a frame of the mode, in pixels (27 to a us)
 #define HSTX_OFF_FRAMES 64
 #define HSTX_OFF_LIMIT (3 * 27)
@@ -321,7 +323,9 @@ static void __not_in_flash_func(hstx_dma_irq)() {
     uint32_t calls = 0;
     while (f <= want) {
       hstx_fill(f);
+#if ZX_SPECTRUM_NEXT
       if (f == hstx_frame_base) hstx_first_t = t ? t : 1;
+#endif
       // From the second line of the last time round the ring on, the DMA leaves the ring at its end
       if (f - hstx_frame_base > lines - HSTX_RING_LINES) hstx_ring_next = hstx_below_addr;
       ++f;
@@ -562,7 +566,9 @@ void hstx_start(hstx_mode_t mode) {
   hstx_cur_lines = t->vActive >> 1;
   hstx_nominal = (t->hFront + t->hSync + t->hBack + t->hActive) * (t->vFront + t->vSync + t->vBack + t->vActive);
   hstx_frame_t = 0;
+#if ZX_SPECTRUM_NEXT
   hstx_first_t = 0;
+#endif
   hstx_off = 0;
   hstx_off_n = 0;
   hstx_need_restart = false;
@@ -629,6 +635,7 @@ uint32_t __not_in_flash_func(hstx_fill_next)() { return hstx_filled; }
 
 uint32_t __not_in_flash_func(hstx_sent_lines)() { return hstx_sent; }
 
+#if ZX_SPECTRUM_NEXT
 bool __not_in_flash_func(hstx_line_far)(uint32_t n, uint32_t lines) {
   uint32_t f, base, first;
   do {   // (the interrupt changes them)
@@ -645,6 +652,7 @@ bool __not_in_flash_func(hstx_line_far)(uint32_t n, uint32_t lines) {
   const int32_t due = (int32_t)(first + hstx_nominal / 27 - time_us_32()) + (int32_t)k * 64;
   return due >= (int32_t)lines * 64;
 }
+#endif
 
 // The two pixel entries of line n (the first one, the second 8 words after it)
 static inline uint32_t* hstx_px_entry(uint32_t n) {

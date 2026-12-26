@@ -267,9 +267,13 @@ static uint16_t __attribute__((unused)) zx_hstx_edge[2];   // The border colour 
 #define ZX_HSTX_WAIT_LINES 3
 #endif
 bool __not_in_flash_func(zx_hstx_can_wait)() {
+#if ZX_SPECTRUM_NEXT
   // (in time, not in lines: at 720x480 the first line of the picture is one of the area, and the Z80 has the blanking
   // to get to it. Counted in lines, the first three were given up before the blanking had begun)
   return hstx_line_far(zx_hstx_ln, ZX_HSTX_WAIT_LINES);
+#else
+  return (int32_t)(zx_hstx_ln - hstx_fill_next()) >= ZX_HSTX_WAIT_LINES;
+#endif
 }
 
 // ---- The queue of finished lines

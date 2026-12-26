@@ -400,7 +400,7 @@ static void test_status() {
 }
 
 // FAKE_POLL: us between two polls while no transfer runs, as in the main loops that give the time to their machine (4000 there)
-static uint32_t poll_us = 200;
+static uint32_t poll_us = 0;
 
 int main(int, char** v) {
   root = v[1];
@@ -437,7 +437,9 @@ int main(int, char** v) {
   while (!sig_end) {
     if (sig_wifi) { sig_wifi = 0; esp_joined = !esp_joined; }
     if (sig_reset) { sig_reset = 0; esp_reset(); esp_joined = true; }
-    const bool held = fj_control_poll();
+    static bool held;
+    static uint64_t polled;
+    if (held || get_absolute_time() - polled >= poll_us) { polled = get_absolute_time(); held = fj_control_poll(); }
     // The line of the menu, each time it changes, to menu.txt
     static char line[80];
     char now[80];
@@ -448,7 +450,7 @@ int main(int, char** v) {
       snprintf(p, sizeof(p), "%s/menu.txt", root);
       if (FILE* m = fopen(p, "a")) { fprintf(m, "%s\n", line); fclose(m); }
     }
-    if (!held) usleep(poll_us);   // the emulator
+    if (!held) usleep(200);   // the emulator
     ++n;
   }
   uint32_t mis, longest;

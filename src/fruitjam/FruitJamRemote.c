@@ -55,13 +55,15 @@ typedef struct {
   uint8_t op, cmd;       // the command whose reply is awaited
   uint8_t listener, sess, cand, candSt, opSock;
   uint8_t sendDrop;      // the rest of the piece on its way is not wanted any more
-  uint8_t closeAfter;    // close the session once all is sent
+  uint8_t closeAfter;    // close the session once all is sent; 2: what still comes is read and thrown away first
+  uint8_t doorLast, sentLast;   // whose turn it is: the last question was for the door; the last command of the session sent something
   uint8_t look;          // a network was set up or joined: its state is asked for, also when off
   uint8_t taken;         // a transfer or a job runs
   uint8_t webDoor, webNew, parked;   // the listener for browsers; a request has come; the session that waits for its end
   uint8_t web[FJ_REMOTE_WEBS], opWeb, webTurn;
   uint16_t http;         // its port, 0: none
   uint16_t stops;        // sockets to stop (a bit each)
+  uint16_t sweep;        // sockets to stop if nobody has them, see swept
   uint16_t port, openPort;
   uint16_t rxN, lineN, txFill, avail, steadyN;
   const uint8_t* txp;
@@ -70,6 +72,7 @@ typedef struct {
   uint32_t drops;
   uint32_t ip;
   uint32_t webMs[FJ_REMOTE_WEBS], webAskMs;
+  uint32_t drainMs, quietMs;    // closeAfter 2: until when at most, when the last of it came
   uint32_t opUntil, wakeMs, statusMs, acceptMs, listensMs, availMs, stateMs, activeMs, candMs, helloMs, doorMs;
   uint32_t steadyUs;
   uint8_t errRow;        // error bytes one after the other
@@ -300,6 +303,16 @@ char* fj_remote_web_buf(void) { return (char*)R.rx; }
 
 // ---- The ESP
 
+// The ESP has given out a connection, but the reply with its number could not be read: nobody would
+// ever answer who is at the other end. So each socket that has no owner is stopped (the first 8:
+// the lowest free number is given out). Not while a job may be about to take one
+#define FJ_REMOTE_SWEEP 0xff
+static bool swept(uint32_t s) {
+  if (fj_net_busy() || s == R.listener || s == R.webDoor || s == R.sess || s == R.parked || s == R.cand) return false;
+  for (int i = 0; i < FJ_REMOTE_WEBS; ++i) if (s == R.web[i]) return false;
+  return !((fj_net_wire_socks() >> s) & 1);
+}
+
 static bool ask(uint8_t op, uint8_t cmd, const FjNinaParam* p, int n, uint32_t flags, uint32_t ms) {
   if (fj_nina_send(cmd, p, n, flags, 1000) < 0) return false;
   R.op = op;
@@ -400,6 +413,7 @@ static void on_reply(void) {
       if (v == 0) fj_remote_esp_reset();
       break;
     case O_ACCEPT:
+      if (v < 0 && !again) R.sweep = FJ_REMOTE_SWEEP;
       if (v < 0 || v >= 16 || v == R.listener || v == R.sess || v == R.webDoor || v == R.parked) break;
       R.stops &= (uint16_t)~(1u << v);
       if (R.opWeb) {
@@ -425,7 +439,7 @@ static void on_reply(void) {
       R.txp += v;
       R.txn -= (uint32_t)v;
       R.out += (uint32_t)v;
-      R.activeMs = now;
+      R.activeMs = R.quietMs = now;
       break;
     case O_AVAIL: {
       if (v < 0 || R.sess != R.opSock) break;
@@ -435,6 +449,15 @@ static void on_reply(void) {
         break;
       }
       R.activeMs = now;
+      if (R.closeAfter == 2) {
+        // The rest of a file that was refused
+        const uint8_t s = R.sess, len[2] = { (uint8_t)FJ_REMOTE_CHUNK, FJ_REMOTE_CHUNK >> 8 };
+        const FjNinaParam q[2] = { { &s, 1 }, { len, 2 } };
+        fj_net_wire(FJ_NINA_GET_DATABUF_TCP, q, 2, 0, 0, FJ_NINA_IN16 | FJ_NINA_OUT16, 300000);
+        R.quietMs = now;
+        R.availMs = now;
+        break;
+      }
       if (!steady((uint16_t)v)) { R.availMs = now + 2; break; }
       if (R.raw && !R.rxN) { R.avail = (uint16_t)v; break; }
       uint32_t room = sizeof(R.rx) - 2 - R.rxN;
@@ -530,6 +553,7 @@ static void settle_step(void) {
   if (op == O_SEND) drop_session(true);
   if (op == O_HELLO_SEND) drop_cand();
   if (op == O_WEB_BUSY) drop_webs();
+  if (op == O_ACCEPT) R.sweep = FJ_REMOTE_SWEEP;
 }
 
 bool fj_remote_settle(uint32_t us) {
@@ -547,7 +571,7 @@ void fj_remote_esp_reset(void) {
   drop_all(false);
   R.cand = NO_SOCK;
   R.candSt = C_NONE;
-  R.stops = 0;
+  R.stops = R.sweep = 0;
   R.listener = R.webDoor = NO_SOCK;
   memset(R.web, NO_SOCK, sizeof(R.web));
   R.joined = 0;
@@ -647,10 +671,20 @@ void fj_remote_step(void) {
     if (ask_sock(O_STOP, FJ_NINA_STOP_CLIENT_TCP, s)) R.stops &= (uint16_t)~(1u << s);
     return;
   }
-  // (in a transfer only now and then: whoever comes is told that it is busy)
-  if (R.sess == NO_SOCK || !R.busy || due(R.doorMs, now)) {
+  while (R.sweep) {
+    uint8_t s = 0;
+    while (!(R.sweep & (1u << s))) ++s;
+    R.sweep &= (uint16_t)~(1u << s);
+    if (swept(s) && ask_sock(O_STOP, FJ_NINA_STOP_CLIENT_TCP, s)) return;
+  }
+  // The door and the session take turns, and in the session what is to be sent and the question for
+  // more: the main loop may come here so seldom that each of them is due again every time.
+  // (In a transfer the door only now and then: whoever comes is told that it is busy)
+  const bool door = !R.doorLast;
+  R.doorLast = 0;
+  if (R.sess == NO_SOCK || (door && (!R.busy || due(R.doorMs, now)))) {
     R.doorMs = now + 20;
-    if (door_step(now)) return;
+    if (door_step(now)) { R.doorLast = 1; return; }
   }
   // The session
   if (R.sess != NO_SOCK) {
@@ -660,9 +694,16 @@ void fj_remote_step(void) {
       ask_sock(O_STATE, FJ_NINA_GET_CLIENT_STATE_TCP, R.sess);
       return;
     }
-    // (In an upload it is asked in every round, so what is to be sent goes first: "READY" waits
-    // here when the file took longer to open than the time to the next question)
-    if (due(R.availMs, now) && !(R.raw && (R.avail || R.txn || R.txFill))) {
+    // What is to be sent goes first; after each piece the question has its turn (the stop byte in a
+    // download), but not in an upload, where it is due in every round
+    const bool out = R.txn || (R.txFill && !R.inLine);
+    if (R.closeAfter && !out && !R.txFill && !R.inLine) {
+      // All is said. A sender that is still at it would lose the answer if its data met a closed
+      // connection: they are read for a while. Not longer, whatever comes
+      if (R.closeAfter == 1 || R.gone || due(R.drainMs, now) || now - R.quietMs >= 200) { drop_session(true); return; }
+    }
+    if (due(R.availMs, now) && !(R.raw && (R.avail || R.txn || R.txFill)) && (!out || R.sentLast)) {
+      R.sentLast = 0;
       R.availMs = now + (R.raw ? 0 : R.busy ? 50 : now - R.activeMs < 1000 ? 5 : 20);
       ask_sock(O_AVAIL, FJ_NINA_AVAIL_DATA_TCP, R.sess);
       return;
@@ -673,10 +714,10 @@ void fj_remote_step(void) {
       R.txFill = 0;
     }
     if (R.txn) {
+      R.sentLast = 1;
       send_sock(O_SEND, R.sess, R.txp, R.txn < FJ_REMOTE_CHUNK ? R.txn : FJ_REMOTE_CHUNK);
       return;
     }
-    if (R.closeAfter && !R.txFill && !R.inLine) { drop_session(true); return; }
   }
 }
 
@@ -788,6 +829,12 @@ bool fj_remote_out(const uint8_t* p, uint32_t n) {
 }
 
 void fj_remote_end(void) { R.closeAfter = 1; }
+
+void fj_remote_end_rest(void) {
+  R.closeAfter = 2;
+  R.quietMs = fj_ms();
+  R.drainMs = R.quietMs + 3000;
+}
 
 void fj_remote_flush(void) {
   if (!wait_sent() || !R.txFill) return;

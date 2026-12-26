@@ -699,6 +699,9 @@ uint32_t fj_net_reads;
 #define fj_net_paced() (fj_nina_num < 302)
 #define fj_net_pace_steady_us FJ_NET_STEADY_US
 #endif
+// (only a job has one, and nothing is swept while one runs)
+uint32_t fj_net_wire_socks(void) { return 0; }
+
 bool fj_net_wire_paced(void) { return fj_net_paced(); }
 static uint32_t fj_pace_last_avail, fj_pace_since, fj_busy_since;
 // Error bytes to the count or state question of a GET, asked again ("wifi stats")

@@ -12,6 +12,8 @@ void fj_net_wire_pump(void);
 void fj_net_wire_late(uint8_t cmd);
 // A command and its reply, waiting at most us
 int fj_net_wire(uint8_t cmd, const FjNinaParam* in, int nin, uint8_t* out, uint32_t max, uint32_t flags, uint32_t us);
+// The sockets of the ESP that somebody else has (a bit each)
+uint32_t fj_net_wire_socks(void);
 // This NINA version is read only when nothing comes in
 bool fj_net_wire_paced(void);
 // The lines "key=value" of a .cfg file

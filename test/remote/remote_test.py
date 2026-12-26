@@ -556,6 +556,66 @@ class Web(Board):
         return sorted(os.path.relpath(os.path.join(r, f), self.dir + '/zxspectrum') for r, _, n in os.walk(self.dir) for f in n if f != 'menu.txt')
 
 
+def polls():
+    """The main loop asks seldom while the machine runs: answers come at once all the same, and what is refused ends."""
+    d = random.Random(5).randbytes(300000)
+    for us in (200, 4000, 9000):
+        b = Web(FAKE_POLL=us)
+        u = b.usb()
+        j = b.far()
+        time.sleep(1.5)
+        t0 = time.monotonic()
+        for _ in range(10):
+            j.cmd('remote')
+        t = (time.monotonic() - t0) / 10
+        # (a round of 9 ms: the question, its reply, the answer and its reply, each may wait for one of a new connection)
+        check(t < 0.02 + us * 12e-6, 'a poll every %d us: a command takes %.3f s' % (us, t))
+        t0 = time.monotonic()
+        check(b.request('GET', '/')[0] == 200, 'the page')
+        t = time.monotonic() - t0
+        check(t < 0.4 + us * 60e-6, '... in %.2f s' % t)
+        b.put('there.tap', b'old')
+        q = b.ask('there.tap', d, d='/zxspectrum')
+        for n in (1, 2):
+            s = b.open()
+            s.settimeout(6)
+            t0 = time.monotonic()
+            r = fails(lambda: check(b.request('PUT', '/up' + q, d, s=s)[0] == 409, 'refused with 300 KB on their way: the answer comes'))
+            t = time.monotonic() - t0
+            check(not r and t < 5, '... after %.1f s %s' % (t, r))
+        # A sender that never ends, and one that stands still with all of it unread
+        s = b.open()
+        s.settimeout(6)
+        s.sendall(('PUT /up%s HTTP/1.1\r\nHost: %s\r\nContent-Length: %d\r\n\r\n' % (q, b.host, len(d))).encode())
+        end = time.monotonic() + 8
+        t0 = time.monotonic()
+        def pour():
+            while time.monotonic() < end:
+                s.sendall(d[:1000])
+        check(fails(pour) != '' and time.monotonic() - t0 < 6, 'who sends on and on is cut off after %.1f s' % (time.monotonic() - t0))
+        s = b.open()
+        s.sendall(('PUT /up%s HTTP/1.1\r\nHost: %s\r\nContent-Length: %d\r\n\r\n' % (q, b.host, len(d))).encode() + d[:4000])
+        check(fails(lambda: check(b.request('GET', '/')[0] == 200, 'the page is there for others')) == '', '... at once')
+        s.close()
+        check(b.get('there.tap') == b'old' and fails(lambda: len(j.cmd('status'))) == '' and len(u.cmd('status')) == 31, '... and the session and USB work')
+        u.s.close()
+        b.end()
+
+
+def garbled():
+    """The ESP has given out a connection, but its number was lost: who waits there is let go."""
+    b = Web(FAKE_GARBLE=3)
+    j = b.far()
+    t0 = time.monotonic()
+    s = b.open()
+    s.settimeout(8)
+    r = fails(lambda: check(b.request('GET', '/', s=s)[0] == 0, 'the connection is closed'))
+    check(not r and time.monotonic() - t0 < 3, '... after %.1f s %s' % (time.monotonic() - t0, r))
+    check(b.request('GET', '/')[0] == 200 and len(j.cmd('status')) == 31, '... the next one and the session are as always')
+    j.s.close()
+    b.end()
+
+
 def web():
     b = Web()
     u = b.usb()
@@ -734,10 +794,51 @@ def script():
         print(e.stdout, e.stderr, b.menu(), b.files(), b.request('GET', '/')[0], b.usb().cmd('remote'), flush=True)
         raise
     print(r.stdout + r.stderr, end='')
+    # A question that never gets an answer: the page asks again after 5 s
+    page = b.send('GET / HTTP/1.1\r\nHost: %s\r\n\r\n' % b.host)[1].encode()
+    srv = socket.create_server(('127.0.0.1', 0))
+    held, seen = [], []
+
+    def serve(c):
+        q = b''
+        while b'\r\n\r\n' not in q:
+            q += c.recv(2000)
+        head, body = q.split(b'\r\n\r\n', 1)
+        what = head.split(b'?')[0]
+        for l in head.split(b'\r\n'):
+            if l.lower().startswith(b'content-length:'):
+                while len(body) < int(l[15:]):
+                    body += c.recv(65536)
+        seen.append(what)
+        if seen.count(b'GET /ask') == 1 and what == b'GET /ask':
+            held.append(c)
+            return
+        t = page if what.startswith(b'GET / ') else b'done, x' if what == b'PUT /up' else b'ready'
+        c.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n' % len(t) + t)
+        c.close()
+
+    def accept():
+        while True:
+            try:
+                c = srv.accept()[0]
+            except OSError:
+                return
+            threading.Thread(target=serve, args=(c,), daemon=True).start()
+    threading.Thread(target=accept, daemon=True).start()
+    t0 = time.monotonic()
+    q = subprocess.run([node, T + '/page.js', str(srv.getsockname()[1]), b.host, T + '/in.bin'], capture_output=True, text=True, timeout=120)
+    t = time.monotonic() - t0
+    check(q.returncode == 0 and held and 5 < t < 25, 'no answer to a question: the page asks again (%.1f s) %s' % (t, q.stderr))
+    srv.close()
     check(r.returncode == 0 and b.get('tapes/new _ file.tap') == d and b.get('tapes/there.tap') == d and b.get('tapes/empty.tap') == b'', 'the script of the page sends three files')
     b.end()
 
 
+if sys.argv[2:] == ['polls']:
+    script()
+    garbled()
+    polls()
+    sys.exit(1 if bad else 0)
 if WEB:
     web()
     script()
@@ -745,6 +846,8 @@ if WEB:
     sys.exit(1 if bad else 0)
 if not QUICK:
     menu()
+    garbled()
+    polls()
     web()
     script()
     connect()

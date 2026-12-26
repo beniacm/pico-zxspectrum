@@ -12,6 +12,7 @@ function call(method, path, body, done) {
   });
   r.on('error', () => done(0, ''));
   r.end(body);
+  return r;
 }
 call('GET', '/', null, (code, page) => {
   const el = {}, lines = [];
@@ -21,9 +22,11 @@ call('GET', '/', null, (code, page) => {
   global.XMLHttpRequest = class {
     constructor() { this.upload = {}; }
     open(m, u) { this.m = m; this.u = u; }
+    abort() { this.gone = true; if (this.r) this.r.destroy(); this.onabort(); }
     async send(b) {
       const body = b ? Buffer.from(await b.arrayBuffer()) : null;
-      call(this.m, this.u, body, (c, t) => {
+      this.r = call(this.m, this.u, body, (c, t) => {
+        if (this.gone) return;
         this.status = c;
         this.responseText = t;
         if (this.upload.onprogress) this.upload.onprogress({ loaded: b.size });

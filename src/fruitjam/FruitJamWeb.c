@@ -23,8 +23,10 @@ static const char fj_page[] =
   "for(let i=0;i<256;i++){let c=i;for(let k=8;k--;)c=c&1?c>>>1^0xedb88320:c>>>1;T[i]=c}"
   "async function C(f){let c=-1;for(let p=0;p<f.size;p+=1<<20)for(let x of new Uint8Array(await f.slice(p,p+(1<<20)).arrayBuffer()))c=c>>>8^T[(c^x)&255];"
   "return((c^-1)>>>0).toString(16)}"
-  "let R=(m,u,b,g)=>new Promise(r=>{let x=new XMLHttpRequest;x.open(m,u);if(g)x.upload.onprogress=e=>g(e.loaded);"
-  "x.onload=()=>r([x.status,x.responseText]);x.onerror=()=>r([0,'no connection']);x.send(b)});"
+  // (no answer for 5 s, or a file that does not go on for 30 s: once more. A browser alone would wait for minutes)
+  "let R=(m,u,b,g)=>new Promise(r=>{let x=new XMLHttpRequest,k,w=()=>{clearTimeout(k);k=setTimeout(()=>x.abort(),b?3e4:5e3)},"
+  "z=v=>{clearTimeout(k);r(v)};x.open(m,u);if(g)x.upload.onprogress=e=>{w();g(e.loaded)};x.onload=()=>z([x.status,x.responseText]);"
+  "x.onerror=()=>z([0,'no connection']);x.onabort=()=>z([0,'no answer']);w();x.send(b)});"
   "async function U(f,d,l){let S=t=>l.textContent=f.name+': '+t,r,e=encodeURIComponent;S('reading');"
   "let q='?dir='+e(d)+'&name='+e(f.name.replace(/[^ -~]|[\\\\/:*?\"<>|]/g,'_'))+'&size='+f.size+'&crc='+await C(f);"
   "for(let t=0,b=0;t<4&&b<60;){r=await R('GET','/ask'+q);"

@@ -859,6 +859,11 @@ asks before it replaces it. The page comes from the board; the browser loads not
   time `jamctl.py` waits for an answer; it then ends with a timeout, and the command may still be
   carried out.
 
+- The page does not wait for ever: when a question has no answer for 5 s, or a file does not go on for
+  30 s, it tries again (four times in all).
+- A file that is refused is answered at once; what the browser still sends of it is read for up to 3 s,
+  else the browser would see a broken connection in place of the reason.
+
 For scripts: `GET /ask?dir=/zxspectrum/tapes&name=game.tap&size=N&crc=XXXXXXXX` says if the file may come
 (200, or 409 when it is there; then add `&replace=1`), and `PUT /up?` with the same values takes it as the
 body, with a `Content-Length`. The CRC-32 is in hex. The answers are short texts.

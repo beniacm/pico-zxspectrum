@@ -2166,12 +2166,13 @@ static void fj_upload_poll() {
 
 static FjWeb fj_web;
 static bool fj_web_file;      // the head was read: the file comes
+static bool fj_web_rest;      // more of the request may come than was read
 
 static void fj_web_say(uint32_t code, const char* text) {
   char t[256];
   const uint32_t n = fj_web_answer(t, sizeof(t), code, text);
   fj_out(t, n < sizeof(t) ? n : sizeof(t) - 1);
-  fj_remote_end();
+  if (fj_web_rest) fj_remote_end_rest(); else fj_remote_end();
   fj_mode = FJ_LINE;
 }
 
@@ -2223,6 +2224,7 @@ static void __attribute__((noinline)) fj_web_head(char* head, uint32_t headLen, 
   char host[16];
   const uint32_t port = fj_remote_web_host(host);
   char* path = fj_remote_web_buf();
+  fj_web_rest = *head == 'P';   // (PUT, or a POST that is not taken: the file is on its way)
   fj_web_request(head, host, port, path, &fj_web);
   if (fj_web.what == FJ_WEB_NO) { fj_web_say(fj_web.code, fj_web.why); return; }
   if (fj_web.what == FJ_WEB_PAGE) {
@@ -2242,6 +2244,7 @@ static void __attribute__((noinline)) fj_web_head(char* head, uint32_t headLen, 
   char t[FJ_WEB_PATH + 8];
   fj_web_part(t);
   if (f_open(f, t, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) { fj_web_say(507, "cannot write there"); return; }
+  fj_web_rest = false;
   if (rest > fj_web.size) rest = fj_web.size;
   memmove(fj_buf, fj_buf + headLen, rest);
   fj_buf_n = rest;
@@ -2287,7 +2290,7 @@ static void fj_web_poll() {
     const uint32_t h = (uint32_t)(e + 4 - head);
     fj_web_head(head, h, fj_buf_n - h);
   }
-  else if (fj_buf_n == sizeof(fj_buf) - 1) fj_web_say(431, "the request is too long");
+  else if (fj_buf_n == sizeof(fj_buf) - 1) { fj_web_rest = true; fj_web_say(431, "the request is too long"); }
 }
 #else
 static void fj_upload_poll() {
@@ -2449,7 +2452,7 @@ bool fj_control_poll() {
     fj_mode = FJ_WEB;
     fj_mode_link = FJ_REMOTE;
     fj_mode_session = fj_remote_session();
-    fj_web_file = false;
+    fj_web_file = fj_web_rest = false;
     fj_buf_n = 0;
     fj_deadline = make_timeout_time_ms(5000);
     return true;

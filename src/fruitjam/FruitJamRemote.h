@@ -89,6 +89,9 @@ char* fj_remote_web_buf(void);
 void fj_remote_close(void);
 // Close it once all that was said has left; and wait for that (a restart follows)
 void fj_remote_end(void);
+// The same for a request whose file was refused: what still comes of it is read for 3 s at most, else
+// the browser would see a broken connection in place of the answer
+void fj_remote_end_rest(void);
 void fj_remote_flush(void);
 
 // ---- For FruitJamNet.c, which owns the ESP

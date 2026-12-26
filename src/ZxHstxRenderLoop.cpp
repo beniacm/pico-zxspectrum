@@ -745,7 +745,16 @@ void __not_in_flash_func(ZxHstxRenderLoop)(
     // To the pixels that are sent (the queue counts lines of 320 and 640)
     if (out565) n = n == HSTX_PIXELS / 2 ? ZX_HSTX_AREA_PIXELS / 2 : n == HSTX_PIXELS ? ZX_HSTX_AREA_PIXELS : n;
     else if (n == 1) q[0] = ZX_HSTX_RGB[px[0] & 511];
-    else if (n) zx_hstx_out(q, n);
+    else if (n) {
+      zx_hstx_out(q, n);
+#if ZX_SPECTRUM_NEXT
+      // The menu is black at the sides (not the first pixel of each line: a W at the edge has one that is set)
+      if (showMenu && n == ZX_HSTX_AREA_PIXELS) for (uint32_t i = 0; i < ZX_HSTX_MARGIN / 2; ++i) {
+        ((uint32_t*)q)[i] = 0;
+        ((uint32_t*)q)[(ZX_HSTX_AREA_PIXELS + ZX_HSTX_MARGIN) / 2 + i] = 0;
+      }
+#endif
+    }
     zx_hstx_q[pos] = ln;
     zx_hstx_q[pos + 1] = n;
     __dmb();

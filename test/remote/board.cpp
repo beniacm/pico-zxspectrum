@@ -120,7 +120,7 @@ static int nina_num = 304;
 static const char* nina = "3.4.0";
 static bool lose;
 static int lose_at;
-static unsigned err_every, questions;
+static unsigned err_every, questions, garble_at, given;   // FAKE_GARBLE=n: the reply to the n-th accept that gives a connection cannot be read
 static uint32_t lost_segments;
 static uint32_t cmds_of[256];
 static volatile sig_atomic_t sig_wifi, sig_reset, sig_end;
@@ -257,6 +257,7 @@ static void esp_command() {
       }
       else if (sk[s].mode) v = (uint16_t)waiting_bytes(s);
       answer(cmd, &v, 2);
+      if (sk[s].lfd >= 0 && v < SOCKS && ++given == garble_at) wire.reply[wire.replyN - 1] = 0;
       break;
     }
     case FJ_NINA_GET_CLIENT_STATE_TCP: {
@@ -398,6 +399,9 @@ static void test_status() {
   fj_printf("restarts %lu\n", (unsigned long)restarts);
 }
 
+// FAKE_POLL: us between two polls while no transfer runs, as in the main loops that give the time to their machine (4000 there)
+static uint32_t poll_us = 200;
+
 int main(int, char** v) {
   root = v[1];
   const char* e;
@@ -405,6 +409,8 @@ int main(int, char** v) {
   lose = getenv("FAKE_LOSE") != 0;
   nopace = getenv("FAKE_NOPACE") != 0;
   if ((e = getenv("FAKE_LOSE_AT"))) lose_at = atoi(e);
+  if ((e = getenv("FAKE_POLL"))) poll_us = (uint32_t)atol(e);
+  if ((e = getenv("FAKE_GARBLE"))) garble_at = (unsigned)atoi(e);
   if ((e = getenv("FAKE_ERR"))) err_every = (unsigned)atoi(e);
   if ((e = getenv("FAKE_SLOW"))) card_slow = (uint32_t)atol(e);
   if ((e = getenv("FAKE_FULL"))) card_full = (uint32_t)atol(e);
@@ -442,7 +448,7 @@ int main(int, char** v) {
       snprintf(p, sizeof(p), "%s/menu.txt", root);
       if (FILE* m = fopen(p, "a")) { fprintf(m, "%s\n", line); fclose(m); }
     }
-    if (!held) usleep(200);   // the emulator
+    if (!held) usleep(poll_us);   // the emulator
     ++n;
   }
   uint32_t mis, longest;

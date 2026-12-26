@@ -806,12 +806,15 @@ How it behaves:
   the card, for itself.
 - One connection at a time. A new one takes the place of an idle or dead one; while a transfer
   runs it is told `ERR busy`.
-- When the connection ends in the middle of a transfer the board stops it: at once, or after at
-  most about 10 s when the PC just went silent. A download or search that was started over WiFi
+- When the connection ends in the middle of a transfer the board stops it: at once when
+  the program on the PC ends; when the PC just goes silent, after 5 s in an upload and 10 to 15 s in a download (once more
+  than 40 s, while the PC still took data into its buffer). A download or search that was started over WiFi
   ends with its connection, and with the stop byte 0x18.
 - NINA 3.1.0 can lose a piece of what it receives (see [The downloader](#the-downloader-wifi)).
   The board reads with pauses there; if a piece is still lost, the upload ends with an error and
   an empty file, never with a wrong one. Send it again.
+- When the board leaves the network (`wifi leave` over USB) while a session is open, the PC notices it only by its
+  timeout.
 - A command line has at most 639 characters (1023 over USB).
 - The ESP answers about one command in 100,000 with an error byte. It has not carried that command
   out, and the board sends it again.

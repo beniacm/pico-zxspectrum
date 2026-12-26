@@ -2,7 +2,7 @@
 // Copyright (c) 2026 pico-zxspectrum contributors
 /* FruitJamPadWin.h: two screens of the menu of the Next image (next9), in one window:
      - "Pad test": what the pad sends, live: the report in hex, the directions, the buttons by
-       name, and what the game gets with the joystick type and "Pad B";
+       name, and what the game gets with the joystick type and "Button B";
      - "Keys": the table of the joystick type Keys, one Spectrum key for each control of the pad,
        set from the pad alone (or from the keyboard).
    While it is open the pad does not move the menu: main.cpp gives the pad's controls to poll().

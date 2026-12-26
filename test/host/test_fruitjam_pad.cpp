@@ -8,7 +8,7 @@
 #include "tusb.h"
 #include "hid_host_joy.h"
 #include "ZxSpectrumHidJoystick.h"
-// The setting "Pad B" of the Next image (FJ_PAD_B_SETTING is on with ZX_SPECTRUM_NEXT); the
+// The setting "Button B" of the Next image (FJ_PAD_B_SETTING is on with ZX_SPECTRUM_NEXT); the
 // decoding of the bits is the same with it off
 #define FJ_PAD_B_SETTING 1
 #include "fruitjam/FruitJamPad.h"
@@ -149,7 +149,7 @@ void test_sinclair(void) {
   TEST_ASSERT_EQUAL_HEX8(0xe6, fj_joy_sinclair(FJ_JOY_LEFT | FJ_JOY_RIGHT | FJ_JOY_FIRE, false));
 }
 
-// The setting "Pad B: Up": B is up and not fire, A stays fire, B wins over the stick's down
+// The setting "Button B: Up": B is up and not fire, A stays fire, B wins over the stick's down
 static uint8_t b_up(const uint8_t r[8]) {
   const fj_pad_state_t s = decode(r);
   return fj_pad_b_up(s.joy, s.ab);
@@ -200,7 +200,7 @@ void test_pad_b_up(void) {
   TEST_ASSERT_EQUAL_HEX8((uint8_t)~0x02, fj_joy_sinclair(b_up(r), false));
 }
 
-// The setting "Pad B: Up, stick up off": B is the only up; the menu (the bits as decoded) unchanged
+// The setting "Button B: Up, stick up off": B is the only up; the menu (the bits as decoded) unchanged
 static uint8_t b_only(const uint8_t r[8]) {
   const fj_pad_state_t s = decode(r);
   return fj_pad_b_only(s.joy, s.ab);
@@ -431,16 +431,35 @@ void test_retro_made_up(void) {
   TEST_ASSERT_EQUAL_HEX8(0, retro(0x7f, 0x7f, 0x0f, 0xf0).joy);
 }
 
-// "Pad B" is not for this stick: "Up" and "Up, stick up off" change nothing
-void test_retro_pad_b(void) {
+// "Button B": the joystick's button 2 is up and not fire, 1, 3 and 4 stay fire. Every place of the stick
+// with every set of the four buttons, against the rule written out again
+void test_retro_button_b(void) {
   const uint8_t axis[3] = { 0x00, 0x7f, 0xff };
   for (uint32_t x = 0; x < 3; ++x) for (uint32_t y = 0; y < 3; ++y) for (uint32_t b = 0; b < 16; ++b) {
     const fj_pad_state_t s = retro(axis[x], axis[y], (uint8_t)((b << 4) | 0x0f), 0);
-    TEST_ASSERT_EQUAL_HEX8(s.joy, fj_pad_b_up(s.joy, s.ab));
-    TEST_ASSERT_EQUAL_HEX8(s.joy, fj_pad_b_only(s.joy, s.ab));
+    const uint8_t side = x == 0 ? FJ_JOY_LEFT : x == 2 ? FJ_JOY_RIGHT : 0;
+    const uint8_t stick = y == 0 ? FJ_JOY_UP : y == 2 ? FJ_JOY_DOWN : 0;
+    // Fire: as before
+    TEST_ASSERT_EQUAL_HEX8(side | stick | (b ? FJ_JOY_FIRE : 0), s.joy);
+    const bool jump = b & 2;
+    const uint8_t fire = b & 0x0d ? FJ_JOY_FIRE : 0;
+    TEST_ASSERT_EQUAL_HEX8(side | fire | (jump ? FJ_JOY_UP : stick), fj_pad_b_up(s.joy, s.ab));
+    TEST_ASSERT_EQUAL_HEX8(side | fire | (jump ? FJ_JOY_UP : stick & FJ_JOY_DOWN), fj_pad_b_only(s.joy, s.ab));
   }
-  const fj_pad_state_t up = retro(0x7f, 0x00, 0x0f, 0);
-  TEST_ASSERT_EQUAL_HEX8(FJ_JOY_UP, fj_pad_b_only(up.joy, up.ab));
+  // B alone on the Sinclair ports: up (keys 4 and 9), not fire
+  const fj_pad_state_t s = retro(0x7f, 0x7f, 0x2f, 0);
+  TEST_ASSERT_EQUAL_HEX8(0xf7, fj_joy_sinclair(fj_pad_b_up(s.joy, s.ab), true));
+  TEST_ASSERT_EQUAL_HEX8(0xfd, fj_joy_sinclair(fj_pad_b_up(s.joy, s.ab), false));
+  // The same moves of the DragonRise pad (its A and B) and of the joystick (1 and 2) give the game the same
+  for (uint32_t x = 0; x < 3; ++x) for (uint32_t y = 0; y < 3; ++y) for (uint32_t b = 0; b < 4; ++b) {
+    const uint8_t d[8] = { axis[x], axis[y], 0x7f, 0x7f, 0x7f, (uint8_t)((b << 5) | 0x0f), 0, 0 };
+    fj_pad_state_t p;
+    TEST_ASSERT_TRUE(fj_dragonrise_decode(d, 8, &p));
+    const fj_pad_state_t q = retro(axis[x], axis[y], (uint8_t)((b << 4) | 0x0f), 0);
+    TEST_ASSERT_EQUAL_HEX8(p.joy, q.joy);
+    TEST_ASSERT_EQUAL_HEX8(fj_pad_b_up(p.joy, p.ab), fj_pad_b_up(q.joy, q.ab));
+    TEST_ASSERT_EQUAL_HEX8(fj_pad_b_only(p.joy, p.ab), fj_pad_b_only(q.joy, q.ab));
+  }
 }
 
 // ---- Any other HID stick: pico-hid-host reads its descriptor and its reports
@@ -484,6 +503,25 @@ void test_generic_fire(void) {
   TEST_ASSERT_EQUAL_HEX8(FJ_JOY_BT0, fj_generic_joy(FJ_JOY_BT0, false));
 }
 
+// "Button B" on such a stick: button 2 is up; 1 stays fire, 3 and 4 are as they were; not on an Xbox type pad
+void test_generic_button_b(void) {
+  tusb_hid_simple_joystick_t* j = stick(0x30, 0x31, 0x32, 0x32, 0x35);
+  const uint8_t axis[3] = { 0x00, 0x7f, 0xff };
+  for (uint32_t x = 0; x < 3; ++x) for (uint32_t y = 0; y < 3; ++y) for (uint32_t b = 0; b < 16; ++b) {
+    const uint8_t g = generic(j, axis[x], axis[y], (uint8_t)((b << 4) | 0x0f));
+    ZxSpectrumHidJoystick hid;
+    const uint8_t ab = fj_generic_ab(hid.getjoystate(j), true);
+    const uint8_t rest = (uint8_t)(g & (FJ_JOY_LEFT | FJ_JOY_RIGHT | FJ_JOY_FIRE2 | FJ_JOY_FIRE3 | FJ_JOY_BT0));
+    const uint8_t fire = b & 1 ? FJ_JOY_FIRE : 0, ud = g & (FJ_JOY_UP | FJ_JOY_DOWN);
+    TEST_ASSERT_EQUAL_HEX8(rest | fire | (b & 2 ? FJ_JOY_UP : ud), fj_pad_b_up(g, ab));
+    TEST_ASSERT_EQUAL_HEX8(rest | fire | (b & 2 ? FJ_JOY_UP : ud & FJ_JOY_DOWN), fj_pad_b_only(g, ab));
+  }
+  for (uint32_t v = 0; v < 256; ++v) {
+    TEST_ASSERT_EQUAL_HEX8(v, fj_pad_b_up((uint8_t)v, fj_generic_ab((uint8_t)v, false)));
+    TEST_ASSERT_EQUAL_HEX8(v, fj_pad_b_only((uint8_t)v, fj_generic_ab((uint8_t)v, false)));
+  }
+}
+
 // X named four times, then Y: the first X counts (with the last one, left and right gave nothing and
 // up gave up and left)
 void test_generic_first_x_and_y(void) {
@@ -517,8 +555,9 @@ int main(void) {
   RUN_TEST(test_retro_ids);
   RUN_TEST(test_retro_seen);
   RUN_TEST(test_retro_made_up);
-  RUN_TEST(test_retro_pad_b);
+  RUN_TEST(test_retro_button_b);
   RUN_TEST(test_generic_fire);
+  RUN_TEST(test_generic_button_b);
   RUN_TEST(test_generic_first_x_and_y);
   return UNITY_END();
 }

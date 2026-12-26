@@ -35,9 +35,9 @@ extern "C" {
 // Buttons A and B as they are in byte 5 of the report
 #define FJ_PAD_A      0x20
 #define FJ_PAD_B      0x40
-// Only in ab, and only of the Retro Games joystick
-#define FJ_PAD_NO_B   0x01   // "Pad B" is not for this one
-#define FJ_PAD_X      0x10
+// Only in ab
+#define FJ_PAD_NO_B   0x01   // "Button B" is not for this one (an Xbox type pad)
+#define FJ_PAD_X      0x10   // (this and Y: the Retro Games joystick, where they are fire)
 #define FJ_PAD_Y      0x80
 
 #define FJ_DRAGONRISE_VID 0x0079
@@ -53,8 +53,12 @@ extern "C" {
 // byte 6 bits 4 to 7 (not used).
 #define FJ_RETRO_VID 0x1c59
 #define FJ_RETRO_PID 0x0024
+// Its button for the setting "Button B" (next22), a bit of byte 5: button 2, which is B in the pad test and
+// in the table of the type Keys too. Whether the letter B is printed on that one is not known
+#define FJ_RETRO_B 0x20
 
-// The setting "Pad B" (Next image only): B can be up instead of fire, for games that jump with up
+// The setting "Button B" ("Pad B" before next22; Next image only): B can be up instead of fire, for
+// games that jump with up
 #if !defined(FJ_PAD_B_SETTING) && ZX_SPECTRUM_NEXT
 #define FJ_PAD_B_SETTING 1
 #endif
@@ -63,8 +67,8 @@ typedef struct {
   uint8_t joy;    // FJ_JOY_...
   uint8_t extra;  // FJ_PAD_...
 #if FJ_PAD_B_SETTING
-  uint8_t ab;     // A and B of the report (FJ_PAD_A, FJ_PAD_B), for the setting "Pad B"
-                  // (the Retro Games joystick: FJ_PAD_NO_B, and its buttons as FJ_PAD_A, B, X, Y)
+  uint8_t ab;     // A and B of the report (FJ_PAD_A, FJ_PAD_B), for the setting "Button B"
+                  // (the Retro Games joystick: its buttons as FJ_PAD_A, B, X, Y)
 #endif
 } fj_pad_state_t;
 
@@ -125,9 +129,9 @@ static inline bool fj_retro_decode(const uint8_t* r, uint32_t len, fj_pad_state_
   if (r[6] & 0x04) s->extra |= FJ_PAD_SELECT;
   if (r[6] & 0x08) s->extra |= FJ_PAD_START;
 #if FJ_PAD_B_SETTING
-  s->ab = FJ_PAD_NO_B;
+  s->ab = 0;
   if (r[5] & 0x10) s->ab |= FJ_PAD_A;
-  if (r[5] & 0x20) s->ab |= FJ_PAD_B;
+  if (r[5] & FJ_RETRO_B) s->ab |= FJ_PAD_B;
   if (r[5] & 0x40) s->ab |= FJ_PAD_X;
   if (r[5] & 0x80) s->ab |= FJ_PAD_Y;
 #endif
@@ -143,17 +147,24 @@ static inline uint8_t fj_generic_joy(uint8_t joy, bool hid) {
 }
 
 #if FJ_PAD_B_SETTING
-// The setting "Pad B: Up": the bits for a game from the bits as decoded (A or B is fire) and the
-// A and B of the report. B is up and not fire (A is still fire). B with the stick down is up: B is
+// A and B of such a pad for the setting "Button B", from the bits of the generic HID code: button 2 is B
+// (an Xbox type pad stays as it was)
+static inline uint8_t fj_generic_ab(uint8_t joy, bool hid) {
+  if (!hid) return FJ_PAD_NO_B;
+  return (uint8_t)((joy & FJ_JOY_BT0 ? FJ_PAD_A : 0) | (joy & FJ_JOY_FIRE ? FJ_PAD_B : 0));
+}
+
+// The setting "Button B: Up": the bits for a game from the bits as decoded (A or B is fire) and the
+// buttons of the report. B is up and not fire (A is still fire, and X and Y where they are fire). B with the stick down is up: B is
 // the jump, so it wins over the "not both ways at once" rule. B with left or right is a jump to that
 // side. The menu does not use this: there B is fire as before.
 static inline uint8_t fj_pad_b_up(uint8_t joy, uint8_t ab) {
   if (!(ab & FJ_PAD_B) || (ab & FJ_PAD_NO_B)) return joy;
-  if (!(ab & FJ_PAD_A)) joy &= (uint8_t)~FJ_JOY_FIRE;
+  if (!(ab & (FJ_PAD_A | FJ_PAD_X | FJ_PAD_Y))) joy &= (uint8_t)~FJ_JOY_FIRE;
   return (uint8_t)((joy | FJ_JOY_UP) & ~FJ_JOY_DOWN);
 }
 
-// The setting "Pad B: Up, stick up off": as fj_pad_b_up, and the up of the pad's own stick, D-pad
+// The setting "Button B: Up, stick up off": as fj_pad_b_up, and the up of the pad's own stick, D-pad
 // and hat is left out, so B is the only up (a thumb on the D-pad often gives up-left or up-right
 // for a second or more, which a game that jumps with up takes as a jump). Down, left and right
 // are kept. Not in the menu either: there the stick's up moves the cursor as before.

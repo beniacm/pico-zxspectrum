@@ -390,7 +390,7 @@ uint8_t FruitJamJoystick::joy(uint32_t pad) {
 }
 
 #if ZX_SPECTRUM_NEXT
-static uint8_t fj_pad_b_mode;   // The setting "Pad B", FJ_PAD_B_...
+static uint8_t fj_pad_b_mode;   // The setting "Button B", FJ_PAD_B_...
 void fj_input_pad_b(uint8_t mode) { fj_pad_b_mode = mode <= FJ_PAD_B_ONLY ? mode : FJ_PAD_B_FIRE; }
 uint8_t fj_input_pad_b() { return fj_pad_b_mode; }
 // The hooks of ZxSpectrumMenu (the menu item and the settings file)
@@ -423,11 +423,15 @@ void zx_pad_keys_set(bool on, const uint8_t* table) {
 static FruitJamJoystick* fj_joystick_self;   // the one of main.cpp
 FruitJamJoystick::FruitJamJoystick() { fj_joystick_self = this; }
 
-// The bits of one pad's state for the game, with the setting; none with the type Keys
+// The bits for the game, with the setting
+static uint8_t fj_pad_b(uint8_t joy, uint8_t ab) {
+  if (fj_pad_b_mode == FJ_PAD_B_FIRE) return joy;
+  return fj_pad_b_mode == FJ_PAD_B_ONLY ? fj_pad_b_only(joy, ab) : fj_pad_b_up(joy, ab);
+}
+
+// One pad's state for the game; nothing with the type Keys
 static inline uint8_t fj_pad_game(const fj_pad_state_t& s) {
-  if (fj_pad_keys_flag) return 0;
-  if (fj_pad_b_mode == FJ_PAD_B_FIRE) return s.joy;
-  return fj_pad_b_mode == FJ_PAD_B_ONLY ? fj_pad_b_only(s.joy, s.ab) : fj_pad_b_up(s.joy, s.ab);
+  return fj_pad_keys_flag ? 0 : fj_pad_b(s.joy, s.ab);
 }
 
 uint8_t FruitJamJoystick::joyGame(uint32_t pad) {
@@ -438,13 +442,16 @@ uint8_t FruitJamJoystick::joyGame(uint32_t pad) {
     j |= fj_pad_game(fj_sim_report[pad]);
     j |= fj_sim_joy[pad];
   }
-  // Other pads through the generic code: as joy (their buttons have no fixed B)
+  // Other pads through the generic code: as joy, button 2 is B (with the type Keys the setting is not used)
   tusb_hid_simple_joystick_t* js[4];
   const uint32_t n = tuh_hid_get_simple_joysticks(js, 4);
   uint32_t k = 0;
   for (uint32_t i = 0; i < n; ++i) {
     if (fj_dev_is_own(js[i]->key.elements.dev_addr) || !js[i]->has_values) continue;
-    if (k++ == pad) j |= fj_generic(_hid, js[i]);
+    if (k++ != pad) continue;
+    const bool hid = js[i]->buttons.length != 0;
+    const uint8_t b = _hid.getjoystate(js[i]), g = fj_generic_joy(b, hid);
+    j |= fj_pad_keys_flag ? g : fj_pad_b(g, fj_generic_ab(b, hid));
   }
   return j;
 }

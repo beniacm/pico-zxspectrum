@@ -122,7 +122,7 @@ private:
   PicoOptionText _joystickSinclairLROp;
   PicoOptionText _joystickSinclairRLOp;
 #if ZX_SPECTRUM_NEXT
-  // The pad's B button for games: fire or up (the setting "Pad B", saved at once)
+  // The pad's B button for games: fire or up (the setting "Button B", saved at once)
   PicoOption _padBOp;
   // The joystick type Keys and the screen of its keys; the pad test (FruitJamPadWin.h)
   PicoOption _padKeysOp;

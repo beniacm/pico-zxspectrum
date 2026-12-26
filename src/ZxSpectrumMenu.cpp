@@ -147,7 +147,7 @@ void ZxSpectrumMenu::setWizLayout(int32_t margin, int32_t cols1, int32_t cols2, 
 }
 
 #if ZX_SPECTRUM_NEXT
-// The setting "Pad B" of the board's pad (the Fruit Jam: FruitJamInput.cpp); none here
+// The setting "Button B" of the board's pad (the Fruit Jam: FruitJamInput.cpp); none here
 // 0 fire, 1 up, 2 up and the pad's own up left out ("Up, stick up off")
 uint8_t __attribute__((weak)) zx_pad_b_get() { return 0; }
 void __attribute__((weak)) zx_pad_b_set(uint8_t) {}
@@ -778,9 +778,9 @@ ZxSpectrumMenu::ZxSpectrumMenu(
 #endif
   _joystick.enableQuickKeys();
 #if ZX_SPECTRUM_NEXT
-  // "Pad B": the pad's B button is fire (as before) or up, for games that jump with up, or up with
-  // the pad's own up left out. Only for the game: in the menu the pad is as it was. Choosing it
-  // goes to the next of the three; saved in the settings file at once.
+  // "Button B": the B button of the pad or the joystick is fire (as before) or up, for games that
+  // jump with up, or up with the stick's own up left out. Only for the game: in the menu nothing
+  // changes. Choosing it goes to the next of the three; saved in the settings file at once.
   _padBOp.onPaint([=](PicoPen *pen){
     pen->clear();
     static const char* const names[3] = { "Fire", "Up", "Up, stick up off" };
@@ -790,10 +790,10 @@ ZxSpectrumMenu::ZxSpectrumMenu(
       // Not used with the type Keys (each button has its own key there)
       char b[40];
       snprintf(b, sizeof(b), "%s (not with Keys)", names[m < 3 ? m : 0]);
-      pen->printAtF(0, 0, false, "%-*s[ %-*s]", _wizCol1Width, "Pad B", _wizCol2Width, b);
+      pen->printAtF(0, 0, false, "%-*s[ %-*s]", _wizCol1Width, "Button B", _wizCol2Width, b);
     }
     else {
-      pen->printAtF(0, 0, false, "%-*s[ %-*s]", _wizCol1Width, "Pad B", _wizCol2Width, names[m < 3 ? m : 0]);
+      pen->printAtF(0, 0, false, "%-*s[ %-*s]", _wizCol1Width, "Button B", _wizCol2Width, names[m < 3 ? m : 0]);
     }
   });
   _padBOp.toggle([=]() {
@@ -1154,7 +1154,7 @@ void __attribute__((weak)) zx_next_nex_path(const char*) {}
 #endif
 
 #if ZX_SPECTRUM_NEXT
-// The type Keys on or off: saved at once when it changes (as "Pad B"; the other joystick types
+// The type Keys on or off: saved at once when it changes (as "Button B"; the other joystick types
 // are saved with Settings, Save)
 void ZxSpectrumMenu::padKeysType(bool on) {
   uint8_t t[11];

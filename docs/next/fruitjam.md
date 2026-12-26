@@ -48,7 +48,7 @@ The image reads and writes only inside the folder `/zxspectrum`:
 | `/zxspectrum/nxc/<folder>/<name>.nxb` | the picture packs of nxc patches with Painted scenery, in folders named as on a Next's card (see [Painted scenery](#painted-scenery-the-nxb-picture-packs)) |
 | `/zxspectrum/snapshots/` | `.z80` snapshots |
 | `/zxspectrum/tapes/` | `.tap` and `.tzx` tapes |
-| `/zxspectrum/.config` | the menu's settings (Settings, Save; "Pad B" and the joystick type Keys are saved at once). 28 bytes in the Next image since next-jam-9 (16 in next-jam-7 and next-jam-8), 12 in the other images |
+| `/zxspectrum/.config` | the menu's settings (Settings, Save; "Button B" and the joystick type Keys are saved at once). 28 bytes in the Next image since next-jam-9 (16 in next-jam-7 and next-jam-8), 12 in the other images |
 | `/zxspectrum/fruitjam.cfg` | settings that the board writes: `sound=` (sound out), `video=`, `hdmi=on` or `hdmi=off` (HDMI sound) |
 | `/zxspectrum/wifi.cfg` | the WiFi network and its password, and the download service (see [The downloader](#the-downloader-wifi)). **The password is in clear text.** |
 | `/zxspectrum/tapes/downloads/`, `snapshots/downloads/`, `nex/downloads/`, `downloads/` | files fetched by the downloader |
@@ -171,16 +171,16 @@ this image, so it is not shown.
   It takes 2,468 bytes of RAM, on or off: 1,924 for the bitmap, the text, the counters and the menu
   item, and 544 of code in the parts of the firmware that run from RAM.
 
-## The pad, and the setting "Pad B"
+## The pad, and the setting "Button B"
 
 Two USB pads have their own decoder in the image: the DragonRise pad, described first, and since
 next-jam-16 [the Retro Games joystick](#the-retro-games-joystick-and-other-usb-sticks). Every
 other HID joystick or gamepad goes through generic code, described there too.
 
 A DragonRise USB pad (USB id 0079:0006) works like this (the Next image; the plain image has
-the same, without the "Pad B" setting and without L and R in the menu):
+the same, without the "Button B" setting and without L and R in the menu):
 
-| Pad control | In a game, Pad B: Fire (the default) | In a game, Pad B: Up | In a game, Pad B: Up, stick up off | In the menu |
+| Pad control | In a game, Button B: Fire (the default) | In a game, Button B: Up | In a game, Button B: Up, stick up off | In the menu |
 |---|---|---|---|---|
 | Stick, D-pad or hat | the directions | the directions | down, left and right; up is left out | moves the cursor (up too) |
 | A | fire | fire | fire | chooses |
@@ -194,7 +194,7 @@ the same, without the "Pad B" setting and without L and R in the menu):
 | R | not used | not used | not used | Page Down (next-jam-8) |
 | Start | opens the menu | opens the menu | opens the menu | closes the menu |
 
-**"Pad B"** (next-jam-7, Next image only; the third value since next-jam-8) is for games that
+**"Button B"** (next-jam-7, called "Pad B" up to next-jam-21; Next image only; the third value since next-jam-8) is for games that
 jump with up on the joystick, such as Dizzy. It is in the menu under Joystick, item 4. Choosing
 it goes Fire -> Up -> "Up, stick up off" -> Fire, and saves it at once in
 `/zxspectrum/.config`. On the control port, `padb [fire|up|only]` shows it or sets it for this
@@ -211,10 +211,13 @@ run only (not saved; `only` is "Up, stick up off").
   for Kempston and both Sinclair modes.
 - It is for the game only. In the menu the pad works as before (the stick's up still moves the
   cursor).
-- It is for the DragonRise pad only. It is not applied to the Retro Games joystick (its up always
-  works). Other pads go through the generic HID code, where the order of the buttons depends on
-  the pad, so there is no fixed "B"; they are not changed.
-- Which button is B: bit 6 of byte 5 of the pad's report. That is the bottom one of the four
+- Since next22 it is for the joysticks too (up to next-jam-21 only for the DragonRise pad). On the
+  Retro Games joystick B is button 2 (byte 5, bit 5); 1, 3 and 4 stay fire. On any other HID stick it
+  is button 2 as well, and button 1 stays fire. Xbox type pads are not changed. With "Up, stick up
+  off" the up of these sticks is off in a game too: for a joystick "Up" is mostly the better choice.
+- Whether the letter B is printed on button 2 of the Retro Games joystick is not known. The pad test
+  shows the name of a button while it is pressed: the one shown as B is the one that jumps.
+- Which button of the DragonRise pad is B: bit 6 of byte 5 of the pad's report. That is the bottom one of the four
   face buttons, if they are read as X, A, B, Y from the top, clockwise. On the one pad tried by
   hand that button jumped as wanted. Pads of this kind differ in their printing: if the button
   marked B on your pad does not jump, the setting acts on another button than the one marked B.
@@ -225,7 +228,7 @@ run only (not saved; `only` is "Up, stick up off").
   Fruit Jam image saves 12 bytes, so the setting is lost when the plain image saves its
   settings.
 - It takes 68 bytes of RAM (next-jam-7), and L and R in the menu 8 more (next-jam-8).
-- In next-jam-9 the settings file is 28 bytes (see below); "Pad B" stays where it was.
+- In next-jam-9 the settings file is 28 bytes (see below); "Button B" stays where it was.
 
 **L and R in the menu** (next-jam-8, Next image only): while the menu is shown, the pad's L is
 the keyboard's Page Up and R its Page Down.
@@ -254,7 +257,7 @@ the DragonRise pad presses one Spectrum key: up, down, left, right, A, B, X, Y, 
 - The Retro Games joystick (next-jam-16) works with it too: its buttons 1 to 8 are A, B, X, Y, L,
   R, Select and Start here. With the default table only button 1 of the first four has a key
   (Space); give B, X and Y one if you want them.
-- In this type the DragonRise pad (or that joystick) gives nothing to the Kempston and Sinclair ports, and "Pad B"
+- In this type the DragonRise pad (or that joystick) gives nothing to the Kempston and Sinclair ports, and "Button B"
   is not used (the menu says "not with Keys"). Another USB pad (generic HID) stays on the port
   of the joystick type chosen before.
 - Choosing Kempston or Sinclair turns Keys off (saved at once).
@@ -272,7 +275,7 @@ the menu and of Kempston:
   port (`hid pad`);
 - the directions as decoded (stick and D-pad) and the hat, so a diagonal of the D-pad shows;
 - the buttons A B X Y L R Select Start by name, inverted while pressed;
-- the joystick type with "Pad B", and what the game gets: the Kempston bits, the Sinclair keys,
+- the joystick type with "Button B", and what the game gets: the Kempston bits, the Sinclair keys,
   or with Keys the keys pressed.
 
 While it is open the pad does not move the menu. Leave it with Esc, or Start held for a second.
@@ -299,7 +302,7 @@ recording; which one is where on the stick was not noted, so look at the pad tes
 
 | Button | In the report | In a game | In the menu |
 |---|---|---|---|
-| 1, 2, 3, 4 | byte 5, bits 4 to 7 | fire (Kempston, and both Sinclair types) | choose |
+| 1, 2, 3, 4 | byte 5, bits 4 to 7 | fire (Kempston, and both Sinclair types); 2 is up with "Button B: Up" | choose |
 | 5 | byte 6, bit 0 | SPACE, as the DragonRise's L | Page Up (Next image) |
 | 6 | byte 6, bit 1 | not used, as R | Page Down (Next image) |
 | 7 | byte 6, bit 2 | ENTER, as Select | |
@@ -311,7 +314,7 @@ recording; which one is where on the stick was not noted, so look at the pad tes
 - Its descriptor (90 bytes) names X once, Y four times and 8 buttons, and no hat. Bits 4 to 7 of
   byte 6 are not used. Two buttons at once, and a button together with a direction, are not in the
   recording.
-- "Pad B" is not applied to it: "Up, stick up off" would take away the stick's up.
+- "Button B" (since next22): button 2 is up instead of fire.
 - The pad test names it, and shows the buttons as A B X Y L R Select Start in the order of the
   table.
 
@@ -327,7 +330,7 @@ recording; which one is where on the stick was not noted, so look at the pad tes
   before; now the first X and the first Y count. With X named several times the last one can be a
   copy of the other axis, and then left and right gave nothing.
 - Xbox type pads (not HID) are unchanged: there button A is bit 7 and button B is fire.
-- "Pad B" and "Keys" do not act on these. The pad test shows their id and the directions.
+- "Button B" acts on button 2 of these since next22 (not on Xbox type pads). "Keys" does not act on them. The pad test shows their id and the directions.
 
 If a stick does not work, send the output of `jamctl.py usb` (while something is held) and
 `jamctl.py usb desc` with the report.
@@ -709,7 +712,7 @@ port under `/sys/class/tty` (Linux). The commands most people need:
 | `jamctl.py usb` | the USB devices by id, with "DragonRise pad" or "Retro Games joystick"; the last report of any device in hex; what the pads with a decoder give |
 | `jamctl.py usb desc` | (Next image, next-jam-16) the HID report descriptor of each interface in hex, as it was read when the device was plugged in (the first 400 bytes) |
 | `jamctl.py stats on` | (Next image, next-jam-17) [the statistics line](#the-statistics-line) on or off; alone it shows the state and the text of the last second. Not saved |
-| `jamctl.py padb up` | (Next image, next-jam-7) the setting "Pad B" for this run: `fire`, `up` or (next-jam-8) `only` for "Up, stick up off"; alone it shows it. Not saved: the menu item saves it |
+| `jamctl.py padb up` | (Next image, next-jam-7) the setting "Button B" for this run: `fire`, `up` or (next-jam-8) `only` for "Up, stick up off"; alone it shows it. Not saved: the menu item saves it |
 | `jamctl.py padkeys` | (Next image, next-jam-9) the joystick type Keys: alone it shows the type, whether a screen has the pad, and the table. `padkeys on` or `off`, `padkeys preset 0` or `1` (QAOP + Space, Cursor), and `padkeys <control> <key>` (controls `up down left right a b x y l r select`; keys `a` to `z`, `0` to `9`, `enter`, `space`, `caps`, `sym`, or `none`) set them for this run. Not saved: the menu saves them |
 | `jamctl.py hangclear` | (Next image) clears the record of a hang of the main loop. The record stays in the RAM over restarts (not over power-off), so clear it before a check. |
 | `jamctl.py remote` | (Next image, next20) [the control port over WiFi](#the-control-port-over-wifi): its state; `remote on [port] [save]`, `remote off [save]` |
@@ -995,8 +998,9 @@ frame.
 - **By hand**: the real joystick was tried on that image and reported to work. Nothing more
   detailed was noted: not which buttons, which game, or whether the menu button was used.
 - **PC**: `test/host/test_fruitjam_pad.cpp` has six more tests (19 in all). `test_retro_seen` feeds
-  the 17 reports of the stick; `test_retro_pad_b` checks that no value of "Pad B" changes what it
-  gives; `test_generic_fire` and `test_generic_first_x_and_y` run pico-hid-host's descriptor parser
+  the 17 reports of the stick; `test_retro_pad_b` checked that no value of "Pad B" changes what it
+  gives (since next22 `test_retro_button_b` and `test_generic_button_b` check the setting: every place
+  of the stick with every set of the four buttons); `test_generic_fire` and `test_generic_first_x_and_y` run pico-hid-host's descriptor parser
   and `ZxSpectrumHidJoystick` with made-up descriptors.
 - **Before**, from the code: only button 2 was Kempston fire; button 1 set bit 7, and buttons 3 and
   4 bits 5 and 6. The directions should have worked: the last Y of its descriptor is a copy of the
@@ -1436,7 +1440,9 @@ On one network with one access point, on 21 December, with the next-jam-3 releas
   button of the board, no WiFi password typed in the menu, nobody listening, no start after a
   real power-off.
 - **`wifi get` of more than 64 MB** on the board (the PC test has 70 MB).
-- **The setting "Pad B" on other DragonRise pads.** It was tested with pad reports sent
+- **"Button B" on the Retro Games joystick** (next22): tested on the PC with its reports. Which letter is
+  printed on button 2, and the jump by hand, are to be confirmed.
+- **The setting "Button B" on other DragonRise pads.** It was tested with pad reports sent
   through the control port and by hand on one pad. Which letter is printed on the button that
   the image takes as B (bit 6 of byte 5 of the report) can differ from pad to pad.
 - **La Abadia del Crimen** with Painted scenery: nxc has a pack for it, but its original game was
@@ -1591,8 +1597,8 @@ The open points are also issues of this fork, linked by number below.
   while it runs. Do not judge the sound during dumps.
 - **The Pico 1 images** (round 4b): the hardware test and the Next demo on a real Next are still
   to be done ([issue 15](https://github.com/beniacm/pico-zxspectrum/issues/15)).
-- **"Pad B" and the plain image**: the plain Fruit Jam image saves the settings file in its
-  old size (12 bytes), so a save there sets "Pad B" back to Fire for the Next image, and the
+- **"Button B" and the plain image**: the plain Fruit Jam image saves the settings file in its
+  old size (12 bytes), so a save there sets "Button B" back to Fire for the Next image, and the
   joystick type Keys back to off with the default table. A save in next-jam-7 or next-jam-8 does
   the same for Keys.
 - **The joystick type Keys has one table for all games**; there are no tables per game.

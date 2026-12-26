@@ -1798,7 +1798,7 @@ static void fj_command(char* s) {
     fj_ok();
   }
   else if (!strcmp(cmd, "padb")) {
-    // The setting "Pad B" for this run (the menu item saves it): padb [fire|up|only]
+    // The setting "Button B" for this run (the menu item saves it): padb [fire|up|only]
     char* w = fj_next(&s);
     if (w && !strcmp(w, "up")) fj_input_pad_b(FJ_PAD_B_UP);
     else if (w && !strcmp(w, "only")) fj_input_pad_b(FJ_PAD_B_ONLY);

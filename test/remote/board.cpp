@@ -381,7 +381,13 @@ static Lines ZxHstxRenderLoopStats(bool) { return { 288 }; }
 struct FruitJamControlContext { int x; };
 static FruitJamControlContext* fj_ctx;
 static void fj_input_sim_key(uint32_t, bool) {}
-static void fj_input_zx_key(uint8_t, uint8_t, bool) {}
+// (when a key went down or up: to keys.txt)
+static void fj_input_zx_key(uint8_t, uint8_t, bool down) {
+  char p[700];
+  snprintf(p, sizeof(p), "%s/keys.txt", root);
+  if (FILE* f = fopen(p, "a")) { fprintf(f, "%s %llu\n", down ? "down" : "up", (unsigned long long)get_absolute_time()); fclose(f); }
+}
+static bool fj_zx_key(const char*, uint8_t* line, uint8_t* mask) { *line = *mask = 1; return true; }
 uint32_t fj_main_loop_ms;
 static uint32_t fj_free_ram() { return 0; }
 static void rom_reset_usb_boot_extra(int, uint32_t, bool) { printf("BOOTSEL\n"); exit(3); }

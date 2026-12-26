@@ -553,7 +553,7 @@ class Web(Board):
         return '?dir=%s&name=%s&size=%d&crc=%x%s' % (quote(d, ''), quote(name, ''), len(data), zlib.crc32(data) if crc is None else crc, more)
 
     def files(self):
-        return sorted(os.path.relpath(os.path.join(r, f), self.dir + '/zxspectrum') for r, _, n in os.walk(self.dir) for f in n if f != 'menu.txt')
+        return sorted(os.path.relpath(os.path.join(r, f), self.dir + '/zxspectrum') for r, _, n in os.walk(self.dir) for f in n if f not in ('menu.txt', 'keys.txt'))
 
 
 def polls():
@@ -570,6 +570,16 @@ def polls():
         t = (time.monotonic() - t0) / 10
         # (a round of 9 ms: the question, its reply, the answer and its reply, each may wait for one of a new connection)
         check(t < 0.02 + us * 12e-6, 'a poll every %d us: a command takes %.3f s' % (us, t))
+        # A key that is let go of late repeats in the machine
+        for _ in range(5):
+            j.cmd('zxkey a down')
+            j.cmd('zxkey a up')
+        j.s.write(b'zxkey a down\nzxkey a up\n')
+        check([j.line(), j.line()] == ['OK', 'OK'], 'two lines at once')
+        with open(b.dir + '/keys.txt') as f:
+            k = [l.split() for l in f]
+        held = [(int(x[1]) - int(w[1])) / 1000 for w, x in zip(k[::2], k[1::2])]
+        check([x[0] for x in k] == ['down', 'up'] * 6 and max(held[:5]) < 20 + us * 12e-3 and held[5] < 10 + us * 3e-3, 'keys are held for %s ms' % ' '.join('%.0f' % h for h in held))
         t0 = time.monotonic()
         check(b.request('GET', '/')[0] == 200, 'the page')
         t = time.monotonic() - t0

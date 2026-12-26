@@ -20,7 +20,7 @@ def command():
     f = part('static void fj_command(char* s) {', '\n}\n') + '\n'
     out = f[:f.index('  if (!strcmp(cmd, "help")')]
     first = True
-    for name in ('upload', 'wifi', 'dl', 'remote', 'download', 'mkdir', 'rm', 'ls', 'dump', 'bootsel', 'reboot'):
+    for name in ('upload', 'wifi', 'dl', 'remote', 'download', 'mkdir', 'rm', 'ls', 'dump', 'zxkey', 'bootsel', 'reboot'):
         i = f.index('  else if (!strcmp(cmd, "%s"))' % name)
         b = f[i:]
         j = re.search(r'\n  else |\n#endif\n  else |\n#if[^\n]*\n  else |\n#ifdef[^\n]*\n  else ', b[7:])
@@ -34,6 +34,7 @@ o = part('#if FJ_WIFI\n// Who the command came from', '// Byte o (0 to 0x3fff)')
 o += part('static uint32_t fj_buf_n;', 'static uint32_t fj_hex_bytes(')
 o += part('static void fj_cmd_ls(', 'static void fj_cmd_peek(')
 o += part('#if FJ_WIFI\n// ---- WiFi and downloads', 'static void fj_command(')
+o += part('static void fj_cmd_zxkey(', 'static void fj_cmd_joy(')
 o += command()
 o += s[s.index('// ---- The transfers, a piece at a time'):]
 open(sys.argv[2], 'w').write(o)

@@ -21,16 +21,19 @@ Escapes in typed text: \\n ENTER, \\b DELETE, \\e EDIT, \\g GRAPHICS, \\x EXTEND
   \\c CAPS LOCK, \\L \\D \\U \\R cursor left, down, up, right, \\w a short pause, \\" and \\\\ themselves.
 Several commands can be given in one call, split by "--":
   jamctl.py reset 48 -- wait 3 -- type "PRINT 1\n" -- wait 2 -- dump a.png
+
+Over WiFi instead of USB (switched on on the board first, see docs/next/fruitjam.md):
+  jamctl.py --host 192.0.2.10 status            (or --host ADDRESS:PORT; the port is 2350 if not given)
+There is no password: while it is on, everybody in the same network can do this.
 """
 
 import glob
 import os
+import socket
 import struct
 import sys
 import time
 import zlib
-
-import serial
 
 USB_ID = ('2e8a', '0009')
 
@@ -65,8 +68,84 @@ def find_port():
     return None
 
 
+REMOTE_PORT = 2350
+
+
+class RemoteLink:
+    """The control port over WiFi (src/fruitjam/FruitJamRemote.h): the calls of serial.Serial that
+    Jam uses, on a TCP connection."""
+
+    def __init__(self, host, timeout=10):
+        # ADDRESS, ADDRESS:PORT or NAME:PORT
+        name, _, port = host.partition(':')
+        self.timeout = timeout
+        self.buf = b''
+        self.k = socket.create_connection((name, int(port) if port else REMOTE_PORT), timeout=10)
+        self.k.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.write(b'JAM-REMOTE 1\n')
+        l = self.readline().decode(errors='replace').strip()
+        if l != 'JAM-REMOTE 1 ready':
+            self.close()
+            raise RuntimeError(l if l.startswith('ERR') else 'no answer from the board (is the control over WiFi on?)')
+
+    def write(self, data):
+        # Not longer than a transfer may stand still on the board
+        self.k.settimeout(20)
+        self.k.sendall(data)
+
+    def _more(self, end):
+        left = end - time.monotonic()
+        if left <= 0:
+            return False
+        self.k.settimeout(left)
+        try:
+            d = self.k.recv(65536)
+        except socket.timeout:
+            return False
+        if not d:
+            raise ConnectionError('the board closed the connection')
+        self.buf += d
+        return True
+
+    def read(self, n):
+        end = time.monotonic() + self.timeout
+        while not self.buf and self._more(end):
+            pass
+        d, self.buf = self.buf[:n], self.buf[n:]
+        return d
+
+    def readline(self):
+        end = time.monotonic() + self.timeout
+        while b'\n' not in self.buf:
+            if not self._more(end):
+                return b''
+        d, _, self.buf = self.buf.partition(b'\n')
+        return d + b'\n'
+
+    def reset_input_buffer(self):
+        self.buf = b''
+
+    def close(self):
+        self.k.close()
+
+
+def take_host(argv):
+    """The host of --host ADDRESS[:PORT] at the start of argv (None without it) and the rest."""
+    if argv and argv[0].startswith('--host='):
+        return argv[0][7:], argv[1:]
+    if argv and argv[0] == '--host':
+        if len(argv) < 2:
+            sys.exit('--host ADDRESS[:PORT]')
+        return argv[1], argv[2:]
+    return None, argv
+
+
 class Jam:
-    def __init__(self, port=None, timeout=10):
+    def __init__(self, port=None, timeout=10, host=None):
+        if host:
+            self.s = RemoteLink(host, timeout)
+            return
+        import serial   # (not needed over WiFi)
         port = port or find_port()
         if not port:
             sys.exit('no Fruit Jam found (USB id 2e8a:0009)')
@@ -277,7 +356,7 @@ def run(j, args):
 
 
 def main():
-    argv = sys.argv[1:]
+    host, argv = take_host(sys.argv[1:])
     if not argv or argv[0] in ('-h', '--help'):
         print(__doc__)
         return
@@ -291,7 +370,10 @@ def main():
             cur.append(x)
     if cur:
         groups.append(cur)
-    j = Jam()
+    try:
+        j = Jam(host=host)
+    except (OSError, RuntimeError) as e:
+        sys.exit('no connection: %s' % e)
     for g in groups:
         run(j, g)
 

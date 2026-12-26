@@ -712,6 +712,7 @@ port under `/sys/class/tty` (Linux). The commands most people need:
 | `jamctl.py padb up` | (Next image, next-jam-7) the setting "Pad B" for this run: `fire`, `up` or (next-jam-8) `only` for "Up, stick up off"; alone it shows it. Not saved: the menu item saves it |
 | `jamctl.py padkeys` | (Next image, next-jam-9) the joystick type Keys: alone it shows the type, whether a screen has the pad, and the table. `padkeys on` or `off`, `padkeys preset 0` or `1` (QAOP + Space, Cursor), and `padkeys <control> <key>` (controls `up down left right a b x y l r select`; keys `a` to `z`, `0` to `9`, `enter`, `space`, `caps`, `sym`, or `none`) set them for this run. Not saved: the menu saves them |
 | `jamctl.py hangclear` | (Next image) clears the record of a hang of the main loop. The record stays in the RAM over restarts (not over power-off), so clear it before a check. |
+| `jamctl.py remote` | (Next image, next20) [the control port over WiFi](#the-control-port-over-wifi): its state; `remote on [port] [save]`, `remote off [save]` |
 | `jamctl.py wifi join` | joins the network of `wifi.cfg` again |
 | `jamctl.py wifi join <name> <password> save` | joins a network and writes it to `wifi.cfg`. Type it by hand: do not keep a password in a script or a shell history. |
 | `jamnet.py wifi status` | the WiFi state (`ver`, `mac`, `scan`, `leave`, `abort` too) |
@@ -730,7 +731,9 @@ timeout, sends the byte 0x18 (CAN); the board throws away what waits to be sent,
 port is closed, and when the PC has the port open but takes nothing for 10 s (a dump: 2 s).
 Before, the rest of the file stayed waiting for the next program that opened the port. The
 transfers themselves are as before, so an older `jamctl.py` works with a newer image and the
-other way round. An `upload` that stops ends after 5 s, as before.
+other way round. An `upload` that stops ends after 5 s, as before. Since next20 a file that did not come whole
+(the PC stopped, the CRC is wrong, the card is full) is left empty; before, the part that came
+stayed, and a full card was not noticed.
 
 A file sent with `upload` while the board runs shows up in the menu after 5 (refresh) in its
 list. Several commands can go in one call, split by `--`, for example
@@ -752,6 +755,68 @@ port runs, the port takes only `wifi leave`, `wifi abort` and `wifi stats`. Whil
 menu window runs, `upload`, `download` and `bench` are refused. `status` has a line
 `dlwin mode .. job .. try .. msg ..` with the state of the window (never the network name or the
 password).
+
+### The control port over WiFi
+
+Since next20 the same commands and file transfers also go over WiFi, so the board can be used
+without the USB cable (flashing still needs it):
+
+    jamctl.py --host 192.0.2.10 status
+    jamctl.py --host 192.0.2.10 upload game.nex /zxspectrum/nex/game.nex -- load /zxspectrum/nex/game.nex
+    jamnet.py --host 192.0.2.10:2350 dl search dizzy
+
+(192.0.2.10 stands for the address of your board; the menu shows it.)
+
+**It is off until you switch it on**, in one of these ways:
+
+- in the menu: System, "Control over WiFi". The item shows on or off, and the address and port
+  once the board is in the network. It counts until the board is switched off; Settings, Save
+  keeps it;
+- a file `/zxspectrum/remote.cfg` on the card with the line `remote=on`, and if you like a line
+  `port=2350` (the port when there is none);
+- by USB: `jamctl.py remote on` (for this run) or `jamctl.py remote on save`. `remote on 2351`
+  takes another port, `remote off` switches it off, `remote` alone shows the state.
+
+The board must be in a network first (`wifi.cfg`, see [The downloader](#the-downloader-wifi)).
+
+**There is no password.** While it is on, everybody in the same network can do with the board
+what you can: press keys, read and delete files in `/zxspectrum`, read the whole card, see the
+picture, restart it. Nothing is encrypted either: who can listen in the network can read what
+goes over it. It is meant for a home network you trust. Switch it off in any other network, and
+do not forward its port from the internet.
+
+What the board does not do over WiFi, only over USB: `wifi join`, `wifi leave`, `wifi abort`,
+`wifi scan`, `wifi raw`, `wifi pins`, `bootsel` (the boot loader has no WiFi), and writing or
+deleting `wifi.cfg`. `wifi status` does not show the network's name there. `wifi.cfg` is not
+given out on either way, and since next20 a program's esxDOS calls cannot open it either. This
+keeps the WiFi password on the card; it does not keep out somebody who has the keys: the menu can
+be used with them too, and it shows the network's name.
+
+How it behaves:
+
+- USB works at the same time. The commands of both are done one after the other: while a
+  transfer of one runs, the other waits.
+- One connection at a time. A new one takes the place of an idle or dead one; while a transfer
+  runs it is told `ERR busy`.
+- When the connection ends in the middle of a transfer the board stops it: at once, or after at
+  most about 10 s when the PC just went silent. A download or search that was started over WiFi
+  ends with its connection, and with the stop byte 0x18.
+- NINA 3.1.0 can lose a piece of what it receives (see [The downloader](#the-downloader-wifi)).
+  The board reads with pauses there; if a piece is still lost, the upload ends with an error and
+  an empty file, never with a wrong one. Send it again.
+- A command line has at most 639 characters (1023 over USB).
+- When it is switched off after it was on, the ESP still answers on the port until the next
+  restart, but the board closes each connection at once.
+- When the board joins another network with NINA below 3.4.0 the ESP is reset, and a connection ends.
+
+For other programs: connect, send the line `JAM-REMOTE 1`, wait for `JAM-REMOTE 1 ready`; then
+all is as on the USB port. The first line is not a login. It keeps out what was not made for this
+port, such as a web page that makes your browser send a form there.
+
+The code is in `FruitJamRemote.c` (a step of the main loop sends one command to the ESP or reads
+one reply, and does not wait for the ESP) and `FruitJamControl.cpp`. It takes 1384 bytes
+of RAM. `sh test/remote/run.sh` tests it on the PC: the code of the image with a fake ESP, a USB
+port and a card made of files, driven by `tools/jamctl.py`.
 
 ## Several images in the flash: the boot chooser
 
@@ -1338,6 +1403,7 @@ On one network with one access point, on 21 December, with the next-jam-3 releas
 - Listening to the sound on headphones (only the samples were measured).
 - HDMI sound on a monitor's or a TV's own speakers. The only sink was one USB capture card.
 - Any board other than the one Fruit Jam.
+- The control port over WiFi (next20) on a board. It was tested on the PC, with a fake ESP.
 - HTTPS: the downloader has none, and the service is plain HTTP.
 - `.nex` files and `.z80` snapshots downloaded through the window were not loaded on the board.
   Only tapes were. A `.nex` from the window goes through the menu's own `.nex` load, as from the
@@ -1529,6 +1595,8 @@ the program form (IX, IXL), the dot command form (HL, L), the returns and the er
 A host test of the HDMI sound blocks (gcc and Python 3) builds `FruitJamHdmiAudio.c` for the PC,
 decodes whole frames of its output as a sink would, and checks that single flipped bits are
 found: `sh test/hdmiaudio/run.sh`.
+
+A host test of the control port over WiFi (gcc, Python 3 and pyserial): `sh test/remote/run.sh`.
 
 A host test of the downloader (gcc and Python 3, no board and no network): `sh test/net/run.sh`
 (port 8791, or `PORT=...`). It builds `FruitJamNet.c`, `FruitJamWifi.c` and `FruitJamHttp.c`

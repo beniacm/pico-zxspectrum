@@ -33,6 +33,7 @@ extern "C" uint32_t hstx_check(uint32_t *fifoStat);
 #if FJ_WIFI
 #include "FruitJamNet.h"
 #include "FruitJamWifi.h"
+#include "FruitJamRemote.h"
 #endif
 #include "ff.h"
 #include "hardware/xip_cache.h"
@@ -59,12 +60,37 @@ static FruitJamControlContext* fj_ctx;
 
 // ---- Output
 
+#if FJ_WIFI
+// Who the command came from and gets the answer: the USB port, or the session over WiFi
+// (FruitJamRemote.h). FJ_NOBODY: the session of a command that still ran is over.
+enum FjLink : uint8_t { FJ_USB, FJ_REMOTE, FJ_NOBODY };
+static FjLink fj_link = FJ_USB;       // of the command or the transfer worked on now
+static FjLink fj_mode_link = FJ_USB;  // of the transfer or job that runs (fj_mode)
+static uint32_t fj_mode_session;
+#define FJ_FAR (fj_link != FJ_USB)
+static bool fj_link_connected() { return FJ_FAR ? fj_link == FJ_REMOTE && fj_remote_connected() : fj_usb_connected(); }
+static uint32_t fj_link_drops() { return FJ_FAR ? fj_remote_drops() : fj_usb_drops(); }
+static int fj_link_peek() { return FJ_FAR ? fj_remote_peek() : fj_usb_peek(); }
+static uint32_t fj_link_space() { return FJ_FAR ? fj_remote_space() : fj_usb_write_space(); }
+static void fj_link_clear() { if (FJ_FAR) fj_remote_clear(); else fj_usb_write_clear(); }
+#else
+#define FJ_FAR false
+#define fj_link_connected fj_usb_connected
+#define fj_link_drops fj_usb_drops
+#define fj_link_peek fj_usb_peek
+#define fj_link_space fj_usb_write_space
+#define fj_link_clear fj_usb_write_clear
+#endif
+
 // The PC took nothing for 2 s: until it reads again nothing is waited for
 static bool fj_out_stuck;
 
 // False: not all of it went out
 static bool fj_out(const char* s, uint32_t n) {
   const uint8_t* p = (const uint8_t*)s;
+#if FJ_WIFI
+  if (FJ_FAR) return fj_link == FJ_REMOTE && fj_remote_out(p, n);
+#endif
   absolute_time_t until = make_timeout_time_ms(2000);
   while (n) {
     if (!fj_usb_connected()) return false;
@@ -92,6 +118,12 @@ static void __attribute__((format(printf, 1, 2))) fj_printf(const char* f, ...) 
 }
 
 static void fj_ok() { fj_puts("OK\n"); }
+#if FJ_WIFI
+// Before a restart: over WiFi it must leave now
+static void fj_ok_now() { fj_ok(); if (FJ_FAR) fj_remote_flush(); }
+#else
+#define fj_ok_now fj_ok
+#endif
 static void fj_err(const char* why) { fj_printf("ERR %s\n", why); }
 
 // ---- CRC-32 as zlib has it
@@ -468,6 +500,11 @@ static void fj_cmd_ls(const char* path) {
   fj_ok();
 }
 
+#if FJ_WIFI
+static const char fj_not_far[] = "not over WiFi (USB only)";
+static bool fj_upload_bad;   // the card did not take all of the upload
+#endif
+
 static void fj_cmd_upload(char* args) {
   char* path = fj_next(&args);
   uint32_t len, crc;
@@ -480,7 +517,17 @@ static void fj_cmd_upload(char* args) {
   if (fj_net_busy()) { fj_err("busy with the network"); return; }
 #endif
   fj_make_folders(path);
+#if FJ_WIFI
+  // wifi.cfg can be written by USB, never over WiFi
+  if (FJ_FAR && fj_private_file(path)) { fj_err(fj_not_far); return; }
+  fj_upload_bad = false;
+  if (!FJ_FAR) ++fj_private_ok;
+  const FRESULT o = f_open(&fj_file, path, FA_CREATE_ALWAYS | FA_WRITE);
+  if (!FJ_FAR) --fj_private_ok;
+  if (o != FR_OK) { fj_err("cannot write the file"); return; }
+#else
   if (f_open(&fj_file, path, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) { fj_err("cannot write the file"); return; }
+#endif
   fj_mode = FJ_UPLOAD;
   fj_left = fj_total = len;
   fj_xcrc = 0;
@@ -493,16 +540,14 @@ static void fj_cmd_upload(char* args) {
 static void fj_cmd_download(const char* path) {
 #if FJ_WIFI
   // The WiFi password is in wifi.cfg: it is not given out
-  const char* base = strrchr(path, '/');
-  base = base ? base + 1 : path;
-  if (!strcasecmp(base, "wifi.cfg")) { fj_err("wifi.cfg is private"); return; }
+  if (fj_private_file(path)) { fj_err("wifi.cfg is private"); return; }
   if (fj_net_busy()) { fj_err("busy with the network"); return; }
 #endif
   if (f_open(&fj_file, path, FA_READ) != FR_OK) { fj_err("cannot read the file"); return; }
   fj_mode = FJ_DOWNLOAD;
   fj_left = fj_total = f_size(&fj_file);
   fj_xcrc = 0;
-  fj_watch.begin(fj_usb_drops(), to_ms_since_boot(get_absolute_time()));
+  fj_watch.begin(fj_link_drops(), to_ms_since_boot(get_absolute_time()));
   fj_printf("DATA %lu\n", (unsigned long)fj_total);
 }
 
@@ -513,7 +558,7 @@ static void fj_cmd_dump() {
   fj_xcrc = 0;
   fj_mode = FJ_DUMP;
   fj_deadline = make_timeout_time_ms(5000);
-  fj_watch.begin(fj_usb_drops(), to_ms_since_boot(get_absolute_time()));
+  fj_watch.begin(fj_link_drops(), to_ms_since_boot(get_absolute_time()));
   fj_printf("DUMP %u %lu rgb333 %lu\n", 720, (unsigned long)fj_dump_lines, (unsigned long)(fj_dump_lines * 720 * 2));
 }
 
@@ -1248,7 +1293,7 @@ static void __attribute__((noinline)) fj_cmd_machine(char* s) {
   for (uint32_t i = 0; i < FJ_BOOT_SLOTS; ++i) {
     if (strcmp(w, fj_slot_names[i]) || (o && strcmp(o, "save"))) continue;
     if (!(fj_boot_present() & (1u << i))) { fj_err("no image in that partition"); return; }
-    fj_ok();
+    fj_ok_now();
     sleep_ms(50);
     fj_boot_request(i, o != 0);
     fj_clock_restart();
@@ -1277,6 +1322,7 @@ static void fj_cmd_help() {
 #if FJ_WIFI
     "wifi status|ver|mac|scan|join <ssid> <password> [save]|leave|resolve <host>|get <host[:port]> <path> [file]|stats|abort\n"
     "dl search <term> [page] | dl get <id> [name] | dl list | dl host [<host> [port] [save]]\n"
+    "remote [status|on [port] [save]|off [save]]\n"
 #endif
 #if ZX_SPECTRUM_NEXT
     "load <file.nex> | pause | run | frames <n> | nexstate | nexmem [pages|test [n]|dma|cpu|reset] | dcache [limit <n>]\n"
@@ -1433,6 +1479,7 @@ static uint16_t fj_host_port(char* h, uint16_t def) {
 static void __attribute__((noinline)) fj_cmd_wifi(char* s) {
   char* w = fj_next(&s);
   const char* why = "?";
+  if (FJ_FAR && !fj_remote_allows("wifi", w)) { fj_err(fj_not_far); return; }
   if (!w || !strcmp(w, "status")) {
     uint8_t st;
     char ssid[34];
@@ -1441,7 +1488,7 @@ static void __attribute__((noinline)) fj_cmd_wifi(char* s) {
     if (!fj_net_status(&st, ssid, sizeof(ssid), &ip, &rssi)) { fj_err(fj_net_busy() ? "busy" : "the ESP does not answer"); return; }
     char t[16];
     fj_ip_text(ip, t);
-    fj_printf("wifi %s ssid %s ip %s rssi %ld configured %u host %s:%u\n", fj_net_state_name(st), ssid[0] ? ssid : "-", t, (long)rssi,
+    fj_printf("wifi %s ssid %s ip %s rssi %ld configured %u host %s:%u\n", fj_net_state_name(st), !ssid[0] ? "-" : FJ_FAR ? "(not shown)" : ssid, t, (long)rssi,
       (unsigned)fj_net_configured(), fj_net_host(), (unsigned)fj_net_port());
     fj_ok();
   }
@@ -1545,6 +1592,7 @@ static void __attribute__((noinline)) fj_cmd_wifi(char* s) {
 #endif
   else if (!strcmp(w, "pins")) {
     uint32_t r[12];
+    fj_remote_settle(2000000);   // (the select line moves: no reply may be on its way)
     fj_nina_pins(r);
     fj_printf("pins ready %lu up %lu down %lu reset %lu func %lu out %lu cs_high %lu/%lu cs %lu cs_func %lu sck_func %lu irq23 %lu\n",
       (unsigned long)r[0], (unsigned long)r[1], (unsigned long)r[2], (unsigned long)r[3], (unsigned long)r[4], (unsigned long)r[5],
@@ -1564,6 +1612,33 @@ static void __attribute__((noinline)) fj_cmd_wifi(char* s) {
     fj_ok();
   }
   else fj_err("wifi status|ver|mac|scan|join <ssid> <password> [save]|leave|resolve <host>|get <host[:port]> <path> [file]|stats|abort");
+}
+
+// remote [status] | on [port] [save] | off [save]: for this run, or kept in remote.cfg
+static void __attribute__((noinline)) fj_cmd_remote(char* s) {
+  static const char usage[] = "remote [status|on [port] [save]|off [save]]";
+  char* w = fj_next(&s);
+  if (w && strcmp(w, "status")) {
+    const bool on = !strcmp(w, "on");
+    uint32_t port = 0;
+    char* a = fj_next(&s);
+    if (!on && strcmp(w, "off")) { fj_err(usage); return; }
+    if (on && a && fj_num(a, &port)) {
+      if (!port || port > 65535) { fj_err(usage); return; }
+      a = fj_next(&s);
+    }
+    if (a && strcmp(a, "save")) { fj_err(usage); return; }
+    fj_remote_switch(on, (uint16_t)port);
+    if (a && !fj_remote_save()) { fj_err("cannot write remote.cfg"); return; }
+  }
+  char t[32];
+  uint32_t n;
+  bool open;
+  fj_remote_text(t, sizeof(t));
+  fj_remote_stats(&n, &open);
+  fj_printf("remote %s: %s session %s sessions %lu drops %lu%s\n", fj_remote_is_on() ? "on" : "off", t,
+    open ? "open" : "none", (unsigned long)n, (unsigned long)fj_remote_drops(), fj_remote_unsaved() ? " (not saved)" : "");
+  fj_ok();
 }
 
 static void __attribute__((noinline)) fj_cmd_dl(char* s) {
@@ -1623,11 +1698,15 @@ static void fj_command(char* s) {
   // While a job of the port runs, only these
   if (fj_mode == FJ_NET) {
     char* w = fj_next(&s);
+    if (FJ_FAR && !strcmp(cmd, "wifi") && !fj_remote_allows("wifi", w)) { fj_err(fj_not_far); return; }
     const bool word = !strcmp(cmd, "wifi") && w && (!strcmp(w, "leave") || !strcmp(w, "abort") || !strcmp(w, "stats"));
     if (word) { if (!strcmp(w, "leave")) fj_net_leave(); else if (!strcmp(w, "abort")) fj_net_abort(); else { char st[] = "stats"; fj_cmd_wifi(st); return; } fj_ok(); }
     else fj_err("busy with the network (wifi abort)");
     return;
   }
+#endif
+#if FJ_WIFI
+  if (FJ_FAR && !fj_remote_allows(cmd, 0)) { fj_err(fj_not_far); return; }
 #endif
   if (!strcmp(cmd, "help")) fj_cmd_help();
   else if (!strcmp(cmd, "status")) { fj_cmd_status(); fj_ok(); }
@@ -1772,6 +1851,7 @@ static void fj_command(char* s) {
 #if FJ_WIFI
   else if (!strcmp(cmd, "wifi")) fj_cmd_wifi(s);
   else if (!strcmp(cmd, "dl")) fj_cmd_dl(s);
+  else if (!strcmp(cmd, "remote")) fj_cmd_remote(s);
 #endif
   else if (!strcmp(cmd, "download")) { char* p = fj_next(&s); if (p) fj_cmd_download(p); else fj_err("download <path>"); }
   else if (!strcmp(cmd, "mkdir")) {
@@ -1782,6 +1862,15 @@ static void fj_command(char* s) {
   else if (!strcmp(cmd, "rm")) {
     char* p = fj_next(&s);
     if (!p || !fj_writable(p)) fj_err("only inside /zxspectrum");
+#if FJ_WIFI
+    else if (fj_private_file(p)) {
+      if (FJ_FAR) { fj_err(fj_not_far); return; }
+      ++fj_private_ok;
+      const FRESULT r = f_unlink(p);
+      --fj_private_ok;
+      if (r != FR_OK) fj_err("cannot"); else fj_ok();
+    }
+#endif
     else if (f_unlink(p) != FR_OK) fj_err("cannot");
     else fj_ok();
   }
@@ -1855,8 +1944,8 @@ static void fj_command(char* s) {
     // For the test of the safe clock after a fault: a hang of the main loop (the watchdog
     // restarts after 8 s) or a hard fault (a call to an address that is not code)
     char* w = fj_next(&s);
-    if (w && !strcmp(w, "hang")) { fj_ok(); sleep_ms(50); while (true) tight_loop_contents(); }
-    else if (w && !strcmp(w, "fault")) { fj_ok(); sleep_ms(50); ((void (*)(void))0xfffffff0u)(); }
+    if (w && !strcmp(w, "hang")) { fj_ok_now(); sleep_ms(50); while (true) tight_loop_contents(); }
+    else if (w && !strcmp(w, "fault")) { fj_ok_now(); sleep_ms(50); ((void (*)(void))0xfffffff0u)(); }
     else fj_err("faulttest hang|fault");
   }
 #if ZX_SPECTRUM_NEXT
@@ -2001,11 +2090,11 @@ static void fj_command(char* s) {
       fj_ok();
     }
   }
-  else if (!strcmp(cmd, "bootsel")) { fj_ok(); sleep_ms(50); rom_reset_usb_boot_extra(-1, 0, false); }
+  else if (!strcmp(cmd, "bootsel")) { fj_ok_now(); sleep_ms(50); rom_reset_usb_boot_extra(-1, 0, false); }
 #ifdef ZX_MENU_MACHINE
   else if (!strcmp(cmd, "machine")) fj_cmd_machine(s);
 #endif
-  else if (!strcmp(cmd, "reboot")) { fj_ok(); sleep_ms(50); fj_clock_restart(); }
+  else if (!strcmp(cmd, "reboot")) { fj_ok_now(); sleep_ms(50); fj_clock_restart(); }
   else if (!strcmp(cmd, "clock")) {
     // The system clock (one clock, FruitJamClock.h)
     if (fj_next(&s)) { fj_err("clock: there is one clock (336 MHz in the Next image), it cannot be set"); return; }
@@ -2022,6 +2111,52 @@ static void fj_command(char* s) {
 
 // ---- The transfers, a piece at a time
 
+#if FJ_WIFI
+static void fj_upload_write() {
+  UINT w;
+  if (f_write(&fj_file, fj_buf, fj_buf_n, &w) != FR_OK || w != fj_buf_n) fj_upload_bad = true;
+  fj_buf_n = 0;
+}
+
+// A file that did not come whole is left empty, so nobody takes a part of it for the file
+static void fj_upload_empty() {
+  f_lseek(&fj_file, 0);
+  f_truncate(&fj_file);
+}
+
+static void fj_upload_poll() {
+  while (fj_left) {
+    const uint32_t room = sizeof(fj_buf) - fj_buf_n;
+    const uint32_t want = fj_left < room ? fj_left : room;
+    uint8_t* to = fj_buf + fj_buf_n;
+    const uint32_t n = FJ_FAR ? fj_remote_read(to, want, room, fj_buf_n >= 2) : fj_usb_read(to, want);
+    if (!n) break;
+    fj_xcrc = fj_crc(fj_xcrc, to, n);
+    fj_buf_n += n;
+    fj_left -= n;
+    fj_deadline = make_timeout_time_ms(5000);
+    if (fj_buf_n == sizeof(fj_buf) || !fj_left) fj_upload_write();
+  }
+  if (!fj_left) {
+    if (fj_buf_n) fj_upload_write();
+    const bool crc = fj_xcrc == fj_crc_want;
+    if (!crc || fj_upload_bad) fj_upload_empty();
+    if (f_close(&fj_file) != FR_OK) fj_upload_bad = true;
+    fj_mode = FJ_LINE;
+    if (!crc) fj_printf("ERR crc %08lx\n", (unsigned long)fj_xcrc);
+    else if (fj_upload_bad) fj_err("cannot write the file");
+    else { fj_printf("uploaded %lu %08lx\n", (unsigned long)fj_total, (unsigned long)fj_xcrc); fj_ok(); }
+  }
+  else if (time_reached(fj_deadline) || (FJ_FAR && !fj_link_connected())) {
+    fj_upload_empty();
+    f_close(&fj_file);
+    fj_mode = FJ_LINE;
+    fj_err("upload timed out");
+    // What still comes of it over WiFi would be taken for command lines: the session ends
+    if (FJ_FAR && fj_link_connected()) fj_remote_end();
+  }
+}
+#else
 static void fj_upload_poll() {
   while (fj_left) {
     const uint32_t want = fj_left < sizeof(fj_buf) - fj_buf_n ? fj_left : sizeof(fj_buf) - fj_buf_n;
@@ -2054,17 +2189,26 @@ static void fj_upload_poll() {
     fj_err("upload timed out");
   }
 }
+#endif
 
 // A download or a dump that the PC does not want any more, see FruitJamSend.h
 static FjSend fj_send_check(uint32_t space) {
-  return fj_watch.check(fj_usb_drops(), fj_usb_connected(), fj_usb_peek(), space, to_ms_since_boot(get_absolute_time()));
+  return fj_watch.check(fj_link_drops(), fj_link_connected(), fj_link_peek(), space, to_ms_since_boot(get_absolute_time()));
 }
 
 // Back to the command line. What still waits to be sent is thrown away; a PC that is there gets
 // a line for it, after an unknown part of the data
 static void fj_send_end(FjSend why) {
   fj_mode = FJ_LINE;
-  fj_usb_write_clear();
+  fj_link_clear();
+#if FJ_WIFI
+  if (FJ_FAR) {
+    // A PC that does not read any more: the session is closed
+    if (why == FJ_SEND_STUCK) { fj_remote_close(); return; }
+    if (why == FJ_SEND_STOP) fj_remote_take();
+  }
+  else
+#endif
   if (why == FJ_SEND_STOP) {
     uint8_t c;
     fj_usb_read(&c, 1);
@@ -2074,7 +2218,7 @@ static void fj_send_end(FjSend why) {
 
 static void fj_download_poll() {
   while (fj_left) {
-    uint32_t space = fj_usb_write_space();
+    uint32_t space = fj_link_space();
     const FjSend st = fj_send_check(space);
     if (st == FJ_SEND_WAIT) return;
     if (st != FJ_SEND_GO) { f_close(&fj_file); fj_send_end(st); return; }
@@ -2082,9 +2226,20 @@ static void fj_download_poll() {
     const uint32_t want = space < sizeof(fj_buf) ? space : sizeof(fj_buf);
     if (f_read(&fj_file, fj_buf, want < fj_left ? want : fj_left, &r) != FR_OK || !r) { fj_left = 0; break; }
     fj_xcrc = fj_crc(fj_xcrc, fj_buf, r);
-    fj_out((const char*)fj_buf, r);
     fj_left -= r;
+#if FJ_WIFI
+    // (sent from fj_buf by itself; there is room again when all of it is with the ESP)
+    if (FJ_FAR) { fj_remote_send(fj_buf, r); return; }
+#endif
+    fj_out((const char*)fj_buf, r);
   }
+#if FJ_WIFI
+  if (FJ_FAR) {
+    const FjSend st = fj_send_check(fj_link_space());
+    if (st == FJ_SEND_WAIT) return;
+    if (st != FJ_SEND_GO) { f_close(&fj_file); fj_send_end(st); return; }
+  }
+#endif
   f_close(&fj_file);
   fj_mode = FJ_LINE;
   fj_printf("\nCRC %08lx\n", (unsigned long)fj_xcrc);
@@ -2109,7 +2264,7 @@ static void fj_dump_poll() {
   for (uint32_t i = 0; i < n; ++i) {
     const uint8_t* l = (const uint8_t*)ZxHstxDumpLine(i);
     fj_xcrc = fj_crc(fj_xcrc, l, 720 * 2);
-    if (!fj_out((const char*)l, 720 * 2)) { fj_send_end(fj_usb_connected() ? FJ_SEND_STUCK : FJ_SEND_GONE); return; }
+    if (!fj_out((const char*)l, 720 * 2)) { fj_send_end(fj_link_connected() ? FJ_SEND_STUCK : FJ_SEND_GONE); return; }
   }
   fj_dump_line += n;
   fj_dump_asked = false;
@@ -2126,13 +2281,46 @@ void fj_control_init(FruitJamControlContext* ctx) {
   fj_crc_init();
 }
 
+#if FJ_WIFI
+// The menu's item "Control over WiFi": the state, or the address and port; on and off for this run
+void zx_menu_remote_text(char* out, uint32_t max) {
+  char t[32];
+  fj_remote_text(t, sizeof(t));
+  snprintf(out, max, "%s%s", fj_remote_is_on() ? "On: " : "", t);
+}
+void zx_menu_remote_next() { fj_remote_switch(!fj_remote_is_on(), 0); }
+// Settings, Save
+void zx_menu_remote_save() { if (fj_remote_unsaved()) fj_remote_save(); }
+
+// A command line of one of the two links; a transfer or job it starts belongs to that link
+static void fj_from(FjLink link, char* line) {
+  fj_link = link;
+  const FjMode before = fj_mode;
+  fj_command(line);
+  if (before == FJ_LINE && fj_mode != FJ_LINE) {
+    fj_mode_link = link;
+    fj_mode_session = fj_remote_session();
+  }
+}
+#endif
+
 bool fj_control_poll() {
 #if FJ_WIFI
+  // The transfer or job that runs belongs to the link it was started from
+  const bool far = fj_mode != FJ_LINE && fj_mode_link != FJ_USB;
+  fj_remote_busy(far, far && fj_mode == FJ_UPLOAD);
   fj_net_poll();
-  if (fj_mode == FJ_NET && !fj_net_busy()) {
-    fj_net_ended();
-    fj_mode = FJ_LINE;
-    fj_net_report();
+  fj_link = fj_mode != FJ_LINE ? fj_mode_link : FJ_USB;
+  if (far && (!fj_remote_connected() || fj_remote_session() != fj_mode_session)) fj_link = FJ_NOBODY;
+  if (fj_mode == FJ_NET) {
+    if (!fj_net_busy()) {
+      fj_net_ended();
+      fj_mode = FJ_LINE;
+      fj_net_report();
+    }
+    // A job whose session is over, or whose PC asks to stop (it may not use "wifi abort")
+    else if (fj_link == FJ_NOBODY) fj_net_abort();
+    else if (fj_link == FJ_REMOTE && fj_remote_peek() == FJ_SEND_STOP_BYTE) { fj_remote_take(); fj_net_abort(); }
   }
 #endif
 #if FJ_HDMI_AUDIO
@@ -2154,6 +2342,9 @@ bool fj_control_poll() {
     case FJ_DUMP: fj_dump_poll(); return true;
     default: break;
   }
+#if FJ_WIFI
+  fj_link = FJ_USB;
+#endif
   uint8_t b[64];
   uint32_t n;
   while (FJ_READS_LINES(fj_mode) && (n = fj_usb_read(b, sizeof(b)))) {
@@ -2165,7 +2356,11 @@ bool fj_control_poll() {
       if (ch == '\n') {
         fj_line[fj_line_n] = 0;
         fj_line_n = 0;
+#if FJ_WIFI
+        fj_from(FJ_USB, fj_line);
+#else
         fj_command(fj_line);
+#endif
         if (!FJ_READS_LINES(fj_mode)) {
           // Bytes after the command line belong to the upload
           if (fj_mode == FJ_UPLOAD && i + 1 < n) {
@@ -2184,6 +2379,13 @@ bool fj_control_poll() {
     }
   }
 #if FJ_WIFI
+  if (FJ_READS_LINES(fj_mode)) {
+    if (char* l = fj_remote_line()) {
+      fj_from(FJ_REMOTE, l);
+      fj_remote_line_done();
+      fj_link = FJ_USB;
+    }
+  }
   if (fj_net_holds()) return true;
 #endif
   return fj_mode != FJ_LINE;

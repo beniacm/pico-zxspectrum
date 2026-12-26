@@ -3,7 +3,10 @@
 # Copyright (c) 2026 pico-zxspectrum contributors
 """Network commands on the Fruit Jam control port, with a long timeout.
 
-    jamnet.py [-t secs] [-show] <command words...>     e.g.  jamnet.py dl search dizzy
+    jamnet.py [--host ADDRESS[:PORT]] [-t secs] [-show] <command words...>
+    e.g.  jamnet.py dl search dizzy
+
+--host: over WiFi, see jamctl.py.
 
 The answer is printed with network names hidden ("ssid <name>" and the names of a scan),
 so the output can be kept in logs. -show prints them. Never put a password on the command line
@@ -14,7 +17,7 @@ import sys
 import time
 
 sys.path.insert(0, __import__('os').path.dirname(__file__))
-from jamctl import Jam  # noqa: E402
+from jamctl import Jam, take_host  # noqa: E402
 
 
 def hide(line):
@@ -26,6 +29,7 @@ def hide(line):
 
 
 def main(argv):
+    host, argv = take_host(argv)
     t = 60
     show = False
     while argv and argv[0].startswith('-'):
@@ -40,7 +44,10 @@ def main(argv):
     text = ' '.join(argv)
     if text.startswith('wifi join'):
         sys.exit('type "wifi join" by hand (jamctl.py), it is not run from here')
-    j = Jam(timeout=t)
+    try:
+        j = Jam(timeout=t, host=host)
+    except (OSError, RuntimeError) as e:
+        sys.exit('no connection: %s' % e)
     t0 = time.time()
     j.s.write((text + '\n').encode())
     rc = 0

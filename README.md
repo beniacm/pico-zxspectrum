@@ -16,6 +16,9 @@
 >   a pad test screen, page keys in the menu
 > * Games with nxc's own start menu: choose cheats and colours at each start
 > * Files of up to 1 GB over WiFi with `wifi get` (tried up to 64 MB)
+> * The control port over WiFi too: commands, keys and file transfers without
+>   the USB cable. Off until you switch it on, and without a password: for a
+>   home network you trust (next20; tested on the PC, not yet on a board)
 > * Very long tapes are refused with a message, they no longer restart the board
 > * Closer timing: the frame interrupt, and effects that change the screen in
 >   step with the raster; the right pitch from the start of the sound

@@ -183,10 +183,11 @@ target_compile_definitions(ZxSpectrumFruitJam_720x576x50Hz_next PRIVATE FJ_HDMI_
 # FJ_WIFI (default ON): WiFi through the ESP32-C6 of the board (FruitJamWifi.c, the NINA SPI
 # commands, MIT, after pimoroni-pico's esp32spi), the jobs and the zxdb-dl downloader
 # (FruitJamNet.c, FruitJamHttp.c, MIT), "wifi" and "dl" on the control port and "Download (WiFi)"
-# in the menu. Only in the Next image. OFF: the Next image without them.
+# in the menu; the control port over WiFi, off by default (FruitJamRemote.c, MIT).
+# Only in the Next image. OFF: the Next image without them.
 option(FJ_WIFI "WiFi and the downloader in the Next image" ON)
 if (FJ_WIFI)
-  target_sources(ZxSpectrumFruitJam_720x576x50Hz_next PRIVATE FruitJamWifi.c FruitJamNet.c FruitJamHttp.c FruitJamDownloadWin.cpp)
+  target_sources(ZxSpectrumFruitJam_720x576x50Hz_next PRIVATE FruitJamWifi.c FruitJamNet.c FruitJamHttp.c FruitJamDownloadWin.cpp FruitJamRemote.c)
   target_compile_definitions(ZxSpectrumFruitJam_720x576x50Hz_next PRIVATE FJ_WIFI=1 ZX_MENU_WIFI=1)
   target_link_libraries(ZxSpectrumFruitJam_720x576x50Hz_next hardware_spi)
 endif()

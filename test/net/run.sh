@@ -11,7 +11,7 @@ H=$(cd "$(dirname "$0")" && pwd); SRC=$H/../../src/fruitjam
 T=$(mktemp -d)
 cd "$T" || exit 1
 gcc -O2 -Wall -Wextra -I$SRC -o test_net $H/test_net.c $SRC/FruitJamHttp.c || exit 1
-gcc -O2 -Wall -Wextra -I$H/shim -I$SRC -o test_jobs $H/test_jobs.c $SRC/FruitJamNet.c $SRC/FruitJamWifi.c $SRC/FruitJamHttp.c || exit 1
+gcc -O2 -Wall -Wextra -I$H/shim -I$SRC -o test_jobs $H/test_jobs.c $SRC/FruitJamNet.c $SRC/FruitJamRemote.c $SRC/FruitJamWifi.c $SRC/FruitJamHttp.c || exit 1
 ./test_jobs || { cd / && rm -rf "$T"; exit 1; }
 python3 $H/maketaps.py lib > /dev/null
 PORT=${PORT:-8791}

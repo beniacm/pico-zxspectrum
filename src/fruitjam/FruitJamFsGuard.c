@@ -69,7 +69,17 @@ static void __attribute__((noinline)) fj_fs_dcache_check(const TCHAR* path) {
   if (size != (uint32_t)n * (uint32_t)sizeof(FILINFO)) __real_f_unlink(path);
 }
 
+// wifi.cfg holds the WiFi password: only the code that reads or writes it for its use opens it
+// (it says so with fj_private_ok), not a program's esxDOS calls nor a list of the menu
+#if FJ_WIFI
+#include "FruitJamRemote.h"
+static int fj_fs_private(const TCHAR* path) { return path && fj_private_ok <= 0 && fj_private_file(path); }
+#else
+#define fj_fs_private(path) 0
+#endif
+
 FRESULT __wrap_f_open(FIL* fp, const TCHAR* path, BYTE mode) {
+  if (fj_fs_private(path)) return FR_DENIED;
   if ((mode & (FA_WRITE | FA_CREATE_NEW | FA_CREATE_ALWAYS | FA_OPEN_ALWAYS | FA_OPEN_APPEND)) && !fj_fs_inside(path, 0)) {
     return FR_DENIED;
   }
@@ -78,12 +88,13 @@ FRESULT __wrap_f_open(FIL* fp, const TCHAR* path, BYTE mode) {
 }
 
 FRESULT __wrap_f_unlink(const TCHAR* path) {
-  if (!fj_fs_inside(path, 0)) return FR_DENIED;
+  if (!fj_fs_inside(path, 0) || fj_fs_private(path)) return FR_DENIED;
   return __real_f_unlink(path);
 }
 
 FRESULT __wrap_f_rename(const TCHAR* path_old, const TCHAR* path_new) {
   if (!fj_fs_inside(path_old, 0) || !fj_fs_inside(path_new, 0)) return FR_DENIED;
+  if (fj_fs_private(path_old) || fj_fs_private(path_new)) return FR_DENIED;
   return __real_f_rename(path_old, path_new);
 }
 

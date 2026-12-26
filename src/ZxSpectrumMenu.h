@@ -157,6 +157,9 @@ private:
 #ifdef ZX_MENU_STATS
   PicoOption _systemStatsOp;    // The statistics line on the picture (not saved)
 #endif
+#ifdef ZX_MENU_WIFI
+  PicoOption _systemRemoteOp;   // The control port over WiFi (on and off for this run)
+#endif
 
   PicoSlider _volume;
   PicoOnScreenKeyboard _keyboard;

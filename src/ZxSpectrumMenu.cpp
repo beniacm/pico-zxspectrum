@@ -43,6 +43,13 @@ bool zx_menu_stats();
 void zx_menu_stats_next();
 #endif
 
+#ifdef ZX_MENU_WIFI
+// From the board (FruitJamControl.cpp): the control port over WiFi
+void zx_menu_remote_text(char* out, uint32_t max);
+void zx_menu_remote_next();
+void zx_menu_remote_save();
+#endif
+
 #ifdef ZX_MENU_MACHINE
 // From the board (FruitJamControl.cpp): the other firmware images that the boot chooser can start
 const char* zx_menu_machine_name(uint32_t slot);
@@ -472,6 +479,9 @@ ZxSpectrumMenu::ZxSpectrumMenu(
   _settings.enableQuickKeys();
   _settingsSaveOp.toggle([=]() {
     saveSettings();
+#ifdef ZX_MENU_WIFI
+    zx_menu_remote_save();
+#endif
     _wiz.pop(true);
   });
   _settingsLoadOp.toggle([=]() {
@@ -517,6 +527,18 @@ ZxSpectrumMenu::ZxSpectrumMenu(
   });
   _systemStatsOp.toggle([=]() {
     zx_menu_stats_next();
+  });
+#endif
+#ifdef ZX_MENU_WIFI
+  _system.addOption(_systemRemoteOp.addQuickKey(&_kW));
+  _systemRemoteOp.onPaint([=](PicoPen *pen){
+    char t[40];
+    zx_menu_remote_text(t, sizeof(t));
+    pen->clear();
+    pen->printAtF(0, 0, false, "Control over WiFi [ %-24s ]", t);
+  });
+  _systemRemoteOp.toggle([=]() {
+    zx_menu_remote_next();
   });
 #endif
   _systemOp.onPaint([=](PicoPen *pen){

@@ -17,6 +17,8 @@
 #define FJ_NET_DIAG 0
 #endif
 #include "FruitJamNet.h"
+#include "FruitJamNetWire.h"
+#include "FruitJamRemote.h"
 #include "FruitJamWifi.h"
 #include "ff.h"
 #include "pico/time.h"
@@ -159,7 +161,34 @@ static int fj_net_u16(const uint8_t* out, int count) {
 }
 
 static bool fj_net_can_ask(void) {
+  // A command of the remote control port on its way (FruitJamRemote.c): its reply first
+  if (!fj_remote_settle(FJ_NET_QUICK_US)) return false;
   return !J.pending && !J.drain;
+}
+
+// ---- For FruitJamRemote.c (FruitJamNetWire.h)
+
+bool fj_net_wire_free(void) { return !J.pending && !J.drain; }
+
+static bool fj_net_drain(uint32_t now) {
+  if (!J.drain) return false;
+  if (fj_nina_ready()) {
+    fj_nina_recv(J.drain, 0, 0, J.drain == FJ_NINA_GET_DATABUF_TCP ? FJ_NINA_OUT16 : 0, 1000);
+    J.drain = 0;
+  }
+  else if ((int32_t)(now - J.drainUntil) > 0) J.drain = 0;
+  return true;
+}
+
+void fj_net_wire_pump(void) { fj_net_drain(fj_ms()); }
+
+void fj_net_wire_late(uint8_t cmd) {
+  J.drain = cmd;
+  J.drainUntil = fj_ms() + 10000;
+}
+
+int fj_net_wire(uint8_t cmd, const FjNinaParam* in, int nin, uint8_t* out, uint32_t max, uint32_t flags, uint32_t us) {
+  return fj_net_quick_wait(cmd, in, nin, out, max, flags, us);
 }
 
 // Send a command the ESP works on; its reply is read in the poll, then the job goes to state next
@@ -296,7 +325,7 @@ static bool fj_net_begin(uint8_t kind, const char** why) {
 
 // ---- wifi.cfg
 
-static char* fj_net_cfg_value(char* t, const char* key) {
+char* fj_net_cfg_value(char* t, const char* key) {
   const size_t k = strlen(key);
   for (char* l = t; l && *l;) {
     char* e = strchr(l, '\n');
@@ -309,7 +338,7 @@ static char* fj_net_cfg_value(char* t, const char* key) {
   return 0;
 }
 
-static void fj_net_copy_line(char* out, uint32_t max, const char* v) {
+void fj_net_copy_line(char* out, uint32_t max, const char* v) {
   uint32_t o = 0;
   if (v) {
     while (*v && *v != '\n' && *v != '\r' && o + 1 < max) out[o++] = *v++;
@@ -323,7 +352,10 @@ static bool fj_net_cfg_read(char* ssid, uint32_t ssidMax, char* pass, uint32_t p
   if (!f) return false;
   char t[200];
   UINT n = 0;
-  if (f_open(f, FJ_NET_CFG, FA_READ) != FR_OK) return false;
+  ++fj_private_ok;
+  const FRESULT o = f_open(f, FJ_NET_CFG, FA_READ);
+  --fj_private_ok;
+  if (o != FR_OK) return false;
   f_read(f, t, sizeof(t) - 1, &n);
   f_close(f);
   t[n] = 0;
@@ -359,7 +391,9 @@ int fj_net_save(const char* ssid, const char* pass) {
   const int n = snprintf(t, sizeof(t), "ssid=%s\npass=%s\nhost=%s\nport=%u\n", s, p, J.cfgHost, (unsigned)J.cfgPort);
   memset(s, 0, sizeof(s));
   memset(p, 0, sizeof(p));
+  ++fj_private_ok;
   FRESULT r = f_open(f, FJ_NET_CFG, FA_CREATE_ALWAYS | FA_WRITE);
+  --fj_private_ok;
   if (r == FR_OK) {
     UINT w = 0;
     r = f_write(f, t, (UINT)n, &w);
@@ -387,6 +421,7 @@ void fj_net_boot(void) {
   J.bootMs = fj_ms();
   fj_net_cfg_read(0, 0, 0, 0);
   J.autoJoin = J.configured;
+  fj_remote_boot();
 }
 
 // ---- Jobs
@@ -425,6 +460,7 @@ bool fj_net_join(const char* ssid, const char* pass, const char** why) {
     strcpy(b, ssid);
     strcpy(b + 34, pass);
     fruitJamAudioResetShared();
+    fj_remote_esp_reset();
     J.joinSent = 0;
     J.st = J_JOIN_RESET;
     J.until = fj_ms() + 8000;
@@ -663,6 +699,7 @@ uint32_t fj_net_reads;
 #define fj_net_paced() (fj_nina_num < 302)
 #define fj_net_pace_steady_us FJ_NET_STEADY_US
 #endif
+bool fj_net_wire_paced(void) { return fj_net_paced(); }
 static uint32_t fj_pace_last_avail, fj_pace_since, fj_busy_since;
 // Error bytes to the count or state question of a GET, asked again ("wifi stats")
 static uint32_t fj_net_asked_again;
@@ -818,6 +855,7 @@ static void fj_net_step(void);
 void fj_net_poll(void) {
   const uint32_t t0 = time_us_32();
   fj_net_step();
+  fj_remote_step();
   const uint32_t t = time_us_32() - t0;
   if (t > fj_net_poll_max_us) fj_net_poll_max_us = t;
 }
@@ -831,14 +869,9 @@ uint32_t fj_net_poll_max(bool reset) {
 static void fj_net_step(void) {
   const uint32_t now = fj_ms();
   // A reply that came too late
-  if (J.drain) {
-    if (fj_nina_ready()) {
-      fj_nina_recv(J.drain, 0, 0, J.drain == FJ_NINA_GET_DATABUF_TCP ? FJ_NINA_OUT16 : 0, 1000);
-      J.drain = 0;
-    }
-    else if ((int32_t)(now - J.drainUntil) > 0) J.drain = 0;
-    return;
-  }
+  if (fj_net_drain(now)) return;
+  // The reply of the remote control port comes first (fj_remote_step reads it)
+  if (fj_remote_waits()) return;
   if (J.kind == FJ_NET_NONE) {
     // The NINA version, once the ESP has started: once a second, at most 20 times
     if (!fj_nina_num && fj_nina_asks < 20 && now - J.bootMs > 1500 && now - fj_nina_ask_ms >= 1000 && fj_nina_ready()) {

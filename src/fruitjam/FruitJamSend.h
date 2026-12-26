@@ -19,6 +19,7 @@ enum FjSend {
   FJ_SEND_STUCK  // The PC does not read
 };
 
+#ifdef __cplusplus
 class FjSendWatch {
   uint32_t _drops = 0;
   uint32_t _since = 0;
@@ -35,3 +36,4 @@ public:
     return ms - _since >= FJ_SEND_STUCK_MS ? FJ_SEND_STUCK : FJ_SEND_WAIT;
   }
 };
+#endif

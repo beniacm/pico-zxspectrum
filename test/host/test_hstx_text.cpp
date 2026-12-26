@@ -61,6 +61,7 @@ void hstx_set_fill(hstx_fill_t f) { fillFn = f; }
 void hstx_line_set(uint32_t n, const uint16_t* px, uint32_t kind) { sending[n & 1] = { px, kind }; }
 void hstx_line_repeat(uint32_t n) { sending[n & 1] = sending[(n - 1) & 1]; }
 uint32_t hstx_fill_next() { now += otherCost; display(); return fillNext; }
+bool hstx_line_far(uint32_t n, uint32_t lines) { now += otherCost; display(); return n >= fillNext && startOf(n) - LINE >= now + (uint64_t)lines * LINE; }
 uint32_t hstx_sent_lines() { return fillNext > 1 ? fillNext - 2 : 0; }
 bool hstx_restart_needed() { return false; }
 void hstx_restart() {}
@@ -70,10 +71,50 @@ bool set_sys_clock_khz(uint32_t, bool) { return true; }
 void sleep_ms(uint32_t) {}
 void pcw_prepare_scanvideo_scanline_80(struct scanvideo_scanline_buffer* sb, uint32_t, uint32_t) { sb->data[0] = 0xc001u | 0x155u << 16; sb->data[1] = 637; }
 
+// The Z80 as in fruitjam/FruitJamNext.cpp: it takes its lines at a pace of its own into a ring of 16, waits when that
+// is full, and stops once for a while (work of the main loop). The line source waits for its line while it may
+extern bool zx_hstx_can_wait();
+static bool z80On;
+static uint64_t z80At, z80StopAt, z80Stop;
+static uint32_t z80Line, z80Head, z80Tail, z80Late, z80First;
+static uint8_t z80Ring[16];
+#define Z80_LINES 311u    // of the 128K
+#define Z80_COST 3700u    // Cycles for a line: the 3.4 ms for a frame that the board shows in the 128K's menu
+static void z80Run() {
+  while (z80At <= now) {
+    if (z80StopAt && z80At >= z80StopAt) { z80At += z80Stop; z80StopAt = 0; continue; }
+    if (z80Line < 256) {
+      if (z80Head - z80Tail >= 16) { z80At = now + 1; return; }
+      z80Ring[z80Head++ % 16] = z80Line;
+    }
+    z80Line = z80Line + 1 < Z80_LINES ? z80Line + 1 : 0;
+    z80At += Z80_COST;
+  }
+}
+static void z80Wait(uint32_t nl) {
+  while (true) {
+    z80Run();
+    if (z80Head != z80Tail) {
+      const int32_t d = (int8_t)(uint8_t)(z80Ring[z80Tail % 16] - nl);
+      if (d <= 0) {
+        ++z80Tail;
+        if (d == 0) return;
+        continue;
+      }
+    }
+    if (!zx_hstx_can_wait()) {
+      // (not those of the start)
+      if (fillNext > z80First * 240) ++z80Late;
+      return;
+    }
+  }
+}
+
 // A line of the area: its number in all pixels
 static uint32_t source(uint32_t nl, uint32_t, uint16_t* px) {
   ++sourceCalls;
   asked[nl] = true;
+  if (z80On) z80Wait(nl);
   now += sourceCost;
   for (uint32_t i = 0; i < HSTX_PIXELS / 2; ++i) px[i] = 0x1000 + nl;
   return HSTX_PIXELS / 2;
@@ -164,7 +205,21 @@ static void test_case() {
 // The dearest line of the area (in cycles) with which the renderer still misses no line in 20 frames
 static uint32_t limitOf(uint32_t cost, const uint8_t* text) { return runFrames(0, 20, cost, text).missed; }
 
+// 720x480 with the Z80, which stops for us microseconds at line at of the frame: the lines drawn before it got there
+static uint32_t lateOf(uint32_t us, uint32_t at, const uint8_t* text) {
+  z80On = true;
+  z80First = 3;
+  z80Stop = (uint64_t)us * 336;
+  z80StopAt = (uint64_t)5 * 525 * LINE / 2 + (uint64_t)at * LINE;
+  runFrames(1, 8, 2500, text);
+  return z80Late;
+}
+
 int main(int argc, char** argv) {
+  if (argc > 1 && argv[1][0] == 'z') {   // z <us> <text> <at>: the late lines
+    if (argc > 4) { setUp(); printf("%u\n", (unsigned)lateOf(atoi(argv[2]), atoi(argv[4]), argv[3][0] == '1' ? bits : nullptr)); return 0; }
+    return 1;
+  }
   if (argc > 1 && argv[1][0] == 'm') {   // m <cost> <text>: the missed lines
     printf("%u\n", (unsigned)limitOf((uint32_t)atoi(argv[2]), argv[3][0] == '1' ? bits : (setUp(), nullptr)));
     return 0;
@@ -192,6 +247,19 @@ int main(int argc, char** argv) {
     }
     return lo;
   };
+  // 720x480, the Z80 stopped for 1.5 ms at any place of a frame: no line is drawn before it got there, text or not
+  // (the first three lines of the picture were given up before the blanking had begun)
+  uint32_t late = 0;
+  for (int text = 0; text < 2; ++text) for (int at = 0; at < 264; at += 8) {
+    snprintf(c, sizeof(c), "%s z 1500 %d %d", argv[0], text, at);
+    FILE* p = popen(c, "r");
+    unsigned n = 1;
+    if (fscanf(p, "%u", &n) != 1) n = 1;
+    pclose(p);
+    late += n;
+  }
+  printf("720x480, the Z80 stopped for 1.5 ms: %u lines late\n", (unsigned)late);
+  if (late) bad = 1;
   const uint32_t off = limit(0), on = limit(1);
   printf("dearest line of the area with no line missed: %u cycles without the text, %u with it\n", (unsigned)off, (unsigned)on);
   // (300 of the difference are what the test takes more for each line)

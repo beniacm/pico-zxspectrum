@@ -79,6 +79,9 @@ void hstx_line_set(uint32_t n, const uint16_t *px, uint32_t kind);
 void hstx_line_repeat(uint32_t n);
 uint32_t hstx_fill_next();               // The next line that will be filled
 uint32_t hstx_sent_lines();              // The lines that have gone out (counted as n)
+// True while line n (not filled yet) is filled only in this many line times or later. For the lines of the next
+// frame the blanking counts too, in which hstx_fill_next() stands still
+bool hstx_line_far(uint32_t n, uint32_t lines);
 // True when the output ran dry (the monitor lost the picture); hstx_restart() starts it again
 bool hstx_restart_needed();
 void hstx_restart();

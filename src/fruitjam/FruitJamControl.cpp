@@ -2226,12 +2226,12 @@ static void fj_download_poll() {
     const uint32_t want = space < sizeof(fj_buf) ? space : sizeof(fj_buf);
     if (f_read(&fj_file, fj_buf, want < fj_left ? want : fj_left, &r) != FR_OK || !r) { fj_left = 0; break; }
     fj_xcrc = fj_crc(fj_xcrc, fj_buf, r);
-    fj_left -= r;
 #if FJ_WIFI
     // (sent from fj_buf by itself; there is room again when all of it is with the ESP)
-    if (FJ_FAR) { fj_remote_send(fj_buf, r); return; }
+    if (FJ_FAR) { fj_left -= r; fj_remote_send(fj_buf, r); return; }
 #endif
     fj_out((const char*)fj_buf, r);
+    fj_left -= r;
   }
 #if FJ_WIFI
   if (FJ_FAR) {

@@ -6,7 +6,7 @@
 # Python 3 and pyserial (PYTHON=... for another Python). Everything is made in a temporary folder.
 H=$(cd "$(dirname "$0")" && pwd)
 T=$(mktemp -d)
-SAN="-fsanitize=address,undefined" sh "$H/build.sh" "$T" && ${PYTHON:-python3} "$H/remote_test.py" "$T"
+SAN="-fsanitize=address,undefined" sh "$H/build.sh" "$T" && ${PYTHON:-python3} "$H/remote_test.py" "$T" $1
 R=$?
 rm -rf "$T"
 exit $R

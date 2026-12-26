@@ -36,6 +36,9 @@ bool fj_remote_unsaved(void);
 void fj_remote_text(char* out, uint32_t max);
 // Sessions so far, a session open now
 void fj_remote_stats(uint32_t* sessions, bool* open);
+// Since the start: bytes from and to the PC, reads that gave less than was there, commands sent
+// again after an error byte of the ESP, the longest time without data in an upload (ms)
+void fj_remote_figures(uint32_t* in, uint32_t* out, uint32_t* shorts, uint32_t* again, uint32_t* gapMax);
 
 // May this command (and its first word, may be 0) come over WiFi?
 bool fj_remote_allows(const char* cmd, const char* word);

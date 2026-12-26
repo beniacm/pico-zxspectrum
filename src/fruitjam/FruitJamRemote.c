@@ -14,7 +14,8 @@
 
    One thing at a time goes to the ESP (R.op): a round of the main loop sends one command or reads
    one reply that is there, and waits for nothing. Only the reply that carries data is waited for
-   (a few ms at most, as in fj_net_recv). */
+   (a few ms at most, as in fj_net_recv). A command that got the ESP's error byte was not carried
+   out and is sent again. */
 #include "FruitJamRemote.h"
 #include "FruitJamNet.h"
 #include "FruitJamNetWire.h"
@@ -61,6 +62,10 @@ typedef struct {
   uint32_t ip;
   uint32_t opUntil, wakeMs, statusMs, acceptMs, listensMs, availMs, stateMs, activeMs, candMs, helloMs, doorMs;
   uint32_t steadyUs;
+  uint8_t errRow;        // error bytes one after the other
+  // For "remote": bytes of the sessions from and to the PC, reads that gave less than was there,
+  // commands sent again after an error byte, the longest time without data in an upload
+  uint32_t in, out, shorts, again, gapMs, gapMax;
 } FjRemote;
 
 static FjRemote R;
@@ -237,7 +242,16 @@ static bool steady(uint16_t avail) {
   return now - R.steadyUs >= 8000;
 }
 
-// Read at most n waiting bytes to buf + 2 (buf gets their count); the count, or -1
+// The ESP's error byte: it did not understand the command and did nothing (CommandHandlerClass::
+// handle), so the same command can go again. Seen about once in 100,000 commands. False: too often
+static bool once_more(int r) {
+  if (r != FJ_NINA_EERR) return false;
+  ++R.again;
+  return ++R.errRow < 8;
+}
+
+// Read at most n waiting bytes to buf + 2 (buf gets their count); the count (0 too when it is to
+// be asked again), or -1
 static int read_sock(uint8_t sock, uint8_t* buf, uint32_t n) {
   if (n > FJ_REMOTE_CHUNK) n = FJ_REMOTE_CHUNK;
   const uint8_t len[2] = { (uint8_t)n, (uint8_t)(n >> 8) };
@@ -245,7 +259,10 @@ static int read_sock(uint8_t sock, uint8_t* buf, uint32_t n) {
   const int r = fj_net_wire(FJ_NINA_GET_DATABUF_TCP, p, 2, buf, n + 2, FJ_NINA_IN16 | FJ_NINA_OUT16, 300000);
   uint32_t got = 0;
   R.steadyN = 0;
+  if (once_more(r)) return 0;
   if (r <= 0 || !fj_nina_param(buf, r, 0, &got) || got > n) return -1;
+  if (got < n) ++R.shorts;
+  R.in += got;
   return (int)got;
 }
 
@@ -257,6 +274,8 @@ static void on_reply(void) {
   R.op = O_NONE;
   const int r = fj_nina_recv(cmd, o, sizeof(o), 0, 1000);
   const uint8_t* p = r > 0 ? fj_nina_param(o, r, 0, &l) : 0;
+  const bool again = once_more(r);
+  if (r > 0) R.errRow = 0;
   // No answer that can be read: a question is asked again later (NINA 3.4.0 sends an error byte
   // now and then), but nobody knows what became of data that was sent
   const int v = p && l ? (l > 1 ? p[0] | (p[1] << 8) : p[0]) : -1;
@@ -303,9 +322,11 @@ static void on_reply(void) {
       break;
     case O_SEND:
       if (R.sendDrop) { R.sendDrop = 0; break; }
+      if (again) break;   // (the same piece goes again)
       if (v <= 0 || (uint32_t)v > R.opN || R.sess != R.opSock) { drop_session(true); break; }
       R.txp += v;
       R.txn -= (uint32_t)v;
+      R.out += (uint32_t)v;
       R.activeMs = now;
       break;
     case O_AVAIL: {
@@ -327,6 +348,9 @@ static void on_reply(void) {
       R.rxN += (uint16_t)got;
       break;
     }
+    case O_STOP:
+      if (again) R.stops |= (uint16_t)(1u << R.opSock);
+      break;
     case O_STATE:
       // Gone; what it sent last is read first (it may have come since the last question)
       if (v >= 0 && v != 4 && R.sess == R.opSock) R.gone = 1;
@@ -356,7 +380,7 @@ static void on_reply(void) {
       break;
     }
     case O_HELLO_SEND:
-      if (R.cand != R.opSock) break;
+      if (R.cand != R.opSock || again) break;
       if (v <= 0 || v > R.helloN - R.helloAt) { drop_cand(); break; }
       R.helloAt += (uint8_t)v;
       if (R.helloAt >= R.helloN) hello_done();
@@ -475,7 +499,9 @@ void fj_remote_step(void) {
       ask_sock(O_STATE, FJ_NINA_GET_CLIENT_STATE_TCP, R.sess);
       return;
     }
-    if (due(R.availMs, now) && !(R.raw && R.avail)) {
+    // (In an upload it is asked in every round, so what is to be sent goes first: "READY" waits
+    // here when the file took longer to open than the time to the next question)
+    if (due(R.availMs, now) && !(R.raw && (R.avail || R.txn || R.txFill))) {
       R.availMs = now + (R.raw ? 0 : R.busy ? 50 : now - R.activeMs < 1000 ? 5 : 20);
       ask_sock(O_AVAIL, FJ_NINA_AVAIL_DATA_TCP, R.sess);
       return;
@@ -498,7 +524,24 @@ void fj_remote_step(void) {
 bool fj_remote_connected(void) { return R.gen && R.sess != NO_SOCK && R.bound == R.gen; }
 uint32_t fj_remote_session(void) { return R.bound; }
 uint32_t fj_remote_drops(void) { return R.drops; }
-void fj_remote_busy(bool busy, bool raw) { R.busy = busy; R.raw = raw; }
+static void gap(void) {
+  const uint32_t now = fj_ms();
+  if (now - R.gapMs > R.gapMax) R.gapMax = now - R.gapMs;
+  R.gapMs = now;
+}
+void fj_remote_busy(bool busy, bool raw) {
+  if (raw && !R.raw) R.gapMs = fj_ms();
+  if (!raw && R.raw) gap();
+  R.busy = busy;
+  R.raw = raw;
+}
+void fj_remote_figures(uint32_t* in, uint32_t* out, uint32_t* shorts, uint32_t* again, uint32_t* gapMax) {
+  *in = R.in;
+  *out = R.out;
+  *shorts = R.shorts;
+  *again = R.again;
+  *gapMax = R.gapMax;
+}
 void fj_remote_close(void) { drop_session(true); }
 
 char* fj_remote_line(void) {
@@ -638,6 +681,7 @@ uint32_t fj_remote_read(uint8_t* buf, uint32_t n, uint32_t room, bool front) {
     if (got > 0) memmove(buf, buf + 2, (uint32_t)got);
   }
   if (got < 0) { drop_session(true); return 0; }
+  if (got) gap();
   R.activeMs = fj_ms();
   return (uint32_t)got;
 }

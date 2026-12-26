@@ -454,8 +454,11 @@ def tool():
     b.end()
 
 
-connect()
-refused()
+if not QUICK:
+    connect()
+    refused()
+
+
 def lost():
     """A piece of an upload that never comes (what NINA 3.1.0 can do): an error, never a wrong file."""
     b = Board(FAKE_LOSE_AT=20)
@@ -468,6 +471,43 @@ def lost():
     b.end()
 
 
+def slow():
+    """What a real card and a real ESP do (seen on a board): a file takes a while to open for
+    writing, so "READY" is still to be sent when the upload has begun; error bytes for commands."""
+    b = Board(FAKE_SLOW=30)
+    d = os.urandom(300000)
+    j = b.far()
+    ok = 0
+    for i in range(6):
+        try:
+            j.upload(d, '/zxspectrum/f.bin')
+            ok += j.download('/zxspectrum/f.bin') == d
+        except (RuntimeError, OSError, TimeoutError) as e:
+            print('     try %d: %s' % (i, e))
+            j.s.close()
+            j = b.far()
+    check(ok == 6, 'a card that is slow to open a file: %d of 6 uploads and downloads in one session' % ok)
+    b.end()
+    b = Board(FAKE_ERR=23, FAKE_NOPACE=1)
+    j = b.far()
+    ok = 0
+    for i in range(6):
+        try:
+            j.upload(d, '/zxspectrum/f.bin')
+            ok += j.download('/zxspectrum/f.bin') == d
+        except (RuntimeError, OSError, TimeoutError) as e:
+            print('     try %d: %s' % (i, e))
+            j.s.close()
+            j = b.far()
+    f = j.cmd('remote')[1].split()
+    check(int(f[f.index('sent_again') + 1]) > 20, 'the figures: %s' % ' '.join(f))
+    check(ok == 6 and len(j.cmd('status')) == 31, 'an error byte for one of 23 commands: %d of 6, the session stays' % ok)
+    b.end()
+
+
+slow()
+if QUICK:
+    sys.exit(1 if bad else 0)
 lost()
 transfers('NINA 3.4.0', FAKE_NOPACE=1, FAKE_ERR=997)
 n = transfers('NINA 3.1.0', 2 << 20, FAKE_NINA='3.1.0', FAKE_LOSE=1)

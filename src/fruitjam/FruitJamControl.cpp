@@ -1638,6 +1638,10 @@ static void __attribute__((noinline)) fj_cmd_remote(char* s) {
   fj_remote_stats(&n, &open);
   fj_printf("remote %s: %s session %s sessions %lu drops %lu%s\n", fj_remote_is_on() ? "on" : "off", t,
     open ? "open" : "none", (unsigned long)n, (unsigned long)fj_remote_drops(), fj_remote_unsaved() ? " (not saved)" : "");
+  uint32_t g[5];
+  fj_remote_figures(&g[0], &g[1], &g[2], &g[3], &g[4]);
+  fj_printf("remote bytes_in %lu bytes_out %lu short_reads %lu sent_again %lu longest_gap_ms %lu\n",
+    (unsigned long)g[0], (unsigned long)g[1], (unsigned long)g[2], (unsigned long)g[3], (unsigned long)g[4]);
   fj_ok();
 }
 

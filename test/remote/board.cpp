@@ -9,8 +9,8 @@
      (CommandHandler.cpp of 3.1.0 and 3.4.0) and whose sockets are real ones on 127.0.0.1;
    - the card is a folder.
    board <folder>; environment: FAKE_NINA (3.4.0), FAKE_LOSE (1: a segment is lost when the socket
-   is read while more comes in, as 3.1.0 does), FAKE_LOSE_AT (in the n-th big read), FAKE_ERR (one of so many questions gets an error
-   byte), FAKE_FULL (bytes the card takes), FAKE_NOPACE. SIGUSR1: the WiFi goes or comes back. SIGUSR2: the ESP is
+   is read while more comes in, as 3.1.0 does), FAKE_LOSE_AT (in the n-th big read), FAKE_ERR (one of so many commands gets an error
+   byte), FAKE_FULL (bytes the card takes), FAKE_SLOW (ms to open a file for writing), FAKE_NOPACE. SIGUSR1: the WiFi goes or comes back. SIGUSR2: the ESP is
    reset. The end of the output has the figures (on SIGTERM). */
 #include <arpa/inet.h>
 #include <errno.h>
@@ -44,7 +44,7 @@
 // ---- The card
 
 static const char* root;
-static uint32_t card_full = 0xffffffffu;
+static uint32_t card_full = 0xffffffffu, card_slow;
 static void where(char* o, const char* p) {
   // As FatFs: '\' is '/', dots and spaces at the end of a name do not count, and no more '/'
   int n = snprintf(o, 600, "%s/%s", root, p);
@@ -59,6 +59,7 @@ FRESULT f_open(FIL* fp, const TCHAR* path, BYTE mode) {
   struct stat st;
   const bool there = !stat(p, &st);
   if (there && S_ISDIR(st.st_mode)) return FR_NO_FILE;
+  if (mode & FA_WRITE) usleep(card_slow * 1000);   // (a real card: the clusters of a file that is written over are freed)
   if (mode & FA_CREATE_NEW) { if (there) return FR_EXIST; fp->f = fopen(p, "w+b"); }
   else if (mode & FA_CREATE_ALWAYS) fp->f = fopen(p, "w+b");
   else fp->f = fopen(p, mode & FA_WRITE ? "r+b" : "rb");
@@ -185,6 +186,8 @@ static void esp_command() {
   const uint8_t cmd = c[1];
   ++cmds_of[cmd];
   wire.pos = 0;
+  // (as CommandHandlerClass::handle: with this answer the command was not carried out)
+  if (err_every && ++questions % err_every == 0) { wire.reply[0] = 0xef; wire.reply[1] = 0; wire.reply[2] = 0xee; wire.replyN = 3; return; }
   switch (cmd) {
     case FJ_NINA_GET_CONN_STATUS: answer1(cmd, esp_joined ? FJ_WL_CONNECTED : FJ_WL_DISCONNECTED); break;
     case FJ_NINA_GET_IPADDR: { const uint8_t ip[4] = { 192, 0, 2, 10 }; answer(cmd, ip, 4); break; }
@@ -237,7 +240,6 @@ static void esp_command() {
     }
     case FJ_NINA_AVAIL_DATA_TCP: {
       const int s = c[4];
-      if (err_every && ++questions % err_every == 0) { wire.reply[0] = 0xef; wire.reply[1] = 0; wire.reply[2] = 0xee; wire.replyN = 3; break; }
       uint16_t v = 0;
       if (sk[s].mode && sk[s].lfd >= 0) {
         v = 255;
@@ -402,6 +404,7 @@ int main(int, char** v) {
   nopace = getenv("FAKE_NOPACE") != 0;
   if ((e = getenv("FAKE_LOSE_AT"))) lose_at = atoi(e);
   if ((e = getenv("FAKE_ERR"))) err_every = (unsigned)atoi(e);
+  if ((e = getenv("FAKE_SLOW"))) card_slow = (uint32_t)atol(e);
   if ((e = getenv("FAKE_FULL"))) card_full = (uint32_t)atol(e);
   signal(SIGUSR1, [](int) { sig_wifi = 1; });
   signal(SIGUSR2, [](int) { sig_reset = 1; });

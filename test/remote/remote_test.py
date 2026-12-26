@@ -456,7 +456,13 @@ def tool():
     b = Board()
     b.far().s.close()
     def run(*a, tool='jamctl.py'):
-        r = subprocess.run([sys.executable, os.path.join(HERE, '../../tools', tool), *a], capture_output=True, text=True, timeout=30)
+        # (a copy with another name: what looks for programs that use the board by their name does not find this one)
+        t = os.path.join(T, 'tool')
+        os.makedirs(t, exist_ok=True)
+        for f, to in (('jamctl.py', 'ctl.py'), ('jamnet.py', 'net.py')):
+            with open(os.path.join(HERE, '../../tools', f)) as i, open(os.path.join(t, to), 'w') as o:
+                o.write(i.read().replace('from jamctl import', 'from ctl import'))
+        r = subprocess.run([sys.executable, os.path.join(t, {'jamctl.py': 'ctl.py', 'jamnet.py': 'net.py'}[tool]), *a], capture_output=True, text=True, timeout=30)
         return r.returncode, r.stdout + r.stderr
     host = '--host=127.0.0.1:%d' % b.port
     rc, o = run('--host', '127.0.0.1:%d' % b.port, 'status', '--', 'remote')

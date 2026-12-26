@@ -801,6 +801,9 @@ How it behaves:
 
 - USB works at the same time. The commands of both are done one after the other: while a
   transfer of one runs, the other waits.
+- While an `upload`, a `download` or a `dump` runs the emulated machine stands still, over WiFi as over USB,
+  and goes on where it was afterwards. This is by design: the transfer has the time of the main loop, and
+  the card, for itself.
 - One connection at a time. A new one takes the place of an idle or dead one; while a transfer
   runs it is told `ERR busy`.
 - When the connection ends in the middle of a transfer the board stops it: at once, or after at
@@ -844,7 +847,8 @@ asks before it replaces it. The page comes from the board; the browser loads not
   full the page says so and the part is deleted.
 - Names keep only plain characters; the page puts `_` for others.
 - Do not replace a file that is in use, such as a tape that plays.
-- The emulator stands still while a file comes, as with `upload`.
+- The emulated machine stands still while a file comes, and goes on where it was when the file is there. This is by
+  design, as with `upload`: the transfer has the time of the main loop, and the card, for itself.
 - One transfer at a time. While one runs, or a download or search, a browser is told `busy` and the
   page tries again every 2 s. While a file comes from a browser, a new connection of `jamctl.py`
   is told `ERR busy`; one that was open already stays open, and its next command is
@@ -861,7 +865,7 @@ body, with a `Content-Length`. The CRC-32 is in hex. The answers are short texts
 The code is in `FruitJamRemote.c` (a step of the main loop sends one command to the ESP or reads
 one reply, and does not wait for the ESP), `FruitJamWeb.c` (the page and the requests of a browser)
 and `FruitJamControl.cpp`. They take about 1.5 KB
-of RAM. `sh test/remote/run.sh` tests it on the PC: the code of the image with a fake ESP, a USB
+of RAM. `sh test/remote/hosttests.sh` tests it on the PC: the code of the image with a fake ESP, a USB
 port and a card made of files, driven by `tools/jamctl.py`.
 
 ## Several images in the flash: the boot chooser
@@ -1643,7 +1647,7 @@ A host test of the HDMI sound blocks (gcc and Python 3) builds `FruitJamHdmiAudi
 decodes whole frames of its output as a sink would, and checks that single flipped bits are
 found: `sh test/hdmiaudio/run.sh`.
 
-A host test of the control port over WiFi (gcc, Python 3 and pyserial): `sh test/remote/run.sh`.
+A host test of the control port over WiFi (gcc, Python 3 and pyserial): `sh test/remote/hosttests.sh`.
 
 A host test of the downloader (gcc and Python 3, no board and no network): `sh test/net/run.sh`
 (port 8791, or `PORT=...`). It builds `FruitJamNet.c`, `FruitJamWifi.c` and `FruitJamHttp.c`

@@ -46,6 +46,7 @@ void zx_menu_stats_next();
 #ifdef ZX_MENU_WIFI
 // From the board (FruitJamControl.cpp): the control port over WiFi
 void zx_menu_remote_text(char* out, uint32_t max);
+void zx_menu_net_text(char* out, uint32_t max);
 void zx_menu_remote_next();
 void zx_menu_remote_save();
 #endif
@@ -302,6 +303,12 @@ ZxSpectrumMenu::ZxSpectrumMenu(
        (m ? "1" : "0")
        );
 
+#ifdef ZX_MENU_WIFI
+    // The address of the board in the network and the control port (from memory: nothing is asked for it)
+    char net[80];
+    zx_menu_net_text(net, sizeof(net));
+    pen->printAtF(0, 2, false, "%-*s", SZ_FRAME_COLS - 2, net);
+#else
     // The longest line of the layers of the Next, against the time that it is shown for: each
     // line of the picture is two lines of the VGA display, 64 us in both modes. Only the VGA
     // renderer sets it.
@@ -313,6 +320,7 @@ ZxSpectrumMenu::ZxSpectrumMenu(
     else {
       pen->printAtF(0, 2, false, "%-*s", SZ_FRAME_COLS - 2, "");
     }
+#endif
     _devices.repaint();
   });
   

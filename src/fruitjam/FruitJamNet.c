@@ -940,6 +940,7 @@ static void fj_net_step(void) {
       else if ((int32_t)(fj_ms() - J.until) > 0) fj_net_finish(-1, "the ESP does not answer");
       break;
     case J_JOIN_REPLY:
+      fj_remote_look();
       fj_net_finish(fj_net_byte0(b, J.reply) == 1 ? 0 : -1, "the ESP did not take the network");
       break;
     case J_SCAN_REPLY:

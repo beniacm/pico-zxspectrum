@@ -7,7 +7,7 @@ I="-I$H/shim -I$H/../net/shim -I$SRC -DFJ_WIFI=1"
 python3 "$H/mkboard.py" "$SRC/FruitJamControl.cpp" "$T/control.inc" || exit 1
 # The guard of the card, without its second half (the lists of the menu)
 sed '/^\/\* The lists of the menu make/,$d' "$SRC/FruitJamFsGuard.c" > "$T/guard.c"
-for f in FruitJamRemote FruitJamNet FruitJamWifi FruitJamHttp; do
+for f in FruitJamRemote FruitJamWeb FruitJamNet FruitJamWifi FruitJamHttp; do
   gcc -g -O2 -Wall -Wextra $SAN $I -c -o "$T/$f.o" "$SRC/$f.c" || exit 1
 done
 gcc -g -O2 -Wall $SAN $I -c -o "$T/guard.o" "$T/guard.c" || exit 1

@@ -40,6 +40,7 @@
 #include "FruitJamNet.h"
 #include "FruitJamWifi.h"
 #include "FruitJamRemote.h"
+#include "FruitJamWeb.h"
 
 // ---- The card
 
@@ -79,7 +80,7 @@ FRESULT f_write(FIL* fp, const void* b, UINT n, UINT* w) {
 FRESULT f_lseek(FIL* fp, FSIZE_t o) { fseek(fp->f, (long)o, SEEK_SET); return FR_OK; }
 FRESULT f_truncate(FIL* fp) { fflush(fp->f); return ftruncate(fileno(fp->f), ftell(fp->f)) ? FR_DISK_ERR : FR_OK; }
 FRESULT f_unlink(const TCHAR* path) { char p[700]; where(p, path); return remove(p) ? FR_NO_FILE : FR_OK; }
-FRESULT f_rename(const TCHAR* a, const TCHAR* b) { char p[700], q[700]; where(p, a); where(q, b); return rename(p, q) ? FR_NO_FILE : FR_OK; }
+FRESULT f_rename(const TCHAR* a, const TCHAR* b) { char p[700], q[700]; where(p, a); where(q, b); struct stat st; if (!stat(q, &st)) return FR_EXIST; return rename(p, q) ? FR_NO_FILE : FR_OK; }
 FRESULT f_mkdir(const TCHAR* path) { char p[700]; where(p, path); return mkdir(p, 0755) ? (errno == EEXIST ? FR_EXIST : FR_NO_FILE) : FR_OK; }
 FRESULT f_stat(const TCHAR* path, FILINFO* fi) {
   char p[700];
@@ -87,6 +88,7 @@ FRESULT f_stat(const TCHAR* path, FILINFO* fi) {
   struct stat st;
   if (stat(p, &st)) return FR_NO_FILE;
   fi->fsize = (FSIZE_t)st.st_size;
+  fi->fattrib = S_ISDIR(st.st_mode) ? AM_DIR : 0;
   return FR_OK;
 }
 FRESULT f_opendir(FF_DIR* d, const TCHAR* path) { char p[700]; where(p, path); snprintf(d->path, sizeof(d->path), "%.299s", p); d->d = opendir(p); return d->d ? FR_OK : FR_NO_FILE; }
@@ -430,6 +432,16 @@ int main(int, char** v) {
     if (sig_wifi) { sig_wifi = 0; esp_joined = !esp_joined; }
     if (sig_reset) { sig_reset = 0; esp_reset(); esp_joined = true; }
     const bool held = fj_control_poll();
+    // The line of the menu, each time it changes, to menu.txt
+    static char line[80];
+    char now[80];
+    zx_menu_net_text(now, sizeof(now));
+    if (strcmp(now, line)) {
+      strcpy(line, now);
+      char p[700];
+      snprintf(p, sizeof(p), "%s/menu.txt", root);
+      if (FILE* m = fopen(p, "a")) { fprintf(m, "%s\n", line); fclose(m); }
+    }
     if (!held) usleep(200);   // the emulator
     ++n;
   }

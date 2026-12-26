@@ -8,7 +8,11 @@
    network can use it (docs/next/fruitjam.md).
 
    A connection starts with the line "JAM-REMOTE 1" from the PC; the board answers
-   "JAM-REMOTE 1 ready", or "ERR ..." and the close. After that all is as on USB. */
+   "JAM-REMOTE 1 ready", or "ERR ..." and the close. After that all is as on USB.
+
+   While it is on there is also a page for a browser on port 80 (the line "http=80" of remote.cfg,
+   0: none) that sends files to the card, see FruitJamWeb.h. One request of it is a session of its
+   own; an idle session of the control port waits meanwhile. */
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
@@ -34,6 +38,9 @@ bool fj_remote_save(void);
 bool fj_remote_unsaved(void);
 // "off", "waits for WiFi", "192.0.2.10:2350", ... for the menu and "remote"
 void fj_remote_text(char* out, uint32_t max);
+// "WiFi 192.0.2.10:2350", "WiFi 192.0.2.10, control off", "WiFi: not joined": from what is known,
+// nothing is asked for it
+void fj_remote_net_text(char* out, uint32_t max);
 // Sessions so far, a session open now
 void fj_remote_stats(uint32_t* sessions, bool* open);
 // Since the start: bytes from and to the PC, reads that gave less than was there, commands sent
@@ -71,8 +78,14 @@ void fj_remote_take(void);
 // bytes before buf may be used for a moment
 uint32_t fj_remote_read(uint8_t* buf, uint32_t n, uint32_t room, bool front);
 // Each round: a transfer or a job of the session runs (no other session takes its place);
-// raw: it is an upload
-void fj_remote_busy(bool busy, bool raw);
+// raw: it is an upload; taken: something runs, of the session or not: no request of a browser now
+void fj_remote_busy(bool busy, bool raw, bool taken);
+// A request of a browser has come and is the session now (true once for each)
+bool fj_remote_web(void);
+// The board as the browser must name it (out: 16 bytes); the port
+uint32_t fj_remote_web_host(char* out);
+// The buffer of the command lines (FJ_REMOTE_LINE bytes), free while a request runs
+char* fj_remote_web_buf(void);
 void fj_remote_close(void);
 // Close it once all that was said has left; and wait for that (a restart follows)
 void fj_remote_end(void);
@@ -85,6 +98,8 @@ void fj_remote_step(void);
 // Wait at most us for the reply of a command of this file; false: it did not come
 bool fj_remote_settle(uint32_t us);
 bool fj_remote_waits(void);
+// A network was joined: its state is of interest, also when the port is off
+void fj_remote_look(void);
 // The ESP was reset: its sockets are gone
 void fj_remote_esp_reset(void);
 

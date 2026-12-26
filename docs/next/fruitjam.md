@@ -765,7 +765,11 @@ without the USB cable (flashing still needs it):
     jamctl.py --host 192.0.2.10 upload game.nex /zxspectrum/nex/game.nex -- load /zxspectrum/nex/game.nex
     jamnet.py --host 192.0.2.10:2350 dl search dizzy
 
-(192.0.2.10 stands for the address of your board; the menu shows it.)
+(192.0.2.10 stands for the address of your board; the third line of the menu shows it, with the
+port: `WiFi 192.0.2.10:2350`. When the control port is off the line says `WiFi 192.0.2.10, control
+off`, without a network `WiFi: not joined`. It never shows the network's name.)
+
+The same switch turns on [a page for files from a browser](#files-from-a-browser).
 
 **It is off until you switch it on**, in one of these ways:
 
@@ -773,7 +777,8 @@ without the USB cable (flashing still needs it):
   once the board is in the network. It counts until the board is switched off; Settings, Save
   keeps it;
 - a file `/zxspectrum/remote.cfg` on the card with the line `remote=on`, and if you like a line
-  `port=2350` (the port when there is none);
+  `port=2350` (the port when there is none) and `http=80` (the port of the page for files; `http=0`:
+  no page);
 - by USB: `jamctl.py remote on` (for this run) or `jamctl.py remote on save`. `remote on 2351`
   takes another port, `remote off` switches it off, `remote` alone shows the state.
 
@@ -781,7 +786,7 @@ The board must be in a network first (`wifi.cfg`, see [The downloader](#the-down
 
 **There is no password.** While it is on, everybody in the same network can do with the board
 what you can: press keys, read and delete files in `/zxspectrum`, read the whole card, see the
-picture, restart it. Nothing is encrypted either: who can listen in the network can read what
+picture, restart it, and send files to the card from a browser. Nothing is encrypted either: who can listen in the network can read what
 goes over it. It is meant for a home network you trust. Switch it off in any other network, and
 do not forward its port from the internet.
 
@@ -805,6 +810,11 @@ How it behaves:
   The board reads with pauses there; if a piece is still lost, the upload ends with an error and
   an empty file, never with a wrong one. Send it again.
 - A command line has at most 639 characters (1023 over USB).
+- The ESP answers about one command in 100,000 with an error byte. It has not carried that command
+  out, and the board sends it again.
+- `jamctl.py remote` has a second line with figures since the start: `bytes_in` and `bytes_out` of the
+  connections, `short_reads` (the ESP gave less than it had announced), `sent_again` (after an
+  error byte) and `longest_gap_ms` (the longest time without data in an upload; at 5000 it ends).
 - When it is switched off after it was on, the ESP still answers on the port until the next
   restart, but the board closes each connection at once.
 - When the board joins another network with NINA below 3.4.0 the ESP is reset, and a connection ends.
@@ -813,8 +823,44 @@ For other programs: connect, send the line `JAM-REMOTE 1`, wait for `JAM-REMOTE 
 all is as on the USB port. The first line is not a login. It keeps out what was not made for this
 port, such as a web page that makes your browser send a form there.
 
+### Files from a browser
+
+While the control port over WiFi is on, `http://192.0.2.10/` (the address of your board, as the menu
+shows it) is a page that sends files to the card: choose a folder, then drop files on the page or
+pick them. They go one by one, each with its progress. If a file of that name is there, the page
+asks before it replaces it. The page comes from the board; the browser loads nothing from the internet.
+
+- Files go into `/zxspectrum` and folders in it; a folder that is not there is made. `wifi.cfg`,
+  `remote.cfg`, `fruitjam.cfg` and names that start with a dot are refused in every spelling. The
+  page has no list of the card and gives no file out.
+- There is no login: what is said about the control port above counts for the page too. The board
+  answers only requests made to its own address, and refuses those that come from the page of
+  another site.
+- A file is written as `name.part` and gets its name when it is whole and its CRC-32 is right. Until
+  then the old file of that name stays. A broken upload leaves nothing, and the page tries again up to
+  three times. (If the power goes in the middle, the `.part` file stays; the next upload of that
+  name writes over it. Names that end in `.part` are not taken.)
+- The free room is not checked first, because on a large card that can take long. When the card is
+  full the page says so and the part is deleted.
+- Names keep only plain characters; the page puts `_` for others.
+- Do not replace a file that is in use, such as a tape that plays.
+- The emulator stands still while a file comes, as with `upload`.
+- One transfer at a time. While one runs, or a download or search, a browser is told `busy` and the
+  page tries again every 2 s. While a file comes from a browser, a new connection of `jamctl.py`
+  is told `ERR busy`; one that was open already stays open, and its next command is
+  answered when the browser's request is done. With a large file that can be later than the
+  time `jamctl.py` waits for an answer; it then ends with a timeout, and the command may still be
+  carried out.
+
+For scripts: `GET /ask?dir=/zxspectrum/tapes&name=game.tap&size=N&crc=XXXXXXXX` says if the file may come
+(200, or 409 when it is there; then add `&replace=1`), and `PUT /up?` with the same values takes it as the
+body, with a `Content-Length`. The CRC-32 is in hex. The answers are short texts.
+
+### How it is made
+
 The code is in `FruitJamRemote.c` (a step of the main loop sends one command to the ESP or reads
-one reply, and does not wait for the ESP) and `FruitJamControl.cpp`. It takes 1384 bytes
+one reply, and does not wait for the ESP), `FruitJamWeb.c` (the page and the requests of a browser)
+and `FruitJamControl.cpp`. They take about 1.5 KB
 of RAM. `sh test/remote/run.sh` tests it on the PC: the code of the image with a fake ESP, a USB
 port and a card made of files, driven by `tools/jamctl.py`.
 
@@ -1403,7 +1449,8 @@ On one network with one access point, on 21 December, with the next-jam-3 releas
 - Listening to the sound on headphones (only the samples were measured).
 - HDMI sound on a monitor's or a TV's own speakers. The only sink was one USB capture card.
 - Any board other than the one Fruit Jam.
-- The control port over WiFi (next20) on a board. It was tested on the PC, with a fake ESP.
+- The page for files from a browser (next20) on a board, and in a real browser. It was tested on the
+  PC, with a fake ESP and its script run by node.
 - HTTPS: the downloader has none, and the service is plain HTTP.
 - `.nex` files and `.z80` snapshots downloaded through the window were not loaded on the board.
   Only tapes were. A `.nex` from the window goes through the menu's own `.nex` load, as from the

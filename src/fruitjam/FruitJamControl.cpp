@@ -34,6 +34,7 @@ extern "C" uint32_t hstx_check(uint32_t *fifoStat);
 #include "FruitJamNet.h"
 #include "FruitJamWifi.h"
 #include "FruitJamRemote.h"
+#include "FruitJamWeb.h"
 #endif
 #include "ff.h"
 #include "hardware/xip_cache.h"
@@ -170,7 +171,7 @@ static void fj_make_folders(const char* path) {
 // ---- The state of the transfers
 
 #if FJ_WIFI
-enum FjMode { FJ_LINE, FJ_UPLOAD, FJ_DOWNLOAD, FJ_DUMP, FJ_NET };
+enum FjMode { FJ_LINE, FJ_UPLOAD, FJ_DOWNLOAD, FJ_DUMP, FJ_NET, FJ_WEB };
 // Lines are read as commands (in FJ_NET only a few are taken)
 #define FJ_READS_LINES(m) ((m) == FJ_LINE || (m) == FJ_NET)
 #else
@@ -1394,13 +1395,13 @@ static void __attribute__((noinline)) fj_cmd_fsguard() {
 
 // (A screen dump uses neither the buffer nor the file, so it may run during a job)
 extern "C" uint8_t* fj_control_net_buffer(uint32_t* size) {
-  if (fj_mode == FJ_UPLOAD || fj_mode == FJ_DOWNLOAD) return 0;
+  if (fj_mode == FJ_UPLOAD || fj_mode == FJ_DOWNLOAD || fj_mode == FJ_WEB) return 0;
   *size = sizeof(fj_buf);
   return fj_buf;
 }
 
 extern "C" void* fj_control_net_file(void) {
-  if (fj_mode == FJ_UPLOAD || fj_mode == FJ_DOWNLOAD) return 0;
+  if (fj_mode == FJ_UPLOAD || fj_mode == FJ_DOWNLOAD || fj_mode == FJ_WEB) return 0;
   return &fj_file;
 }
 
@@ -2160,6 +2161,134 @@ static void fj_upload_poll() {
     if (FJ_FAR && fj_link_connected()) fj_remote_end();
   }
 }
+
+// ---- A request of a browser (FruitJamWeb.h): its head into fj_buf, then the file
+
+static FjWeb fj_web;
+static bool fj_web_file;      // the head was read: the file comes
+
+static void fj_web_say(uint32_t code, const char* text) {
+  char t[256];
+  const uint32_t n = fj_web_answer(t, sizeof(t), code, text);
+  fj_out(t, n < sizeof(t) ? n : sizeof(t) - 1);
+  fj_remote_end();
+  fj_mode = FJ_LINE;
+}
+
+// The file while it comes: the name is that of the file with FJ_WEB_PART
+static void __attribute__((noinline)) fj_web_part(char* t) {
+  strcpy(t, fj_remote_web_buf());
+  strcat(t, FJ_WEB_PART);
+}
+
+// The file has not come whole: nothing of it stays
+static void __attribute__((noinline)) fj_web_drop() {
+  char t[FJ_WEB_PATH + 8];
+  fj_web_part(t);
+  f_close(&fj_file);
+  f_unlink(t);
+}
+
+static void __attribute__((noinline)) fj_web_done() {
+  char t[FJ_WEB_PATH + 8];
+  char* path = fj_remote_web_buf();
+  if (fj_buf_n && !fj_upload_bad) fj_upload_write();
+  if (fj_xcrc != fj_web.crc || fj_upload_bad) {
+    fj_web_drop();
+    if (fj_upload_bad) fj_web_say(507, "cannot write the file (is the card full?)");
+    else {
+      snprintf(t, sizeof(t), "a piece was lost, crc %08lx", (unsigned long)fj_xcrc);
+      fj_web_say(422, t);
+    }
+    return;
+  }
+  fj_web_part(t);
+  bool ok = f_close(&fj_file) == FR_OK;
+  if (ok && fj_web.replace) f_unlink(path);
+  ok = ok && f_rename(t, path) == FR_OK;
+  if (!ok) { f_unlink(t); fj_web_say(507, "cannot write the file"); return; }
+  snprintf(t, sizeof(t), "done, %lu bytes, crc %08lx", (unsigned long)fj_web.size, (unsigned long)fj_xcrc);
+  fj_web_say(200, t);
+}
+
+// Is there something of that name? 1: a file, 2: a folder
+static int __attribute__((noinline)) fj_web_there(const char* path) {
+  FILINFO i;
+  if (f_stat(path, &i) != FR_OK) return 0;
+  return i.fattrib & AM_DIR ? 2 : 1;
+}
+
+// The head is there, with rest bytes of the file after it
+static void __attribute__((noinline)) fj_web_head(char* head, uint32_t headLen, uint32_t rest) {
+  char host[16];
+  const uint32_t port = fj_remote_web_host(host);
+  char* path = fj_remote_web_buf();
+  fj_web_request(head, host, port, path, &fj_web);
+  if (fj_web.what == FJ_WEB_NO) { fj_web_say(fj_web.code, fj_web.why); return; }
+  if (fj_web.what == FJ_WEB_PAGE) {
+    uint32_t n;
+    const char* p = fj_web_page(&n);
+    fj_remote_send((const uint8_t*)p, n);   // (from the flash, in the rounds to come)
+    fj_remote_end();
+    fj_mode = FJ_LINE;
+    return;
+  }
+  FIL* const f = &fj_file;
+  const int there = fj_web_there(path);
+  if (there == 2) { fj_web_say(403, "there is a folder of that name"); return; }
+  if (there && !fj_web.replace) { fj_web_say(409, "there is a file of that name"); return; }
+  if (fj_web.what == FJ_WEB_ASK) { fj_web_say(200, "ready"); return; }
+  fj_make_folders(path);
+  char t[FJ_WEB_PATH + 8];
+  fj_web_part(t);
+  if (f_open(f, t, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) { fj_web_say(507, "cannot write there"); return; }
+  if (rest > fj_web.size) rest = fj_web.size;
+  memmove(fj_buf, fj_buf + headLen, rest);
+  fj_buf_n = rest;
+  fj_xcrc = fj_crc(0, fj_buf, rest);
+  fj_left = fj_total = fj_web.size - rest;
+  fj_upload_bad = false;
+  fj_web_file = true;
+  if (fj_web.expect && fj_left) {
+    static const char go[] = "HTTP/1.1 100 Continue\r\n\r\n";
+    fj_out(go, sizeof(go) - 1);
+  }
+  if (!fj_left) fj_web_done();
+}
+
+static void fj_web_poll() {
+  const uint32_t room = sizeof(fj_buf) - fj_buf_n - (fj_web_file ? 0 : 1);
+  const uint32_t want = fj_web_file && fj_left < room ? fj_left : room;
+  uint8_t* to = fj_buf + fj_buf_n;
+  const uint32_t n = fj_link == FJ_REMOTE ? fj_remote_read(to, want, sizeof(fj_buf) - fj_buf_n, fj_buf_n >= 2) : 0;
+  if (!n) {
+    const bool gone = !fj_link_connected();
+    if (!gone && !time_reached(fj_deadline)) return;
+    if (fj_web_file) fj_web_drop();
+    if (gone) fj_mode = FJ_LINE;
+    else fj_web_say(408, "nothing came for 5 s");
+    return;
+  }
+  fj_deadline = make_timeout_time_ms(5000);
+  fj_buf_n += n;
+  if (fj_web_file) {
+    fj_xcrc = fj_crc(fj_xcrc, to, n);
+    fj_left -= n;
+    // (a card that is full: the rest is read and thrown away, so that the browser gets the answer)
+    if (fj_buf_n == sizeof(fj_buf)) { if (fj_upload_bad) fj_buf_n = 0; else fj_upload_write(); }
+    if (!fj_left) fj_web_done();
+    return;
+  }
+  fj_buf[fj_buf_n] = 0;
+  char* head = (char*)fj_buf;
+  char* e = strstr(head, "\r\n\r\n");
+  if (e) {
+    e[2] = 0;
+    const uint32_t h = (uint32_t)(e + 4 - head);
+    fj_web_head(head, h, fj_buf_n - h);
+  }
+  else if (fj_buf_n == sizeof(fj_buf) - 1) fj_web_say(431, "the request is too long");
+}
 #else
 static void fj_upload_poll() {
   while (fj_left) {
@@ -2292,6 +2421,7 @@ void zx_menu_remote_text(char* out, uint32_t max) {
   fj_remote_text(t, sizeof(t));
   snprintf(out, max, "%s%s", fj_remote_is_on() ? "On: " : "", t);
 }
+void zx_menu_net_text(char* out, uint32_t max) { fj_remote_net_text(out, max); }
 void zx_menu_remote_next() { fj_remote_switch(!fj_remote_is_on(), 0); }
 // Settings, Save
 void zx_menu_remote_save() { if (fj_remote_unsaved()) fj_remote_save(); }
@@ -2312,8 +2442,18 @@ bool fj_control_poll() {
 #if FJ_WIFI
   // The transfer or job that runs belongs to the link it was started from
   const bool far = fj_mode != FJ_LINE && fj_mode_link != FJ_USB;
-  fj_remote_busy(far, far && fj_mode == FJ_UPLOAD);
+  fj_remote_busy(far, far && (fj_mode == FJ_UPLOAD || fj_mode == FJ_WEB), fj_mode != FJ_LINE || fj_net_busy());
   fj_net_poll();
+  // (one that came while a command was worked on waits for the end of what that one started)
+  if (fj_mode == FJ_LINE && fj_remote_web()) {
+    fj_mode = FJ_WEB;
+    fj_mode_link = FJ_REMOTE;
+    fj_mode_session = fj_remote_session();
+    fj_web_file = false;
+    fj_buf_n = 0;
+    fj_deadline = make_timeout_time_ms(5000);
+    return true;
+  }
   fj_link = fj_mode != FJ_LINE ? fj_mode_link : FJ_USB;
   if (far && (!fj_remote_connected() || fj_remote_session() != fj_mode_session)) fj_link = FJ_NOBODY;
   if (fj_mode == FJ_NET) {
@@ -2344,6 +2484,9 @@ bool fj_control_poll() {
     case FJ_UPLOAD: fj_upload_poll(); return true;
     case FJ_DOWNLOAD: fj_download_poll(); return true;
     case FJ_DUMP: fj_dump_poll(); return true;
+#if FJ_WIFI
+    case FJ_WEB: fj_web_poll(); return true;
+#endif
     default: break;
   }
 #if FJ_WIFI

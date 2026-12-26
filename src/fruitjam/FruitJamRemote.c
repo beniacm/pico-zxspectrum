@@ -35,8 +35,12 @@
 
 enum {
   O_NONE, O_STATUS, O_IP, O_SOCKET, O_LISTEN, O_LISTENS, O_ACCEPT, O_STOP,
-  O_SEND, O_AVAIL, O_STATE, O_HELLO_AVAIL, O_HELLO_SEND
+  O_SEND, O_AVAIL, O_STATE, O_HELLO_AVAIL, O_HELLO_SEND, O_WEB_AVAIL, O_WEB_BUSY
 };
+// Connections of browsers that have not sent a request yet (they open one or two ahead)
+#define FJ_REMOTE_WEBS 2
+#define FJ_REMOTE_WEB_MS 3000
+#define FJ_REMOTE_WEB_GEN 0x80000000u   // in gen: the session is a request of a browser
 // A connection that has not said its first line yet, one that gets the answer, one that is sent away
 enum { C_NONE, C_HELLO, C_READY, C_BYE };
 #define FJ_REMOTE_HELLO "JAM-REMOTE 1"
@@ -52,6 +56,11 @@ typedef struct {
   uint8_t listener, sess, cand, candSt, opSock;
   uint8_t sendDrop;      // the rest of the piece on its way is not wanted any more
   uint8_t closeAfter;    // close the session once all is sent
+  uint8_t look;          // a network was set up or joined: its state is asked for, also when off
+  uint8_t taken;         // a transfer or a job runs
+  uint8_t webDoor, webNew, parked;   // the listener for browsers; a request has come; the session that waits for its end
+  uint8_t web[FJ_REMOTE_WEBS], opWeb, webTurn;
+  uint16_t http;         // its port, 0: none
   uint16_t stops;        // sockets to stop (a bit each)
   uint16_t port, openPort;
   uint16_t rxN, lineN, txFill, avail, steadyN;
@@ -60,6 +69,7 @@ typedef struct {
   uint32_t gen, bound;   // the session now, the session of the last line
   uint32_t drops;
   uint32_t ip;
+  uint32_t webMs[FJ_REMOTE_WEBS], webAskMs;
   uint32_t opUntil, wakeMs, statusMs, acceptMs, listensMs, availMs, stateMs, activeMs, candMs, helloMs, doorMs;
   uint32_t steadyUs;
   uint8_t errRow;        // error bytes one after the other
@@ -108,11 +118,27 @@ static void drop_session(bool stop) {
   if (R.sess == NO_SOCK) return;
   if (stop) R.stops |= (uint16_t)(1u << R.sess);
   R.sess = NO_SOCK;
-  ++R.drops;
+  if (!(R.gen & FJ_REMOTE_WEB_GEN)) ++R.drops;
   R.rxN = R.txFill = R.avail = 0;
   R.closeAfter = 0;
   R.txn = 0;
   if (R.op == O_SEND) R.sendDrop = 1;
+  if (R.gen & FJ_REMOTE_WEB_GEN) {
+    // The end of a request of a browser: the session from before, if there was one
+    R.gen &= ~FJ_REMOTE_WEB_GEN;
+    R.bound = 0;
+    R.webNew = R.gone = 0;
+    R.sess = R.parked;
+    R.parked = NO_SOCK;
+    R.activeMs = R.stateMs = fj_ms();
+  }
+}
+
+static void drop_webs(void) {
+  for (int i = 0; i < FJ_REMOTE_WEBS; ++i) {
+    if (R.web[i] != NO_SOCK) R.stops |= (uint16_t)(1u << R.web[i]);
+    R.web[i] = NO_SOCK;
+  }
 }
 
 static void drop_cand(void) {
@@ -121,9 +147,18 @@ static void drop_cand(void) {
   R.candSt = C_NONE;
 }
 
+// All of them
+static void drop_all(bool stop) {
+  while (R.sess != NO_SOCK) drop_session(stop);
+  if (stop) { drop_cand(); drop_webs(); }
+}
+
 void fj_remote_boot(void) {
-  R.listener = R.sess = R.cand = NO_SOCK;
+  R.listener = R.sess = R.cand = R.webDoor = R.parked = NO_SOCK;
+  memset(R.web, NO_SOCK, sizeof(R.web));
   R.port = FJ_REMOTE_PORT;
+  R.http = 80;
+  R.look = fj_net_configured();
   R.wakeMs = fj_ms() + 2500;
   FIL* f = (FIL*)fj_control_net_file();
   if (!f) return;
@@ -136,6 +171,8 @@ void fj_remote_boot(void) {
   fj_net_copy_line(v, sizeof(v), fj_net_cfg_value(t, "port"));
   const long p = strtol(v, 0, 10);
   if (p > 0 && p < 65536) R.port = (uint16_t)p;
+  fj_net_copy_line(v, sizeof(v), fj_net_cfg_value(t, "http"));
+  if (v[0] >= '0' && v[0] <= '9' && strtol(v, 0, 10) < 65536) R.http = (uint16_t)strtol(v, 0, 10);
   fj_net_copy_line(v, sizeof(v), fj_net_cfg_value(t, "remote"));
   R.on = R.saved = !strcmp(v, "on");
 }
@@ -143,8 +180,8 @@ void fj_remote_boot(void) {
 bool fj_remote_save(void) {
   FIL* f = (FIL*)fj_control_net_file();
   if (!f) return false;
-  char t[40];
-  const int n = snprintf(t, sizeof(t), "remote=%s\nport=%u\n", R.on ? "on" : "off", (unsigned)R.port);
+  char t[48];
+  const int n = snprintf(t, sizeof(t), "remote=%s\nport=%u\nhttp=%u\n", R.on ? "on" : "off", (unsigned)R.port, (unsigned)R.http);
   if (f_open(f, FJ_REMOTE_CFG, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) return false;
   UINT w = 0;
   const bool ok = f_write(f, t, (UINT)n, &w) == FR_OK && w == (UINT)n;
@@ -152,6 +189,8 @@ bool fj_remote_save(void) {
   R.saved = R.on;
   return true;
 }
+
+void fj_remote_look(void) { R.look = 1; }
 
 bool fj_remote_unsaved(void) { return R.on != R.saved; }
 
@@ -162,23 +201,42 @@ void fj_remote_switch(bool on, uint16_t port) {
   R.on = on;
   if (!on) {
     // The answer to "remote off" over WiFi still goes out
-    if (R.inLine) R.closeAfter = 1;
-    else drop_session(true);
-    drop_cand();
+    if (R.inLine) { R.closeAfter = 1; drop_cand(); drop_webs(); }
+    else drop_all(true);
   }
 }
 
+static void ip_text(char* out) {
+  snprintf(out, 16, "%u.%u.%u.%u", (unsigned)(R.ip & 255), (unsigned)((R.ip >> 8) & 255), (unsigned)((R.ip >> 16) & 255), (unsigned)(R.ip >> 24));
+}
+
 void fj_remote_text(char* out, uint32_t max) {
+  char a[16];
+  ip_text(a);
   if (!R.on) snprintf(out, max, "off");
   else if (!R.joined) snprintf(out, max, "waits for WiFi");
   else if (R.listener == NO_SOCK || !R.ip) snprintf(out, max, "starts");
-  else snprintf(out, max, "%u.%u.%u.%u:%u", (unsigned)(R.ip & 255), (unsigned)((R.ip >> 8) & 255), (unsigned)((R.ip >> 16) & 255),
-    (unsigned)(R.ip >> 24), (unsigned)R.openPort);
+  else snprintf(out, max, "%s:%u", a, (unsigned)R.openPort);
+}
+
+void fj_remote_net_text(char* out, uint32_t max) {
+  char a[16];
+  ip_text(a);
+  if (!R.joined || !R.ip) snprintf(out, max, "WiFi: not joined");
+  else if (!R.on) snprintf(out, max, "WiFi %s, control off", a);
+  else if (R.listener == NO_SOCK) snprintf(out, max, "WiFi %s, control starts", a);
+  else {
+    const int n = snprintf(out, max, "WiFi %s:%u", a, (unsigned)R.openPort);
+    if (R.webDoor != NO_SOCK && n > 0 && (uint32_t)n < max) {
+      const int m = snprintf(out + n, max - (uint32_t)n, "  files: http://%s", a);
+      if (R.http != 80 && m > 0 && (uint32_t)(n + m) < max) snprintf(out + n + m, max - (uint32_t)(n + m), ":%u", (unsigned)R.http);
+    }
+  }
 }
 
 void fj_remote_stats(uint32_t* sessions, bool* open) {
-  *sessions = R.gen;
-  *open = R.sess != NO_SOCK;
+  *sessions = R.gen & ~FJ_REMOTE_WEB_GEN;
+  *open = (R.gen & FJ_REMOTE_WEB_GEN ? R.parked : R.sess) != NO_SOCK;
 }
 
 // ---- A new connection
@@ -211,6 +269,34 @@ static void hello_done(void) {
   R.closeAfter = R.gone = 0;
   R.activeMs = R.stateMs = fj_ms();
 }
+
+// ---- Requests of browsers
+
+// It becomes the session; an idle one waits. (Not while anything of that one is under way)
+static bool web_may(void) {
+  return !R.taken && !R.busy && !R.inLine && !R.closeAfter && !R.rxN && !R.txn && !R.txFill && !(R.gen & FJ_REMOTE_WEB_GEN);
+}
+
+static void web_begin(uint32_t i, uint16_t avail) {
+  R.parked = R.sess;
+  R.sess = R.web[i];
+  R.web[i] = NO_SOCK;
+  R.gen |= FJ_REMOTE_WEB_GEN;
+  R.bound = R.gen;
+  R.webNew = 1;
+  R.gone = 0;
+  R.avail = avail;
+  R.steadyN = 0;
+  R.activeMs = R.stateMs = R.availMs = fj_ms();
+}
+
+bool fj_remote_web(void) {
+  const bool n = R.webNew;
+  R.webNew = 0;
+  return n;
+}
+uint32_t fj_remote_web_host(char* out) { ip_text(out); return R.http; }
+char* fj_remote_web_buf(void) { return (char*)R.rx; }
 
 // ---- The ESP
 
@@ -266,6 +352,8 @@ static int read_sock(uint8_t sock, uint8_t* buf, uint32_t n) {
   return (int)got;
 }
 
+static bool send_sock(uint8_t op, uint8_t sock, const uint8_t* b, uint32_t n);
+
 static void on_reply(void) {
   uint8_t o[24];
   uint32_t l = 0;
@@ -283,7 +371,7 @@ static void on_reply(void) {
   switch (op) {
     case O_STATUS:
       if (v < 0) break;
-      if (v != FJ_WL_CONNECTED && R.joined) { drop_session(true); drop_cand(); }
+      if (v != FJ_WL_CONNECTED && R.joined) drop_all(true);
       if (v != FJ_WL_CONNECTED) R.ip = 0;
       R.joined = v == FJ_WL_CONNECTED;
       break;
@@ -292,15 +380,17 @@ static void on_reply(void) {
       break;
     case O_SOCKET:
       if (v >= 0 && v < 16) {
-        const uint8_t s = (uint8_t)v, port[2] = { (uint8_t)(R.port >> 8), (uint8_t)R.port }, mode = 0;
+        const uint16_t to = R.opWeb ? R.http : R.port;
+        const uint8_t s = (uint8_t)v, port[2] = { (uint8_t)(to >> 8), (uint8_t)to }, mode = 0;
         const FjNinaParam q[3] = { { port, 2 }, { &s, 1 }, { &mode, 1 } };
         R.opSock = s;
-        R.openPort = R.port;
+        if (!R.opWeb) R.openPort = to;
         ask(O_LISTEN, FJ_NINA_START_SERVER_TCP, q, 3, 0, 5000);
       }
       break;
     case O_LISTEN:
-      if (v == 1) {
+      if (v == 1 && R.opWeb) R.webDoor = R.opSock;
+      else if (v == 1) {
         R.listener = R.opSock;
         R.listensMs = now + 5000;
       }
@@ -310,8 +400,16 @@ static void on_reply(void) {
       if (v == 0) fj_remote_esp_reset();
       break;
     case O_ACCEPT:
-      if (v < 0 || v >= 16 || v == R.listener || v == R.sess) break;
+      if (v < 0 || v >= 16 || v == R.listener || v == R.sess || v == R.webDoor || v == R.parked) break;
       R.stops &= (uint16_t)~(1u << v);
+      if (R.opWeb) {
+        uint32_t i = 0;
+        while (i < FJ_REMOTE_WEBS && R.web[i] != NO_SOCK) ++i;
+        if (i == FJ_REMOTE_WEBS || !R.on) { R.stops |= (uint16_t)(1u << v); break; }
+        R.web[i] = (uint8_t)v;
+        R.webMs[i] = now + FJ_REMOTE_WEB_MS;
+        break;
+      }
       R.cand = (uint8_t)v;
       R.candMs = now + FJ_REMOTE_HELLO_MS;
       R.helloMs = now;
@@ -385,6 +483,27 @@ static void on_reply(void) {
       R.helloAt += (uint8_t)v;
       if (R.helloAt >= R.helloN) hello_done();
       break;
+    case O_WEB_AVAIL: {
+      const uint32_t i = R.opWeb;
+      if (v <= 0 || R.web[i] != R.opSock) break;
+      if (!R.taken && !R.busy) {
+        // (else a line of the session is worked on, or the last request leaves: in a moment)
+        if (steady((uint16_t)v) && web_may()) web_begin(i, (uint16_t)v);
+        break;
+      }
+      // Something runs: the request is read and thrown away, and the browser is told
+      static const char busy[] = "HTTP/1.1 503 Busy\r\nContent-Type: text/plain\r\nContent-Length: 23\r\nConnection: close\r\n\r\nbusy (a transfer runs)\n";
+      const uint8_t s = R.web[i], len[2] = { (uint8_t)FJ_REMOTE_CHUNK, FJ_REMOTE_CHUNK >> 8 };
+      const FjNinaParam q[2] = { { &s, 1 }, { len, 2 } };
+      fj_net_wire(FJ_NINA_GET_DATABUF_TCP, q, 2, 0, 0, FJ_NINA_IN16 | FJ_NINA_OUT16, 300000);
+      if (fj_net_wire_free()) send_sock(O_WEB_BUSY, s, (const uint8_t*)busy, sizeof(busy) - 1);
+      break;
+    }
+    case O_WEB_BUSY:
+      if (R.web[R.opWeb] != R.opSock) break;
+      R.stops |= (uint16_t)(1u << R.opSock);
+      R.web[R.opWeb] = NO_SOCK;
+      break;
     default:
       break;
   }
@@ -410,6 +529,7 @@ static void settle_step(void) {
   fj_net_wire_late(R.cmd);
   if (op == O_SEND) drop_session(true);
   if (op == O_HELLO_SEND) drop_cand();
+  if (op == O_WEB_BUSY) drop_webs();
 }
 
 bool fj_remote_settle(uint32_t us) {
@@ -424,18 +544,53 @@ bool fj_remote_settle(uint32_t us) {
 void fj_remote_esp_reset(void) {
   R.op = O_NONE;
   R.sendDrop = 0;
-  drop_session(false);
+  drop_all(false);
   R.cand = NO_SOCK;
   R.candSt = C_NONE;
   R.stops = 0;
-  R.listener = NO_SOCK;
+  R.listener = R.webDoor = NO_SOCK;
+  memset(R.web, NO_SOCK, sizeof(R.web));
   R.joined = 0;
   R.ip = 0;
+  R.look = 1;
   R.wakeMs = fj_ms() + 2500;
 }
 
 // The network, the listener and a new connection; not while a job of FruitJamNet.c uses the ESP.
 // True: something was asked
+static bool web_door_step(uint32_t now) {
+  if (R.webDoor == NO_SOCK) {
+    if (!R.http || !R.on || !due(R.webAskMs, now)) return false;
+    R.webAskMs = now + 1000;
+    R.opWeb = 1;
+    return ask(O_SOCKET, FJ_NINA_GET_SOCKET, 0, 0, 0, 2000);
+  }
+  if (!due(R.webAskMs, now)) return false;
+  // One question every 10 ms while a connection waits, else a new one is looked for every 100 ms
+  bool room = false;
+  for (uint32_t i = 0; i < FJ_REMOTE_WEBS; ++i) {
+    if (R.web[i] == NO_SOCK) { room = true; continue; }
+    if (due(R.webMs[i], now)) {
+      R.stops |= (uint16_t)(1u << R.web[i]);
+      R.web[i] = NO_SOCK;
+      return false;
+    }
+  }
+  R.webTurn = (uint8_t)((R.webTurn + 1) % (FJ_REMOTE_WEBS + 1));
+  R.webAskMs = now + (R.web[0] != NO_SOCK || R.web[1] != NO_SOCK ? 10 : 100);
+  if (R.webTurn < FJ_REMOTE_WEBS && R.web[R.webTurn] != NO_SOCK) {
+    // (it waits for the end of the request before it, or of the session's work: not its fault)
+    if (R.gen & FJ_REMOTE_WEB_GEN) R.webMs[R.webTurn] = now + FJ_REMOTE_WEB_MS;
+    R.opWeb = R.webTurn;
+    return ask_sock(O_WEB_AVAIL, FJ_NINA_AVAIL_DATA_TCP, R.web[R.webTurn]);
+  }
+  if (!room) return false;
+  R.opWeb = 1;
+  const uint8_t s = R.webDoor, one = 1;
+  const FjNinaParam p[2] = { { &s, 1 }, { &one, 1 } };
+  return ask(O_ACCEPT, FJ_NINA_AVAIL_DATA_TCP, p, 2, 0, 2000);
+}
+
 static bool door_step(uint32_t now) {
   if (fj_net_busy()) return false;
   if (due(R.statusMs, now)) {
@@ -448,14 +603,18 @@ static bool door_step(uint32_t now) {
     R.listensMs = now + 500;
     return ask_sock(O_IP, FJ_NINA_GET_IPADDR, 0xff);
   }
+  // Switched off, and never on since the ESP started: only the address was wanted
+  if (!R.on && R.listener == NO_SOCK) return false;
   if (R.listener == NO_SOCK) {
     if (!due(R.acceptMs, now)) return false;
     R.acceptMs = now + 1000;
+    R.opWeb = 0;
     return ask(O_SOCKET, FJ_NINA_GET_SOCKET, 0, 0, 0, 2000);
   }
   if (R.cand != NO_SOCK) {
     if (due(R.candMs, now)) { drop_cand(); return false; }
-    if (R.inLine) return false;
+    // (a request of a browser that only sends its answer: in a moment)
+    if (R.inLine || ((R.gen & FJ_REMOTE_WEB_GEN) && !R.busy)) return false;
     if (R.candSt != C_HELLO) return send_sock(O_HELLO_SEND, R.cand, R.hello + R.helloAt, (uint32_t)(R.helloN - R.helloAt));
     if (!due(R.helloMs, now)) return false;
     R.helloMs = now + 5;
@@ -465,8 +624,10 @@ static bool door_step(uint32_t now) {
     R.listensMs = now + 5000;
     return ask_sock(O_LISTENS, FJ_NINA_GET_STATE_TCP, R.listener);
   }
+  if (web_door_step(now)) return true;
   if (due(R.acceptMs, now)) {
     R.acceptMs = now + 100;
+    R.opWeb = 0;
     const uint8_t s = R.listener, one = 1;
     const FjNinaParam p[2] = { { &s, 1 }, { &one, 1 } };
     return ask(O_ACCEPT, FJ_NINA_AVAIL_DATA_TCP, p, 2, 0, 2000);
@@ -476,8 +637,8 @@ static bool door_step(uint32_t now) {
 
 void fj_remote_step(void) {
   if (R.op) { settle_step(); return; }
-  // Never switched on: nothing of this ever talks to the ESP
-  if ((!R.on && R.listener == NO_SOCK && !R.stops) || !fj_net_wire_free() || !fj_nina_ready()) return;
+  // Never switched on and no network set up: nothing of this ever talks to the ESP
+  if ((!R.on && R.listener == NO_SOCK && !R.stops && !R.look) || !fj_net_wire_free() || !fj_nina_ready()) return;
   const uint32_t now = fj_ms();
   if (!due(R.wakeMs, now)) return;
   if (R.stops) {
@@ -529,11 +690,12 @@ static void gap(void) {
   if (now - R.gapMs > R.gapMax) R.gapMax = now - R.gapMs;
   R.gapMs = now;
 }
-void fj_remote_busy(bool busy, bool raw) {
+void fj_remote_busy(bool busy, bool raw, bool taken) {
   if (raw && !R.raw) R.gapMs = fj_ms();
   if (!raw && R.raw) gap();
   R.busy = busy;
   R.raw = raw;
+  R.taken = taken;
 }
 void fj_remote_figures(uint32_t* in, uint32_t* out, uint32_t* shorts, uint32_t* again, uint32_t* gapMax) {
   *in = R.in;
@@ -545,7 +707,7 @@ void fj_remote_figures(uint32_t* in, uint32_t* out, uint32_t* shorts, uint32_t* 
 void fj_remote_close(void) { drop_session(true); }
 
 char* fj_remote_line(void) {
-  if (R.sess == NO_SOCK || R.closeAfter) return 0;
+  if (R.sess == NO_SOCK || R.closeAfter || (R.gen & FJ_REMOTE_WEB_GEN)) return 0;
   while (R.rxN) {
     uint8_t* e = (uint8_t*)memchr(R.rx, '\n', R.rxN);
     uint32_t n = e ? (uint32_t)(e - R.rx) : R.rxN;

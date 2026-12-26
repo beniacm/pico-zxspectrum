@@ -3359,6 +3359,9 @@ op_main_d3:
 	NEXT 11
 
 op_main_db:
+	tst.w r6, #0xfa00
+	beq 8f
+7:
 	movs r11, #0
 	adds r1, r6, #1
 	uxth r1, r1
@@ -3371,7 +3374,6 @@ op_main_db:
 	orr r1, r0, r2, lsl #8
 	adds r0, r1, #1
 	strh r0, [r4, #94]
-	push {r1, r2}
 	ldr r0, [r4, #L_ON]
 	orr r0, r0, #2
 	str r0, [r4, #L_ON]
@@ -3382,7 +3384,6 @@ op_main_db:
 	str r0, [r4, #0]
 	strb r9, [r4, #112]
 	strb r11, [r4, #120]
-	pop {r1, r2}
 	mov r0, r5
 	ldr r3, [r4, #28]
 	blx r3
@@ -3397,6 +3398,15 @@ op_main_db:
 	b done
 .Lio144:
 	NEXT 11
+8:
+	subw r1, r6, #0x0562
+	cmp r1, #0
+	bne 7b
+	ldr r1, [r5, #64]
+	lsls r1, r1, #14
+	bpl 7b
+	subs r9, #1
+	b done
 
 op_cb_00:
 	adds r9, #1

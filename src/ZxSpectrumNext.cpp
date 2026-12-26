@@ -460,7 +460,7 @@ void ZX_NEXT_RUN_B(ZxSpectrum::nextPaceFetch)() {
   if (want && _Z80.fetch_opcode == plain) _Z80.fetch_opcode = paceFetch;
   else if (!want && _Z80.fetch_opcode == paceFetch) _Z80.fetch_opcode = plain;
   nextPaceWatch();
-  // The tape traps: all plain, with bit 17 for the two addresses, which the Z80 knows by their
+  // The tape traps: all plain, with bit 17 for the three addresses, which the Z80 knows by their
   // opcodes (see ZxNextZ80.c); not when the ROM has other bytes there. The esxDOS calls: all but 0x0008
   const Z80Read f = _Z80.fetch_opcode, trap = fetchTrap, next = fetchNext;
   if (f == trap && nextTrapRom()) _mmu.fetchWindow(0x30000, 0x1FFFF);

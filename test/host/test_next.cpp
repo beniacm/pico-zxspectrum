@@ -1152,6 +1152,43 @@ static void test_tape_while_rom_waits(void) {
   }
 }
 
+// Loaders that enter LD-BYTES at 0x0562, with the flag byte in A', the carry and the zero flag in F'
+// and the address for its end on the stack (SA/LD-RET, or for own one of theirs, with the interrupts still off): at once too, with the tape in before or put in while the ROM waits, with the esxDOS
+// calls or not. (noFlag: a zero flag that the loader made, the first byte is data then)
+static void test_tape_late_entry(void) {
+  static const uint8_t tap[] = { 5, 0, 0xFF, 0x12, 0x34, 0x56, 0xFF ^ 0x12 ^ 0x34 ^ 0x56 };
+  for (int k = 0; k < 24; ++k) {
+    const bool calls = k & 1, noFlag = k & 2, wrong = k & 4, waits = k & 8, own = k & 16;
+    zx.reset(ZxSpectrum48k);
+    if (calls) esxSetUp();
+    TEST_ASSERT_TRUE(zx._tapeTrapOn);
+    poke(0x8000, { 0, 0, 0, 0, 0 });
+    poke(0x9000, { 0x18, 0xFE });
+    poke(0xFEFE, { 0x3F, 0x05, 0x00, 0x90 });
+    Z80_SP(zx._Z80) = own ? 0xFF00 : 0xFEFE;
+    Z80_A_(zx._Z80) = wrong ? 0x00 : 0xFF; Z80_F_(zx._Z80) = noFlag ? 0x41 : 1;
+    Z80_IX(zx._Z80) = 0x8000; Z80_DE(zx._Z80) = noFlag ? 4 : 3;
+    zx._Z80.iff1 = zx._Z80.iff2 = 0;
+    Z80_PC(zx._Z80) = 0x0562;
+    MemInputStream is(tap, sizeof(tap));
+    if (!waits) zx.loadTap(&is);
+    for (int i = 0; i < (waits ? 200 : 2); ++i) zx.step();
+    if (waits) {
+      TEST_ASSERT_TRUE(Z80_PC(zx._Z80) >= 0x0562 && Z80_PC(zx._Z80) < 0x0605);
+      zx.loadTap(&is);
+    }
+    const uint8_t want[2][4] = { { 0x12, 0x34, 0x56, 0 }, { 0xFF, 0x12, 0x34, 0x56 } };
+    for (int i = 0; i < 4; ++i) TEST_ASSERT_EQUAL(wrong && !noFlag ? 0 : want[noFlag][i], zx.readByte(0x8000 + i));
+    for (int i = 0; i < 40; ++i) zx.step();
+    TEST_ASSERT_EQUAL_HEX16(0x9000, Z80_PC(zx._Z80));
+    TEST_ASSERT_EQUAL_HEX16(0xFF02, Z80_SP(zx._Z80));
+    TEST_ASSERT_EQUAL(!wrong || noFlag, carry());
+    TEST_ASSERT_EQUAL(!own, zx._Z80.iff1);
+    zx.ejectTape();
+    if (calls) esxTearDown();
+  }
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_z80n_simple);
@@ -1194,5 +1231,6 @@ int main(void) {
   RUN_TEST(test_nr02_hard_reset);
   RUN_TEST(test_tape_too_long);
   RUN_TEST(test_tape_while_rom_waits);
+  RUN_TEST(test_tape_late_entry);
   return UNITY_END();
 }

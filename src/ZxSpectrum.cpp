@@ -66,6 +66,9 @@ ZxSpectrum::ZxSpectrum(
   _tapeFiles(0),
   _tapeTraps(true),
   _tapeInTrap(false),
+#if ZX_SPECTRUM_NEXT
+  _tapeLate(false),
+#endif
   _tapeWaitSp(0),
   _speed(0),
   _speedFrac(0),
@@ -1043,9 +1046,17 @@ uint8_t ZxSpectrum::hookTrap(void * context, uint16_t address) {
     return op == Z80_HOOK ? 0x40 : op;
   }
 #endif
+#if ZX_SPECTRUM_NEXT
+  // (not an LD H,H that is at this address in other memory)
+  const bool late = address == ZX_SPECTRUM_TAPE_LD_BYTES_LATE && z->tapeLateHere();
+#endif
   if (!z->_tapeInTrap) {
     z->_tapeInTrap = true;
-    const bool done = address == ZX_SPECTRUM_TAPE_SA_BYTES ? z->saveTrap() : address == ZX_SPECTRUM_TAPE_LD_BYTES ? z->loadTrap() : false;
+    const bool done = address == ZX_SPECTRUM_TAPE_SA_BYTES ? z->saveTrap() : address == ZX_SPECTRUM_TAPE_LD_BYTES ? z->loadTrap() :
+#if ZX_SPECTRUM_NEXT
+      late ? z->loadTrapLate() :
+#endif
+      false;
     z->_tapeInTrap = false;
     // On from the PC that the routine has set
     if (done) return Z80_HOOK;
@@ -1143,6 +1154,9 @@ int32_t ZxSpectrum::loadTrapBlock(const ZxSpectrumTapeRegs& r) {
     return lr < 0 ? -1 : 0;
   }
   ZxSpectrumTapeLoad ld;
+#if ZX_SPECTRUM_NEXT
+  if (_tapeLate) ld.beginLate(r); else
+#endif
   ld.begin(r);
   auto rd = [this](uint16_t a) { return readByte(a); };
   auto wr = [this](uint16_t a, uint8_t v) { writeByte(a, v); };
@@ -1159,6 +1173,14 @@ int32_t ZxSpectrum::loadTrapBlock(const ZxSpectrumTapeRegs& r) {
   ld.end();
   is->seek(pos + 2 + len);
   _pulseChain.tapSkipBlock();
+#if ZX_SPECTRUM_NEXT
+  if (_tapeLate) {
+    // Its end is a RET: to SA/LD-RET, which does the rest, or to where the loader wants
+    tapeRegs(ld.registers());
+    Z80_PC(_Z80) = ZX_SPECTRUM_TAPE_SA_LD_RET_RET;
+    return 1;
+  }
+#endif
   tapeReturn(ld.registers());
   return 1;
 }
@@ -1183,6 +1205,20 @@ bool ZxSpectrum::loadTrap() {
   _tapeWaitSp = Z80_SP(_Z80);
   return false;
 }
+
+#if ZX_SPECTRUM_NEXT
+// LD-BYTES from 0x0562 on: a loader that has done the instructions before it. Without a .tap that
+// plays the routine of the ROM goes on, and has the tape at once when one goes in (loadTrapResume)
+bool ZxSpectrum::loadTrapLate() {
+  _tapeLate = true;
+  const bool done = _pulseChain.tapPlaying() && loadTrapBlock(tapeRegs()) > 0;
+  _tapeLate = false;
+  // (SP as LD-BYTES was called with, see loadTrapResume)
+  const uint16_t sp = Z80_SP(_Z80);
+  _tapeWaitSp = !done && readWord(sp) == ZX_SPECTRUM_TAPE_SA_LD_RET ? sp + 2 : 0;
+  return done;
+}
+#endif
 
 // A tape went in or was started: is LD-BYTES of the ROM waiting for the first pulse? Then its
 // block is loaded at once, as if the tape had been there when LD-BYTES started.
@@ -1212,7 +1248,17 @@ bool ZxSpectrum::loadTrapResume() {
   Z80_A(_Z80) = Z80_A_(_Z80);
   Z80_F(_Z80) = Z80_F_(_Z80);
   _tapeInTrap = true;
+#if ZX_SPECTRUM_NEXT
+  // (as from 0x0562: F' may have a zero flag that the loader made)
+  bool done;
+  if (_pulseChain.tapPlaying()) {
+    Z80_SP(_Z80) = sp0 - 2;
+    done = loadTrapLate();
+  }
+  else done = loadTrap();
+#else
   const bool done = loadTrap();
+#endif
   _tapeInTrap = false;
   if (!done) {
     // It goes on waiting

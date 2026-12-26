@@ -52,11 +52,17 @@ def handler(table, ops, lines, name=None):
 # ---- the traps of the tape routines ----
 # While ZxSpectrum catches the tape routines of the 48 BASIC ROM, the first word of the fetch window
 # has bit 17 (ZxSpectrum::nextPaceWatch: only when the ROM has these two opcodes there). The fetch at
-# the two addresses must then be the callback: the handlers of the two opcodes look at PC first and
+# the three addresses must then be the callback: the handlers of the three opcodes look at PC first and
 # end the loop there, with R as before the fetch, and the C does the instruction. So no other
-# instruction pays for the traps. (r1 is free at the start of both)
-TRAPS = {0x21: 0x04C2, 0x14: 0x0556}
+# instruction pays for the traps. (r1 is free at the start of all; in a,(n) has it for the two
+# instructions less that it does not keep the port around the spill)
+TRAPS = {0x21: 0x04C2, 0x14: 0x0556, 0xDB: 0x0562}
+TRAP_DB_BYTES = 20
 def trap(op, lines):
+    if op == 0xDB:
+        # (longer than a cbz reaches: first the bits that 0x0562 has not, then the address)
+        return ['tst.w r6, #0xfa00', 'beq 8f', '7:'] + lines + \
+            ['8:', 'subw r1, r6, #0x%04x' % TRAPS[op], 'cmp r1, #0', 'bne 7b', 'ldr r1, [r5, #64]', 'lsls r1, r1, #14', 'bpl 7b', 'subs r9, #1', 'b done']
     return ['subw r1, r6, #0x%04x' % TRAPS[op], 'cbz r1, 8f', '7:'] + lines + \
         ['8:', 'ldr r1, [r5, #64]', 'lsls r1, r1, #14', 'bpl 7b', 'subs r9, #1', 'b done']
 
@@ -284,6 +290,7 @@ handler('main', [0xE3], q0() + pc_add(1) + ld('SP', 'r1', 'h') + read16('r0', 'r
 # ---- I/O through the callbacks: the state the callback may read goes to self first, and
 # what it may change comes back (the limit, the cycles, PC, the fetch window, a request) ----
 def spill():
+    # (r0 is lost, r1 to r3 stay)
     # (and the lane is marked: the C may change what the mark tests)
     return ['ldr r0, [r4, #L_ON]', 'orr r0, r0, #2', 'str r0, [r4, #L_ON]', 'strb r12, [r4, #%d]' % OFF['DATA'], 'strh r6, [r4, #%d]' % OFF['PC'], 'ldr r0, [r4, #%d]' % OFF['LIMIT'], 'subs r0, r0, r7',
             'str r0, [r4, #%d]' % OFF['CYCLES'], 'strb r9, [r4, #%d]' % OFF['R'], 'strb r11, [r4, #%d]' % OFF['Q']]
@@ -299,7 +306,7 @@ handler('main', [0xD3], q0() + fetchb('r0', 1) + pc_add(2) + ['adds r1, r0, #1']
         'orr r1, r0, r2, lsl #8', 'push {r1, r2}'] + spill() + ['pop {r1, r2}', 'mov r0, r5', 'ldr r3, [r4, #%d]' % OFF['OUT'], 'blx r3'] + reload() + io_end(11))
 # in a,(n): MEMPTR = (A << 8 | n) + 1; A = in
 handler('main', [0xDB], q0() + fetchb('r0', 1) + pc_add(2) + ld('A', 'r2') + ['orr r1, r0, r2, lsl #8', 'adds r0, r1, #1'] + st('MEMPTR', 'r0', 'h') +
-        ['push {r1, r2}'] + spill() + ['pop {r1, r2}', 'mov r0, r5', 'ldr r3, [r4, #%d]' % OFF['IN'], 'blx r3'] + reload() + st('A', 'r0') + io_end(11))
+        spill() + ['mov r0, r5', 'ldr r3, [r4, #%d]' % OFF['IN'], 'blx r3'] + reload() + st('A', 'r0') + io_end(11))
 
 # ======== CB ========
 # The CB handlers run with PC at the CB, R not yet counted for the second fetch, r0 = the opcode
@@ -819,7 +826,7 @@ for o in range(256):
         elif _names[o] == 'xy_cb_prefix': tables['xy'][o] = 'xy_cb'
 tables['main'][0xCB] = 'pre_cb'; tables['main'][0xED] = 'pre_ed'; tables['main'][0xDD] = 'pre_dd'; tables['main'][0xFD] = 'pre_fd'
 for i, (lab, lines) in enumerate(bodies):
-    if lab in ('op_main_21', 'op_main_14'): bodies[i] = (lab, trap(int(lab[-2:], 16), lines))
+    if lab in ('op_main_21', 'op_main_14', 'op_main_db'): bodies[i] = (lab, trap(int(lab[-2:], 16), lines))
 # ---- the handlers in RAM and in flash ----
 # In the section of the loop (RAM on the board) only the handlers that run most, by the opcode
 # counts (tools/z80asm_hot.txt, from host/out/ophist of tools/ophist.py: half the mean of all
@@ -903,6 +910,9 @@ for i, (lab, lines) in enumerate(bodies):
 m += ['\t.section .text.zxn_asm_run, "ax", %progbits'] + tables_main() + tables_pre()
 sz = sizes('\n'.join(m).replace('#if PICO_ON_DEVICE || defined(NEXHOST_RAM_SECTIONS)', '#if 0'))
 bsize = {lab: sz.get('.text.b%d' % i, 0) for i, (lab, lines) in enumerate(bodies)}
+# (the bytes that the trap at 0x0562 costs in a,(n) do not count in the choice: the set in RAM stays as
+# it was on the board)
+bsize['op_main_db'] -= TRAP_DB_BYTES
 fixed = sz['.text.zxn_asm_run'] - 4 * 256 * 4     # the loop and the main and flag tables
 # The shares are kept in tools/z80asm_hot.txt (made again from the counts with HOT=1)
 HOTF = os.path.join(HERE, 'z80asm_hot.txt')
@@ -934,7 +944,7 @@ for lv, size in LEVELS:
     hc = [(os.path.basename(f).split('.')[0], sum(v for k, v in _sh[f].items() if k in hot),
            sum(v for k, v in share1(f, True).items() if k not in hot),
            max((v, k) for k, v in share1(f, True).items() if k not in hot)) for f in REPORT if f in _sh]
-    report.append((lv, len(hot), fixed + used, cov, hc))
+    report.append((lv, len(hot), fixed + used + (TRAP_DB_BYTES if 'op_main_db' in hot else 0), cov, hc))
 # The file: the handlers in RAM (each under the size from which it is there), then the others
 # in their own section (flash): a handler is in one of the two for any size
 out = list(head)

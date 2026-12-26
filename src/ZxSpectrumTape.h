@@ -39,6 +39,9 @@
 
 #define ZX_SPECTRUM_TAPE_SA_BYTES 0x04C2
 #define ZX_SPECTRUM_TAPE_LD_BYTES 0x0556
+// Where many loaders of games enter LD-BYTES: they have done INC D, EX AF,AF', DEC D, DI, the border
+// and PUSH of the address to go to at its end (SA/LD-RET, or one of their own)
+#define ZX_SPECTRUM_TAPE_LD_BYTES_LATE 0x0562
 #define ZX_SPECTRUM_TAPE_SA_LD_RET 0x053F
 #define ZX_SPECTRUM_TAPE_SA_LD_RET_RET 0x0555
 #define ZX_SPECTRUM_TAPE_LD_LOOK_H 0x0771
@@ -94,6 +97,7 @@ static inline uint8_t zx_spectrum_tape_flags_inc(uint8_t v, uint8_t f) {
 
 // LD-BYTES, with the bytes of a block given to it one by one.
 //   begin(registers at 0x0556)
+//   or beginLate(registers at 0x0562, or later as long as A' and F' are as they were there)
 //   byte(b) for each byte of the block, as long as it returns true
 //   end() when the block has no more bytes and byte() still returned true:
 //         the ROM then waits for the next byte until its time is up
@@ -126,6 +130,15 @@ public:
     _r.f = f;
     swapAf();
     // C as after the pilot tone and the sync pulses, when the tape played from its start here
+    _r.b = 0xB0;
+    _r.c = 0xFE;
+    _r.h = 0;
+  }
+
+  // A' has the flag byte already, F' the carry and the zero flag (as the loader wants it)
+  void beginLate(const ZxSpectrumTapeRegs& r) {
+    _r = r;
+    _done = false;
     _r.b = 0xB0;
     _r.c = 0xFE;
     _r.h = 0;

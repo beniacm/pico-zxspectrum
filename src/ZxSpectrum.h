@@ -211,6 +211,9 @@ private:
   ZxSpectrumTapeFiles* _tapeFiles;
   bool _tapeTraps;            // On in the menu
   bool _tapeInTrap;           // A trap is running
+#if ZX_SPECTRUM_NEXT
+  bool _tapeLate;             // The trap that runs is the one at 0x0562
+#endif
   uint16_t _tapeWaitSp;       // SP of a LD-BYTES that waits for a tape, 0 if there is none
 
   // Next register 0x07: the Z80 runs at 3.5 MHz << _speed
@@ -272,15 +275,15 @@ private:
   uint32_t nextWaitLoopAt(uint32_t s, uint32_t& m, uint32_t& n);
   uint32_t nextWaitLoop(uint32_t pc, uint32_t& m, uint32_t& start);
   inline void nextPaceWatch();
-  // The ROM in the slot from 0x0000 has the first opcodes of SA-BYTES and LD-BYTES (and a RET before
-  // each), as the Z80 needs it for the traps in the fetch window (see nextPaceWatch)
+  // The ROM in the slot from 0x0000 has the opcodes of the traps in SA-BYTES and LD-BYTES (and a RET or
+  // PUSH HL before each), as the Z80 needs it for the traps in the fetch window (see nextPaceWatch)
   inline bool nextTrapRom() {
     const uint8_t* m = _mmu.memaddr(0);
-    return m[ZX_SPECTRUM_TAPE_SA_BYTES] == 0x21 && m[ZX_SPECTRUM_TAPE_LD_BYTES] == 0x14 &&
-      m[ZX_SPECTRUM_TAPE_SA_BYTES - 1] == 0xC9 && m[ZX_SPECTRUM_TAPE_LD_BYTES - 1] == 0xC9;
+    auto two = [m](uint32_t a) { uint16_t v; memcpy(&v, m + a - 1, 2); return v; };   // (little endian)
+    return two(ZX_SPECTRUM_TAPE_SA_BYTES) == 0x21C9 && two(ZX_SPECTRUM_TAPE_LD_BYTES) == 0x14C9 && two(ZX_SPECTRUM_TAPE_LD_BYTES_LATE) == 0xDBE5;
   }
-  // The opcode fetches of a wait loop at s (8 bytes) are all plain (a trap is never in one: it has
-  // neither of the two opcodes)
+  // The opcode fetches of a wait loop at s (8 bytes) are all plain (a trap is never in one: the
+  // loops of the ROM have none of the three addresses)
   inline bool nextFetchPlain(uint32_t s) {
     const uint32_t* w = _mmu.fetchWindow();
     return w[1] == 0x1FFFF || (w[1] == 0xFFFF && (uint16_t)(w[0] - s) >= 8);
@@ -691,10 +694,21 @@ inline void writeIO(uint16_t address, uint8_t value)
     ((ZxSpectrum*)context)->writeIO(address, value);
   }
   
+#if ZX_SPECTRUM_NEXT
+  // SA-BYTES, LD-BYTES and where many loaders enter it
+  static inline bool tapeTrapAt(uint16_t a) {
+    return (a >> 9) == 2 && (a == ZX_SPECTRUM_TAPE_SA_BYTES || a == ZX_SPECTRUM_TAPE_LD_BYTES || a == ZX_SPECTRUM_TAPE_LD_BYTES_LATE);
+  }
+#endif
+
   // The opcode fetch while the tape routines are caught: the start of SA-BYTES and of LD-BYTES
   // gives the trap opcode, which calls hookTrap. Only installed by tapeTrapUpdate.
   static uint8_t __not_in_flash_func(fetchTrap)(void * context, uint16_t address) {
+#if ZX_SPECTRUM_NEXT
+    if (tapeTrapAt(address)) return Z80_HOOK;
+#else
     if ((address >> 9) == 2 && (address == ZX_SPECTRUM_TAPE_SA_BYTES || address == ZX_SPECTRUM_TAPE_LD_BYTES)) return Z80_HOOK;
+#endif
     return ((ZxSpectrum*)context)->readByte(address);
   }
 
@@ -705,7 +719,7 @@ inline void writeIO(uint16_t address, uint8_t value)
   static uint8_t __not_in_flash_func(fetchNext)(void * context, uint16_t address) {
     ZxSpectrum* z = (ZxSpectrum*)context;
     if (address == 0x0008 && (z->_nr[0x0A] & 0x10)) return Z80_HOOK;
-    if (z->_tapeTrapOn && (address >> 9) == 2 && (address == ZX_SPECTRUM_TAPE_SA_BYTES || address == ZX_SPECTRUM_TAPE_LD_BYTES)) return Z80_HOOK;
+    if (z->_tapeTrapOn && tapeTrapAt(address)) return Z80_HOOK;
     return z->readByte(address);
   }
 #endif
@@ -724,6 +738,10 @@ inline void writeIO(uint16_t address, uint8_t value)
   int32_t loadTrapBlock(const ZxSpectrumTapeRegs& r);
   bool tapeAutoInsert(const ZxSpectrumTapeRegs& r);
   bool loadTrapResume();
+#if ZX_SPECTRUM_NEXT
+  bool loadTrapLate();
+  bool tapeLateHere() { return _tapeTrapOn && readByte(ZX_SPECTRUM_TAPE_LD_BYTES_LATE) != Z80_HOOK; }
+#endif
 
   // T-states of the Z80 at 3.5 MHz << _speed as T-states at 3.5 MHz
   inline uint32_t speedTime(uint32_t t) {

@@ -361,14 +361,14 @@ typedef zuint8 (* Insn)(Z80 *self);
 
 	/* The opcode of an instruction without a prefix, in z80_run: bit 17 of the first word of the
 	   window (its fetches are then all plain) is the traps of the tape routines, SA-BYTES
-	   and LD-BYTES of the 48 BASIC ROM: the fetch at these two addresses is the callback (also in
-	   ZxNextZ80Asm.S, see tools/z80asm_gen.py; the byte before both is a RET, so they are
-	   never the opcode after a prefix) */
+	   and LD-BYTES (its start, and 0x0562, where loaders enter it) of the 48 BASIC ROM: the fetch
+	   at these three addresses is the callback (also in ZxNextZ80Asm.S, see tools/z80asm_gen.py;
+	   the byte before each is a RET or a PUSH HL, so they are never the opcode after a prefix) */
 	static Z_ALWAYS_INLINE zuint8 zxn_fetch_first(Z80 *self, zuint16 address)
 		{
 		zuint32 const *window = (zuint32 const *)((zuint8 *const *)CONTEXT + 16);
 
-		if (__builtin_expect((window[0] & 0x20000) && (address == 0x04C2 || address == 0x0556), 0))
+		if (__builtin_expect((window[0] & 0x20000) && (address == 0x04C2 || address == 0x0556 || address == 0x0562), 0))
 			return self->fetch_opcode(CONTEXT, address);
 		return zxn_fetch_opcode(self, address);
 		}

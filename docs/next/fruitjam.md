@@ -89,6 +89,15 @@ the options to choose at each start (see [Games with nxc's menu](#games-with-nxc
     folder of 255 `.nex` files takes about 1.8 s; then it opens in about 0.1 s. A folder of
     more than 2,000 files, or too big to sort in the free memory, is listed in the order of the
     card, and the menu says "Too many files to sort: listed in card order (Esc)".
+- **How fast a tape loads.**
+  - At once: a `.tap` for the loader of the 48 BASIC ROM, also when the tape goes in while the
+    ROM waits for it. Since next-jam-19 also the many games whose own loader uses the routine of
+    the ROM from the address 0x0562 on; before, they loaded in the time of a real tape, which
+    can be more than ten minutes for a 128K game.
+  - In the time of a real tape: every `.tzx`; loaders with their own code for the pulses (turbo
+    loaders, most loaders that draw or play while they load); a paused tape is not read.
+  - The plain Fruit Jam image and the Pico images do the first at once, not the loaders that
+    start at 0x0562.
 - **Long tapes** (since next-jam-15): a `.tzx` whose tables do not fit in the free memory is
   taken out, and the menu opens with "Tape too long: not enough memory for it" and OK. Before, it
   stopped the firmware, and the watchdog restarted the board. With the memory that is usually

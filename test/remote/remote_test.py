@@ -69,6 +69,14 @@ class Board:
         atexit.register(self.p.kill)   # (when a test ends with an error)
         self.tty = self.p.stdout.readline().strip()
 
+    def menu(self):
+        """The lines of the menu so far ('' when the board has not written one)."""
+        try:
+            with open(self.dir + '/menu.txt') as f:
+                return f.read()
+        except FileNotFoundError:
+            return ''
+
     def put(self, name, data):
         with open('%s/zxspectrum/%s' % (self.dir, name), 'wb') as f:
             f.write(data.encode() if isinstance(data, str) else data)
@@ -464,7 +472,7 @@ def menu():
     """The network line on the first page of the menu."""
     b = Board()
     b.far().s.close()
-    line = lambda: open(b.dir + '/menu.txt').read().split('\n')[-2]
+    line = lambda: b.menu().rstrip('\n').split('\n')[-1]
     u = b.usb()
     on = 'WiFi 192.0.2.10:%d' % b.port
     check(until(lambda: line() == on), 'the menu, on: %s' % line())
@@ -494,7 +502,7 @@ class Web(Board):
         super().__init__('remote=on\nport=%%d\nhttp=%d\n' % self.http, **env)
         self.host = '192.0.2.10:%d' % self.http
         self.far().s.close()
-        until(lambda: 'files:' in open(self.dir + '/menu.txt').read())
+        until(lambda: 'files:' in self.menu())
 
     def open(self):
         return socket.create_connection(('127.0.0.1', self.http), timeout=20)
@@ -714,7 +722,11 @@ def script():
     b.put('there.tap', b'old')
     os.makedirs(b.dir + '/zxspectrum/tapes')
     b.put('tapes/there.tap', b'old')
-    r = subprocess.run([node, T + '/page.js', str(b.http), b.host, T + '/in.bin'], capture_output=True, text=True, timeout=120)
+    try:
+        r = subprocess.run([node, T + '/page.js', str(b.http), b.host, T + '/in.bin'], capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired as e:
+        print(e.stdout, e.stderr, b.menu(), b.files(), b.request('GET', '/')[0], b.usb().cmd('remote'), flush=True)
+        raise
     print(r.stdout + r.stderr, end='')
     check(r.returncode == 0 and b.get('tapes/new _ file.tap') == d and b.get('tapes/there.tap') == d and b.get('tapes/empty.tap') == b'', 'the script of the page sends three files')
     b.end()

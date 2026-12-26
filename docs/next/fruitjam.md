@@ -104,7 +104,7 @@ the options to choose at each start (see [Games with nxc's menu](#games-with-nxc
   free, about 1,900 blocks play; more than 4,096 are always refused.
 - **Input**: a USB keyboard is the Spectrum keyboard. A USB pad is a Kempston joystick (or a
   Sinclair one, menu Joystick), or in the Next image since next-jam-9 it can press keys of your
-  choice (the joystick type Keys); see [The pad](#the-pad-and-the-setting-pad-b).
+  choice (the joystick type Keys); see [The pad](#the-pad-and-the-setting-button-b).
 - **Sound out**: Settings, Audio, "Sound out" cycles Headphones, Both, Speaker, Off. It starts
   with the speaker off and the headphones on. The choice is kept in `/zxspectrum/fruitjam.cfg`.
 - **Volume**: the Next image starts at 192 when no volume is saved (next-jam-4 and earlier, and
@@ -368,7 +368,7 @@ the board's menu. The menu asks for it through **Next register 0x02**:
 
 **With the pad alone**: nxc's menu reads only the keyboard, but Select is ENTER, so Select starts
 the game with the choices as they are (no cheats). To choose from the pad, use
-[the joystick type Keys](#the-pad-and-the-setting-pad-b) and put the digits of the lines you want
+[the joystick type Keys](#the-pad-and-the-setting-button-b) and put the digits of the lines you want
 on buttons, for example B = 1 and X = 6, with Select = Enter.
 
 **Games without a menu build.** Of the patches tried (nxc's main branch at commit c89d925), 149

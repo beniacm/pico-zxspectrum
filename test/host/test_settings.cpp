@@ -15,7 +15,13 @@ void tearDown(void) { remove(NAME); }
 
 static void put(const void* b, uint32_t n) { FILE* f = fopen(NAME, "wb"); TEST_ASSERT_NOT_NULL(f); fwrite(b, 1, n, f); fclose(f); }
 static uint32_t get(uint8_t* b, uint32_t n) { FILE* f = fopen(NAME, "rb"); TEST_ASSERT_NOT_NULL(f); n = (uint32_t)fread(b, 1, n, f); fclose(f); return n; }
-static bool load(ZxSpectrumSettingValues* v) { memset(v, 0xee, sizeof(*v)); ZxSpectrumFileSettings s(&card, ".", "settings_test.config"); return s.load(v); }
+// (mouseJoystickMode is not one of the defaults: it has to be a value of its type before)
+static bool load(ZxSpectrumSettingValues* v) {
+  memset(v, 0xee, sizeof(*v));
+  v->mouseJoystickMode = ZxSpectrumJoystickModeKempston;
+  ZxSpectrumFileSettings s(&card, ".", "settings_test.config");
+  return s.load(v);
+}
 static bool save(ZxSpectrumSettingValues* v) { ZxSpectrumFileSettings s(&card, ".", "settings_test.config"); return s.save(v); }
 
 // What an image saved: Sinclair, "Up, stick up off", Keys on, B of the table on M

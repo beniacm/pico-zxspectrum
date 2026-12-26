@@ -816,6 +816,11 @@ How it behaves:
 - When the board leaves the network (`wifi leave` over USB) while a session is open, the PC notices it only by its
   timeout.
 - A command line has at most 639 characters (1023 over USB).
+- A key that is pressed and let go of over WiFi is held longer than over USB: where 5 frames were
+  asked for, the machine saw 8 to 12, now and then 21 (5 to 6 over USB). When the program on the PC
+  dies while it holds a key down, the key stays down until something lets go of it.
+- The first release with it is next-jam-21 (the text says next20 for what came first and next21
+  for the image that was tested on the board).
 - The ESP answers about one command in 100,000 with an error byte. It has not carried that command
   out, and the board sends it again.
 - `jamctl.py remote` has a second line with figures since the start: `bytes_in` and `bytes_out` of the
@@ -1461,8 +1466,10 @@ On one network with one access point, on 21 December, with the next-jam-3 releas
 - Listening to the sound on headphones (only the samples were measured).
 - HDMI sound on a monitor's or a TV's own speakers. The only sink was one USB capture card.
 - Any board other than the one Fruit Jam.
-- The page for files from a browser (next20) on a board, and in a real browser. It was tested on the
-  PC, with a fake ESP and its script run by node.
+- The page for files from a browser in a real browser, by hand. On the board (next21) its requests
+  were made by scripts and by curl, on the PC its own script was run by node with a fake ESP.
+- Whether transfers over WiFi are as fast in other networks: on the one board they ran at 440 KB/s
+  on one afternoon and at 150 to 250 KB/s some hours later, with the same image.
 - HTTPS: the downloader has none, and the service is plain HTTP.
 - `.nex` files and `.z80` snapshots downloaded through the window were not loaded on the board.
   Only tapes were. A `.nex` from the window goes through the menu's own `.nex` load, as from the

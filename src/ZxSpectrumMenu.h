@@ -127,6 +127,8 @@ private:
   // The joystick type Keys and the screen of its keys; the pad test (FruitJamPadWin.h)
   PicoOption _padKeysOp;
   PicoOption _padTestOp;
+  // The button that "Button B" is about: "Button for up", saved at once too
+  PicoOption _padJumpOp;
 #endif
 
   PicoSelect _mouse;

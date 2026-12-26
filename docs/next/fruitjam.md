@@ -211,12 +211,21 @@ run only (not saved; `only` is "Up, stick up off").
   for Kempston and both Sinclair modes.
 - It is for the game only. In the menu the pad works as before (the stick's up still moves the
   cursor).
-- Since next22 it is for the joysticks too (up to next-jam-21 only for the DragonRise pad). On the
-  Retro Games joystick B is button 2 (byte 5, bit 5); 1, 3 and 4 stay fire. On any other HID stick it
-  is button 2 as well, and button 1 stays fire. Xbox type pads are not changed. With "Up, stick up
-  off" the up of these sticks is off in a game too: for a joystick "Up" is mostly the better choice.
-- Whether the letter B is printed on button 2 of the Retro Games joystick is not known. The pad test
-  shows the name of a button while it is pressed: the one shown as B is the one that jumps.
+- **"Button for up"** (since next22, menu Joystick, item 7) says which button this is: A, B (the
+  default), X, Y, L, R or Select; choosing it goes to the next one and saves it at once. Item 4 is then called
+  "Button A", "Button X" and so on. The button chosen is up and nothing else: not fire, and L not
+  SPACE, Select not ENTER. The other buttons do what they always do, B is fire again when another one is up.
+  With item 4 on "Fire" (for L "Space", R "Not used", Select "Enter") nothing is changed. In the menu
+  L and R stay the page keys. Start stays the menu.
+- `padb [fire|up|only] [a|b|x|y|l|r|select]` on the control port sets either or both for this run, and
+  answers `padb up button B`.
+- Both settings are for the joysticks too since next22 (up to next-jam-21 only for the DragonRise
+  pad). The Retro Games joystick's buttons 1 to 7 are A, B, X, Y, L, R, Select; 1 to 4 stay fire but for the
+  one that is up. On any other HID stick the names go by the number in the same way. Xbox type pads are not
+  changed. With "Up, stick up off" the up of a joystick is off in a game too: for these "Up" is mostly
+  the better choice.
+- Which letters are printed on the Retro Games joystick is not known here. The pad test shows the name of a
+  button while it is pressed: choose that name.
 - Which button of the DragonRise pad is B: bit 6 of byte 5 of the pad's report. That is the bottom one of the four
   face buttons, if they are read as X, A, B, Y from the top, clockwise. On the one pad tried by
   hand that button jumped as wanted. Pads of this kind differ in their printing: if the button
@@ -290,6 +299,10 @@ bytes 17 to 27 are the table. next-jam-7 and next-jam-8 read their 16 bytes of t
 when they save, they cut the file back to 16 bytes, and next-jam-9 then reads Keys as off with
 the default table. A file of 12, 13 or 16 bytes gives the defaults too.
 
+**The settings file since next22** is 32 bytes: byte 28 is "Button for up" (0 to 6, 1 is B; anything
+else reads as B), bytes 29 to 31 are 0. A file of next-jam-9 to next-jam-21 (28 bytes) or older gives B, so all is as it
+was. Those images read their part of the longer file; when they save, "Button for up" is B again.
+
 ### The Retro Games joystick, and other USB sticks
 
 Since next-jam-16, in both Fruit Jam images ("Keys", the pad test and `usb desc` are in the Next
@@ -302,7 +315,7 @@ recording; which one is where on the stick was not noted, so look at the pad tes
 
 | Button | In the report | In a game | In the menu |
 |---|---|---|---|
-| 1, 2, 3, 4 | byte 5, bits 4 to 7 | fire (Kempston, and both Sinclair types); 2 is up with "Button B: Up" | choose |
+| 1, 2, 3, 4 | byte 5, bits 4 to 7 | fire (Kempston, and both Sinclair types); the one of "Button for up" can be up | choose |
 | 5 | byte 6, bit 0 | SPACE, as the DragonRise's L | Page Up (Next image) |
 | 6 | byte 6, bit 1 | not used, as R | Page Down (Next image) |
 | 7 | byte 6, bit 2 | ENTER, as Select | |
@@ -314,7 +327,7 @@ recording; which one is where on the stick was not noted, so look at the pad tes
 - Its descriptor (90 bytes) names X once, Y four times and 8 buttons, and no hat. Bits 4 to 7 of
   byte 6 are not used. Two buttons at once, and a button together with a direction, are not in the
   recording.
-- "Button B" (since next22): button 2 is up instead of fire.
+- "Button B" (since next22): the button of "Button for up" (B is button 2) is up instead of fire.
 - The pad test names it, and shows the buttons as A B X Y L R Select Start in the order of the
   table.
 
@@ -330,7 +343,7 @@ recording; which one is where on the stick was not noted, so look at the pad tes
   before; now the first X and the first Y count. With X named several times the last one can be a
   copy of the other axis, and then left and right gave nothing.
 - Xbox type pads (not HID) are unchanged: there button A is bit 7 and button B is fire.
-- "Button B" acts on button 2 of these since next22 (not on Xbox type pads). "Keys" does not act on them. The pad test shows their id and the directions.
+- "Button B" and "Button for up" act on these since next22, by the number of the button (not on Xbox type pads). "Keys" does not act on them. The pad test shows their id and the directions.
 
 If a stick does not work, send the output of `jamctl.py usb` (while something is held) and
 `jamctl.py usb desc` with the report.
@@ -999,8 +1012,8 @@ frame.
   detailed was noted: not which buttons, which game, or whether the menu button was used.
 - **PC**: `test/host/test_fruitjam_pad.cpp` has six more tests (19 in all). `test_retro_seen` feeds
   the 17 reports of the stick; `test_retro_pad_b` checked that no value of "Pad B" changes what it
-  gives (since next22 `test_retro_button_b` and `test_generic_button_b` check the setting: every place
-  of the stick with every set of the four buttons); `test_generic_fire` and `test_generic_first_x_and_y` run pico-hid-host's descriptor parser
+  gives (since next22 `test_retro_button_b`, `test_jump_pad`, `test_jump_retro` and `test_generic_jump` check the
+  settings: each button as up, with every place of the stick and every set of the other buttons); `test_generic_fire` and `test_generic_first_x_and_y` run pico-hid-host's descriptor parser
   and `ZxSpectrumHidJoystick` with made-up descriptors.
 - **Before**, from the code: only button 2 was Kempston fire; button 1 set bit 7, and buttons 3 and
   4 bits 5 and 6. The directions should have worked: the last Y of its descriptor is a copy of the
@@ -1440,8 +1453,8 @@ On one network with one access point, on 21 December, with the next-jam-3 releas
   button of the board, no WiFi password typed in the menu, nobody listening, no start after a
   real power-off.
 - **`wifi get` of more than 64 MB** on the board (the PC test has 70 MB).
-- **"Button B" on the Retro Games joystick** (next22): tested on the PC with its reports. Which letter is
-  printed on button 2, and the jump by hand, are to be confirmed.
+- **"Button B" and "Button for up" by hand** (next22): tested on the PC with the reports of the pad and of the
+  Retro Games joystick. Which letters are printed on the joystick is not known.
 - **The setting "Button B" on other DragonRise pads.** It was tested with pad reports sent
   through the control port and by hand on one pad. Which letter is printed on the button that
   the image takes as B (bit 6 of byte 5 of the report) can differ from pad to pad.

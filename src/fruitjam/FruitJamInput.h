@@ -31,7 +31,7 @@ public:
   uint8_t extra();
 
 #if ZX_SPECTRUM_NEXT
-  // For the game: as joy, with the setting "Button B" (B can be up, FruitJamPad.h fj_pad_b_up).
+  // For the game: as joy, with the setting "Button B" (B or another button can be up, FruitJamPad.h fj_pad_jump).
   // joy itself (the menu, the pad keys) keeps B as fire.
   uint8_t joyGame(uint32_t pad);
   virtual uint8_t kempston() { return joyGame(0); }
@@ -51,10 +51,9 @@ public:
 
 #if ZX_SPECTRUM_NEXT
 // The setting "Button B" (padb): FJ_PAD_B_FIRE (as before, the default), FJ_PAD_B_UP, FJ_PAD_B_ONLY (up, and
-// the pad's own up left out in the game)
-#define FJ_PAD_B_FIRE 0
-#define FJ_PAD_B_UP   1
-#define FJ_PAD_B_ONLY 2
+// the pad's own up left out in the game); and the button it is about, "Button for up" (FruitJamPad.h)
+void fj_input_pad_jump(uint8_t button);
+uint8_t fj_input_pad_jump();
 void fj_input_pad_b(uint8_t mode);
 uint8_t fj_input_pad_b();
 

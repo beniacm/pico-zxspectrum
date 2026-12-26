@@ -68,6 +68,21 @@ target_compile_definitions(fruitjam_pad_tests PRIVATE HID_JOY_FIRST_XY=1 _UNITY_
 # (its printf formats are for the 32 bit ARM compiler)
 target_compile_options(fruitjam_pad_tests PRIVATE -Wno-format)
 
+# The settings file of the Next image (copied, so that they take their headers from stub_settings and not from
+# the folder they are in)
+foreach(f ZxSpectrumSettings.cpp ZxSpectrumSettings.h ZxSpectrumFileSettings.cpp ZxSpectrumFileSettings.h)
+  configure_file(${PICO_PROJECT_FOLDER}/src/${f} ${CMAKE_CURRENT_BINARY_DIR}/settings/${f} COPYONLY)
+endforeach()
+add_executable(settings_tests test_settings.cpp ${CMAKE_CURRENT_BINARY_DIR}/settings/ZxSpectrumSettings.cpp
+  ${CMAKE_CURRENT_BINARY_DIR}/settings/ZxSpectrumFileSettings.cpp ${PICO_PROJECT_FOLDER}/src/ZxSpectrumJoystick.cpp)
+target_include_directories(settings_tests PRIVATE ${CMAKE_CURRENT_LIST_DIR}/stub_settings ${CMAKE_CURRENT_BINARY_DIR}/settings
+  ${HOST_TEST_INCLUDES} ${PICO_PROJECT_FOLDER}/src/fruitjam)
+target_compile_definitions(settings_tests PRIVATE ZX_SPECTRUM_NEXT=1)
+# (enums of one byte, as the ARM compiler has them: the file is the struct)
+target_compile_options(settings_tests PRIVATE -fshort-enums)
+target_link_libraries(settings_tests Unity)
+add_test(NAME settings_suite COMMAND settings_tests)
+
 target_include_directories(send_tests PRIVATE ${PICO_PROJECT_FOLDER}/src/fruitjam)
 
 target_sources(stats_tests PRIVATE ${PICO_PROJECT_FOLDER}/src/ZxStatsLine.cpp)

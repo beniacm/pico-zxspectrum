@@ -21,7 +21,7 @@ typedef struct {
 #if ZX_SPECTRUM_NEXT
   // Added in next7 (the Fruit Jam Next image): a file saved before has the bytes up to here only,
   // and an image without it reads the bytes up to here and leaves the rest
-  uint8_t padB;      // The pad's B button for games: 0 fire (as before), 1 up
+  uint8_t padB;      // The pad's B button (or the one of padJump) for games: 0 fire (as before), 1 up
   // Added in next8, in two bytes that were padding before (the struct and the file stay 16 bytes):
   // ZX_SPECTRUM_PAD_B_ONLY_1 and _2 with padB 1 is "Up, stick up off" (the pad's own up left out in
   // the game). next7 does not look at these bytes, so it reads such a file as Up. When next7
@@ -35,6 +35,10 @@ typedef struct {
   uint8_t padKeys;         // 1: the joystick type Keys (the pad presses Spectrum keys), 0: off
   uint8_t padKeyTable[11]; // The key of each control of the pad (FruitJamPad.h FJ_KEY, 0 none):
                            // up, down, left, right, A, B, X, Y, L, R, Select
+  // Added in next22, after the 28 bytes that next9 to next21 read (when they save, the file is 28
+  // bytes again and this goes back to the default)
+  uint8_t padJump;         // The button that padB is about (FruitJamPad.h FJ_PAD_JUMPS), 1: B
+  uint8_t reserved29[3];   // Not used, 0
 #endif
 } ZxSpectrumSettingValues;
 
@@ -48,6 +52,8 @@ typedef struct {
 #define ZX_SPECTRUM_PAD_B_ONLY_2 0x5A
 // The size of the settings that next7 and next8 saved (before padKeys)
 #define ZX_SPECTRUM_SETTINGS_SIZE_3 offsetof(ZxSpectrumSettingValues, padKeys)
+// The size of the settings that next9 to next21 saved (before padJump)
+#define ZX_SPECTRUM_SETTINGS_SIZE_4 offsetof(ZxSpectrumSettingValues, padJump)
 #endif
 
 class ZxSpectrumSettings {

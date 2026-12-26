@@ -391,18 +391,23 @@ uint8_t FruitJamJoystick::joy(uint32_t pad) {
 
 #if ZX_SPECTRUM_NEXT
 static uint8_t fj_pad_b_mode;   // The setting "Button B", FJ_PAD_B_...
-void fj_input_pad_b(uint8_t mode) { fj_pad_b_mode = mode <= FJ_PAD_B_ONLY ? mode : FJ_PAD_B_FIRE; }
+static uint8_t fj_pad_jump_button = FJ_PAD_JUMP_B;   // The setting "Button for up"
+static bool fj_pad_keys_dirty = true;   // fj_input_pad_update works the keys out again
+void fj_input_pad_b(uint8_t mode) { fj_pad_b_mode = mode <= FJ_PAD_B_ONLY ? mode : FJ_PAD_B_FIRE; fj_pad_keys_dirty = true; }
+void fj_input_pad_jump(uint8_t button) { fj_pad_jump_button = fj_pad_jump_valid(button); fj_pad_keys_dirty = true; }
+uint8_t fj_input_pad_jump() { return fj_pad_jump_button; }
 uint8_t fj_input_pad_b() { return fj_pad_b_mode; }
 // The hooks of ZxSpectrumMenu (the menu item and the settings file)
 uint8_t zx_pad_b_get() { return fj_pad_b_mode; }
 void zx_pad_b_set(uint8_t mode) { fj_input_pad_b(mode); }
+uint8_t zx_pad_jump_get() { return fj_pad_jump_button; }
+void zx_pad_jump_set(uint8_t button) { fj_input_pad_jump(button); }
 
 // The type Keys: on or off, and the key of each control (FruitJamPad.h; saved by the menu)
 static bool fj_pad_keys_flag;
 static uint8_t fj_pad_table[FJ_PAD_KEYS] = {
   FJ_KEY(2,0), FJ_KEY(1,0), FJ_KEY(5,1), FJ_KEY(5,0), FJ_KEY(7,0), 0, 0, 0, FJ_KEY(7,0), 0, FJ_KEY(6,0)
 };
-static bool fj_pad_keys_dirty = true;   // fj_input_pad_update works the keys out again
 static bool fj_pad_screen_on;           // a screen of the menu has the pad
 void fj_input_pad_keys_on(bool on) { fj_pad_keys_flag = on; fj_pad_keys_dirty = true; }
 bool fj_input_pad_keys_on() { return fj_pad_keys_flag; }
@@ -423,15 +428,9 @@ void zx_pad_keys_set(bool on, const uint8_t* table) {
 static FruitJamJoystick* fj_joystick_self;   // the one of main.cpp
 FruitJamJoystick::FruitJamJoystick() { fj_joystick_self = this; }
 
-// The bits for the game, with the setting
-static uint8_t fj_pad_b(uint8_t joy, uint8_t ab) {
-  if (fj_pad_b_mode == FJ_PAD_B_FIRE) return joy;
-  return fj_pad_b_mode == FJ_PAD_B_ONLY ? fj_pad_b_only(joy, ab) : fj_pad_b_up(joy, ab);
-}
-
-// One pad's state for the game; nothing with the type Keys
-static inline uint8_t fj_pad_game(const fj_pad_state_t& s) {
-  return fj_pad_keys_flag ? 0 : fj_pad_b(s.joy, s.ab);
+// One pad's state for the game, with the settings; nothing with the type Keys
+static uint8_t fj_pad_game(const fj_pad_state_t& s) {
+  return fj_pad_keys_flag ? 0 : fj_pad_state_game(&s, fj_pad_b_mode, fj_pad_jump_button);
 }
 
 uint8_t FruitJamJoystick::joyGame(uint32_t pad) {
@@ -442,16 +441,17 @@ uint8_t FruitJamJoystick::joyGame(uint32_t pad) {
     j |= fj_pad_game(fj_sim_report[pad]);
     j |= fj_sim_joy[pad];
   }
-  // Other pads through the generic code: as joy, button 2 is B (with the type Keys the setting is not used)
+  // Other pads through the generic code: as joy, their buttons by number (not with the type
+  // Keys, and not on an Xbox type pad, which has no buttons from a descriptor)
   tusb_hid_simple_joystick_t* js[4];
   const uint32_t n = tuh_hid_get_simple_joysticks(js, 4);
   uint32_t k = 0;
   for (uint32_t i = 0; i < n; ++i) {
     if (fj_dev_is_own(js[i]->key.elements.dev_addr) || !js[i]->has_values) continue;
     if (k++ != pad) continue;
-    const bool hid = js[i]->buttons.length != 0;
-    const uint8_t b = _hid.getjoystate(js[i]), g = fj_generic_joy(b, hid);
-    j |= fj_pad_keys_flag ? g : fj_pad_b(g, fj_generic_ab(b, hid));
+    const uint8_t g = fj_generic(_hid, js[i]);
+    j |= fj_pad_keys_flag || !js[i]->buttons.length ? g
+       : fj_pad_jump(g, fj_generic_controls(js[i]->values.buttons), FJ_DEV_GENERIC, fj_pad_b_mode, fj_pad_jump_button);
   }
   return j;
 }
@@ -588,7 +588,7 @@ uint16_t fj_input_pad_controls() {
 
 // The keys of the Spectrum that the pad presses, worked out again when something changed:
 //   - in a game, the type Keys: the key of each control held (FruitJamPad.h fj_pad_keys_rows);
-//     else Select is ENTER and L is SPACE, as before;
+//     else Select is ENTER and L is SPACE, as before (not the one that is up, "Button for up");
 //   - in the menu no key of the Spectrum; L and R are the keyboard's Page Up and Page Down (the
 //     file lists page with them, with the key repeat of the keyboard), but not while a screen of
 //     the menu has the pad (FruitJamPadWin.h).
@@ -610,8 +610,9 @@ void fj_input_pad_update(bool menu) {
       fj_pad_keys_rows(c, fj_pad_table, rows);
     }
     else {
-      if (c & FJ_CTL_SELECT) rows[6] &= ~0x01;
-      if (c & FJ_CTL_L) rows[7] &= ~0x01;
+      const uint16_t k = fj_pad_b_mode == FJ_PAD_B_FIRE ? c : c & ~FJ_PAD_JUMP_CTL(fj_pad_jump_button);
+      if (k & FJ_CTL_SELECT) rows[6] &= ~0x01;
+      if (k & FJ_CTL_L) rows[7] &= ~0x01;
     }
   }
   memcpy(fj_zx_pad, rows, sizeof(rows));

@@ -152,7 +152,7 @@ void test_sinclair(void) {
 // The setting "Button B: Up": B is up and not fire, A stays fire, B wins over the stick's down
 static uint8_t b_up(const uint8_t r[8]) {
   const fj_pad_state_t s = decode(r);
-  return fj_pad_b_up(s.joy, s.ab);
+  return fj_pad_state_game(&s, FJ_PAD_B_UP, FJ_PAD_JUMP_B);
 }
 
 void test_pad_b_up(void) {
@@ -203,7 +203,7 @@ void test_pad_b_up(void) {
 // The setting "Button B: Up, stick up off": B is the only up; the menu (the bits as decoded) unchanged
 static uint8_t b_only(const uint8_t r[8]) {
   const fj_pad_state_t s = decode(r);
-  return fj_pad_b_only(s.joy, s.ab);
+  return fj_pad_state_game(&s, FJ_PAD_B_ONLY, FJ_PAD_JUMP_B);
 }
 
 void test_pad_b_only(void) {
@@ -443,13 +443,13 @@ void test_retro_button_b(void) {
     TEST_ASSERT_EQUAL_HEX8(side | stick | (b ? FJ_JOY_FIRE : 0), s.joy);
     const bool jump = b & 2;
     const uint8_t fire = b & 0x0d ? FJ_JOY_FIRE : 0;
-    TEST_ASSERT_EQUAL_HEX8(side | fire | (jump ? FJ_JOY_UP : stick), fj_pad_b_up(s.joy, s.ab));
-    TEST_ASSERT_EQUAL_HEX8(side | fire | (jump ? FJ_JOY_UP : stick & FJ_JOY_DOWN), fj_pad_b_only(s.joy, s.ab));
+    TEST_ASSERT_EQUAL_HEX8(side | fire | (jump ? FJ_JOY_UP : stick), fj_pad_state_game(&s, FJ_PAD_B_UP, FJ_PAD_JUMP_B));
+    TEST_ASSERT_EQUAL_HEX8(side | fire | (jump ? FJ_JOY_UP : stick & FJ_JOY_DOWN), fj_pad_state_game(&s, FJ_PAD_B_ONLY, FJ_PAD_JUMP_B));
   }
   // B alone on the Sinclair ports: up (keys 4 and 9), not fire
   const fj_pad_state_t s = retro(0x7f, 0x7f, 0x2f, 0);
-  TEST_ASSERT_EQUAL_HEX8(0xf7, fj_joy_sinclair(fj_pad_b_up(s.joy, s.ab), true));
-  TEST_ASSERT_EQUAL_HEX8(0xfd, fj_joy_sinclair(fj_pad_b_up(s.joy, s.ab), false));
+  TEST_ASSERT_EQUAL_HEX8(0xf7, fj_joy_sinclair(fj_pad_state_game(&s, FJ_PAD_B_UP, FJ_PAD_JUMP_B), true));
+  TEST_ASSERT_EQUAL_HEX8(0xfd, fj_joy_sinclair(fj_pad_state_game(&s, FJ_PAD_B_UP, FJ_PAD_JUMP_B), false));
   // The same moves of the DragonRise pad (its A and B) and of the joystick (1 and 2) give the game the same
   for (uint32_t x = 0; x < 3; ++x) for (uint32_t y = 0; y < 3; ++y) for (uint32_t b = 0; b < 4; ++b) {
     const uint8_t d[8] = { axis[x], axis[y], 0x7f, 0x7f, 0x7f, (uint8_t)((b << 5) | 0x0f), 0, 0 };
@@ -457,9 +457,58 @@ void test_retro_button_b(void) {
     TEST_ASSERT_TRUE(fj_dragonrise_decode(d, 8, &p));
     const fj_pad_state_t q = retro(axis[x], axis[y], (uint8_t)((b << 4) | 0x0f), 0);
     TEST_ASSERT_EQUAL_HEX8(p.joy, q.joy);
-    TEST_ASSERT_EQUAL_HEX8(fj_pad_b_up(p.joy, p.ab), fj_pad_b_up(q.joy, q.ab));
-    TEST_ASSERT_EQUAL_HEX8(fj_pad_b_only(p.joy, p.ab), fj_pad_b_only(q.joy, q.ab));
+    TEST_ASSERT_EQUAL_HEX8(fj_pad_state_game(&p, FJ_PAD_B_UP, FJ_PAD_JUMP_B), fj_pad_state_game(&q, FJ_PAD_B_UP, FJ_PAD_JUMP_B));
+    TEST_ASSERT_EQUAL_HEX8(fj_pad_state_game(&p, FJ_PAD_B_ONLY, FJ_PAD_JUMP_B), fj_pad_state_game(&q, FJ_PAD_B_ONLY, FJ_PAD_JUMP_B));
   }
+}
+
+// "Button for up": each button of both devices, with every set of the seven others and every place of the
+// stick: the button is up and nothing else, the others do what they do without the setting
+static void jump_all(bool retro_stick) {
+  const uint8_t axis[3] = { 0x00, 0x7f, 0xff };
+  // Byte and bit of A, B, X, Y, L, R, Select, Start in the report
+  static const uint8_t pad[8][2] = { {5, 0x20}, {5, 0x40}, {5, 0x10}, {5, 0x80}, {6, 0x01}, {6, 0x02}, {6, 0x10}, {6, 0x20} };
+  static const uint8_t ret[8][2] = { {5, 0x10}, {5, 0x20}, {5, 0x40}, {5, 0x80}, {6, 0x01}, {6, 0x02}, {6, 0x04}, {6, 0x08} };
+  static const uint8_t padFire[4] = { FJ_JOY_FIRE, FJ_JOY_FIRE, FJ_JOY_FIRE2, FJ_JOY_FIRE3 };
+  for (uint8_t k = 0; k < FJ_PAD_JUMPS; ++k)
+  for (uint32_t x = 0; x < 3; ++x) for (uint32_t y = 0; y < 3; ++y) for (uint32_t b = 0; b < 256; ++b) {
+    uint8_t r[8] = { axis[x], axis[y], 0x7f, 0x7f, 0x7f, 0x0f, 0, 0 };
+    uint8_t fire = 0;
+    for (uint32_t i = 0; i < 8; ++i) if (b & (1u << i)) {
+      const uint8_t* const at = retro_stick ? ret[i] : pad[i];
+      r[at[0]] |= at[1];
+      if (i < 4 && i != k) fire |= retro_stick ? FJ_JOY_FIRE : padFire[i];
+    }
+    fj_pad_state_t s;
+    TEST_ASSERT_TRUE(retro_stick ? fj_retro_decode(r, 8, &s) : fj_dragonrise_decode(r, 8, &s));
+    const uint16_t c = fj_pad_controls(&s);
+    TEST_ASSERT_EQUAL_HEX16(b, c >> 4);   // (the names)
+    const uint8_t side = x == 0 ? FJ_JOY_LEFT : x == 2 ? FJ_JOY_RIGHT : 0;
+    const uint8_t ud = y == 0 ? FJ_JOY_UP : y == 2 ? FJ_JOY_DOWN : 0;
+    const bool jump = b & (1u << k);
+    TEST_ASSERT_EQUAL_HEX8(s.joy, fj_pad_state_game(&s, FJ_PAD_B_FIRE, k));
+    TEST_ASSERT_EQUAL_HEX8(side | fire | (jump ? FJ_JOY_UP : ud), fj_pad_state_game(&s, FJ_PAD_B_UP, k));
+    TEST_ASSERT_EQUAL_HEX8(side | fire | (jump ? FJ_JOY_UP : ud & FJ_JOY_DOWN), fj_pad_state_game(&s, FJ_PAD_B_ONLY, k));
+    // Out of range: B
+    if (k == FJ_PAD_JUMP_B) for (uint32_t v = FJ_PAD_JUMPS; v < 256; ++v) {
+      TEST_ASSERT_EQUAL_HEX8(fj_pad_state_game(&s, FJ_PAD_B_UP, k), fj_pad_state_game(&s, FJ_PAD_B_UP, (uint8_t)v));
+    }
+  }
+}
+void test_jump_pad(void) { jump_all(false); }
+void test_jump_retro(void) { jump_all(true); }
+
+void test_jump_names(void) {
+  static const char* const n[FJ_PAD_JUMPS] = { "A", "B", "X", "Y", "L", "R", "Select" };
+  for (uint8_t k = 0; k < FJ_PAD_JUMPS; ++k) {
+    TEST_ASSERT_EQUAL_STRING(n[k], fj_pad_jump_name(k));
+    TEST_ASSERT_EQUAL_UINT8(k, fj_pad_jump_valid(k));
+    TEST_ASSERT_EQUAL_STRING("Up", fj_pad_jump_mode_name(FJ_PAD_B_UP, k));
+  }
+  for (uint32_t v = FJ_PAD_JUMPS; v < 256; ++v) TEST_ASSERT_EQUAL_STRING("B", fj_pad_jump_name((uint8_t)v));
+  TEST_ASSERT_EQUAL_STRING("Fire", fj_pad_jump_mode_name(FJ_PAD_B_FIRE, 1));
+  TEST_ASSERT_EQUAL_STRING("Space", fj_pad_jump_mode_name(FJ_PAD_B_FIRE, 4));
+  TEST_ASSERT_EQUAL_STRING("Enter", fj_pad_jump_mode_name(FJ_PAD_B_FIRE, 6));
 }
 
 // ---- Any other HID stick: pico-hid-host reads its descriptor and its reports
@@ -503,22 +552,29 @@ void test_generic_fire(void) {
   TEST_ASSERT_EQUAL_HEX8(FJ_JOY_BT0, fj_generic_joy(FJ_JOY_BT0, false));
 }
 
-// "Button B" on such a stick: button 2 is up; 1 stays fire, 3 and 4 are as they were; not on an Xbox type pad
-void test_generic_button_b(void) {
+// "Button for up" on such a stick: its button by the number is up and nothing else, the others as they were
+void test_generic_jump(void) {
   tusb_hid_simple_joystick_t* j = stick(0x30, 0x31, 0x32, 0x32, 0x35);
   const uint8_t axis[3] = { 0x00, 0x7f, 0xff };
-  for (uint32_t x = 0; x < 3; ++x) for (uint32_t y = 0; y < 3; ++y) for (uint32_t b = 0; b < 16; ++b) {
-    const uint8_t g = generic(j, axis[x], axis[y], (uint8_t)((b << 4) | 0x0f));
+  for (uint8_t k = 0; k < FJ_PAD_JUMPS; ++k)
+  for (uint32_t x = 0; x < 3; ++x) for (uint32_t y = 0; y < 3; ++y) for (uint32_t b = 0; b < 256; ++b) {
+    const uint8_t r[8] = { axis[x], axis[y], 0x7f, 0x7f, 0x7f, (uint8_t)((b << 4) | 0x0f), (uint8_t)(b >> 4), 0 };
+    tusb_hid_simple_joystick_process_report(j, r, 8);
     ZxSpectrumHidJoystick hid;
-    const uint8_t ab = fj_generic_ab(hid.getjoystate(j), true);
-    const uint8_t rest = (uint8_t)(g & (FJ_JOY_LEFT | FJ_JOY_RIGHT | FJ_JOY_FIRE2 | FJ_JOY_FIRE3 | FJ_JOY_BT0));
-    const uint8_t fire = b & 1 ? FJ_JOY_FIRE : 0, ud = g & (FJ_JOY_UP | FJ_JOY_DOWN);
-    TEST_ASSERT_EQUAL_HEX8(rest | fire | (b & 2 ? FJ_JOY_UP : ud), fj_pad_b_up(g, ab));
-    TEST_ASSERT_EQUAL_HEX8(rest | fire | (b & 2 ? FJ_JOY_UP : ud & FJ_JOY_DOWN), fj_pad_b_only(g, ab));
-  }
-  for (uint32_t v = 0; v < 256; ++v) {
-    TEST_ASSERT_EQUAL_HEX8(v, fj_pad_b_up((uint8_t)v, fj_generic_ab((uint8_t)v, false)));
-    TEST_ASSERT_EQUAL_HEX8(v, fj_pad_b_only((uint8_t)v, fj_generic_ab((uint8_t)v, false)));
+    const uint8_t g = fj_generic_joy(hid.getjoystate(j), true);
+    const uint16_t c = fj_generic_controls(j->values.buttons);
+    const bool jump = b & (1u << k);
+    // As if the button were not there, and then up
+    const uint32_t n = b & ~(1u << k);
+    uint8_t want = (uint8_t)(g & 0x0f);
+    if (n & 1) want |= FJ_JOY_BT0 | FJ_JOY_FIRE;
+    if (n & 2) want |= FJ_JOY_FIRE;
+    if (n & 4) want |= FJ_JOY_FIRE2;
+    if (n & 8) want |= FJ_JOY_FIRE3;
+    const uint8_t up = (uint8_t)((want | FJ_JOY_UP) & ~FJ_JOY_DOWN);
+    TEST_ASSERT_EQUAL_HEX8(g, fj_pad_jump(g, c, FJ_DEV_GENERIC, FJ_PAD_B_FIRE, k));
+    TEST_ASSERT_EQUAL_HEX8(jump ? up : want, fj_pad_jump(g, c, FJ_DEV_GENERIC, FJ_PAD_B_UP, k));
+    TEST_ASSERT_EQUAL_HEX8(jump ? up : want & ~FJ_JOY_UP, fj_pad_jump(g, c, FJ_DEV_GENERIC, FJ_PAD_B_ONLY, k));
   }
 }
 
@@ -557,7 +613,10 @@ int main(void) {
   RUN_TEST(test_retro_made_up);
   RUN_TEST(test_retro_button_b);
   RUN_TEST(test_generic_fire);
-  RUN_TEST(test_generic_button_b);
+  RUN_TEST(test_jump_pad);
+  RUN_TEST(test_jump_retro);
+  RUN_TEST(test_jump_names);
+  RUN_TEST(test_generic_jump);
   RUN_TEST(test_generic_first_x_and_y);
   return UNITY_END();
 }

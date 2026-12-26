@@ -1327,7 +1327,7 @@ static void fj_cmd_help() {
 #endif
 #if ZX_SPECTRUM_NEXT
     "load <file.nex> | pause | run | frames <n> | nexstate | nexmem [pages|test [n]|dma|cpu|reset] | dcache [limit <n>]\n"
-    "stats [on|off] | esx [log|reset] | padb [fire|up|only] | padkeys [on|off|preset n|<control> <key>]\n"
+    "stats [on|off] | esx [log|reset] | padb [fire|up|only] [a|b|x|y|l|r|select] | padkeys [on|off|preset n|<control> <key>]\n"
 #endif
     );
   fj_ok();
@@ -1798,14 +1798,21 @@ static void fj_command(char* s) {
     fj_ok();
   }
   else if (!strcmp(cmd, "padb")) {
-    // The setting "Button B" for this run (the menu item saves it): padb [fire|up|only]
-    char* w = fj_next(&s);
-    if (w && !strcmp(w, "up")) fj_input_pad_b(FJ_PAD_B_UP);
-    else if (w && !strcmp(w, "only")) fj_input_pad_b(FJ_PAD_B_ONLY);
-    else if (w && !strcmp(w, "fire")) fj_input_pad_b(FJ_PAD_B_FIRE);
-    else if (w) { fj_err("padb [fire|up|only]"); return; }
+    // The settings "Button B" and "Button for up" for this run (the menu items save them):
+    // padb [fire|up|only] [a|b|x|y|l|r|select], either or both
     static const char* const names[3] = { "fire", "up", "only" };
-    fj_printf("padb %s\n", names[fj_input_pad_b()]);
+    uint8_t mode = fj_input_pad_b(), button = fj_input_pad_jump();
+    while (char* w = fj_next(&s)) {
+      uint8_t m = 0, b = 0;
+      while (m < 3 && strcmp(w, names[m])) ++m;
+      while (b < FJ_PAD_JUMPS && strcasecmp(w, fj_pad_jump_name(b))) ++b;
+      if (m < 3) mode = m;
+      else if (b < FJ_PAD_JUMPS) button = b;
+      else { fj_err("padb [fire|up|only] [a|b|x|y|l|r|select]"); return; }
+    }
+    fj_input_pad_b(mode);
+    fj_input_pad_jump(button);
+    fj_printf("padb %s button %s\n", names[mode], fj_pad_jump_name(button));
     fj_ok();
   }
   else if (!strcmp(cmd, "padkeys")) {

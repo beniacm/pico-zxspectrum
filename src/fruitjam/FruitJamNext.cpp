@@ -1063,6 +1063,8 @@ uint32_t __not_in_flash_func(fj_next_line)(uint32_t nl, uint32_t frame, uint16_t
       fj_in_live = true;
       __dmb();
       if (fj_live && !fj_hold) {
+        // (it may have waited for the Z80 before that was stopped)
+        zx_hstx_source_wait = (t0 - systick_hw->cvr) & 0xffffff;
         const uint32_t n = fj_zx->nextLine(nl, px);
         __dmb();
         fj_in_live = false;
@@ -1073,7 +1075,10 @@ uint32_t __not_in_flash_func(fj_next_line)(uint32_t nl, uint32_t frame, uint16_t
       // (held: the machine is being reset or loaded, the line above once more. Only when the display needs it: such
       // a line takes hardly any room, so the queue would have the lines of three frames, and after the reset the Z80
       // would wait for the display to use them up)
-      if (fj_hold && !zx_hstx_can_wait()) return 0;
+      if (fj_hold && !zx_hstx_can_wait()) {
+        zx_hstx_source_wait = (t0 - systick_hw->cvr) & 0xffffff;
+        return 0;
+      }
       continue;
     }
     fj_in_ring = true;

@@ -1327,7 +1327,7 @@ static void fj_cmd_help() {
 #endif
 #if ZX_SPECTRUM_NEXT
     "load <file.nex> | pause | run | frames <n> | nexstate | nexmem [pages|test [n]|dma|cpu|reset] | dcache [limit <n>]\n"
-    "stats [on|off] | esx [log|reset] | padb [fire|up|only] [a|b|x|y|l|r|select] | padkeys [on|off|preset n|<control> <key>]\n"
+    "stats [on|off] | esx [log|reset] | padb [fire|up|only] [a|b|x|y|l|r|select] | padfire [hold|tap] | padkeys [on|off|preset n|<control> <key>]\n"
 #endif
     );
   fj_ok();
@@ -1813,6 +1813,14 @@ static void fj_command(char* s) {
     fj_input_pad_b(mode);
     fj_input_pad_jump(button);
     fj_printf("padb %s button %s\n", names[mode], fj_pad_jump_name(button));
+    fj_ok();
+  }
+  else if (!strcmp(cmd, "padfire")) {
+    // The setting "Fire button" for this run (the menu item saves it): padfire [hold|tap]
+    char* w = fj_next(&s);
+    if (w && strcmp(w, "hold") && strcmp(w, "tap")) { fj_err("padfire [hold|tap]"); return; }
+    if (w) fj_input_fire_tap(!strcmp(w, "tap"));
+    fj_printf("padfire %s\n", fj_input_fire_tap() ? "tap" : "hold");
     fj_ok();
   }
   else if (!strcmp(cmd, "padkeys")) {

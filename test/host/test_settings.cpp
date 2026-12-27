@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 pico-zxspectrum contributors
 // The settings file of the Next image (ZxSpectrumSettings.cpp, ZxSpectrumFileSettings.cpp as they are): files of
-// all the sizes that earlier images saved, and the button for up (padJump)
+// all the sizes that earlier images saved, the button for up (padJump) and the fire button (padFire)
 #include "unity.h"
 #include "ZxSpectrumFileSettings.h"
 #include "FruitJamPad.h"
@@ -42,6 +42,7 @@ void test_no_file(void) {
   TEST_ASSERT_FALSE(load(&v));
   TEST_ASSERT_EQUAL_UINT8(0, v.padB);
   TEST_ASSERT_EQUAL_UINT8(FJ_PAD_JUMP_B, v.padJump);
+  TEST_ASSERT_EQUAL_UINT8(0, v.padFire);
 }
 
 // The files of next9 to next21 (28 bytes), next7 and next8 (16), next6 (12): all that they hold, and B
@@ -51,6 +52,7 @@ void test_old_files(void) {
     ZxSpectrumSettingValues o, v;
     old_values(&o);
     o.padJump = 5;   // (not in the file)
+    o.padFire = 1;
     put(&o, sizes[i]);
     TEST_ASSERT_TRUE(load(&v));
     TEST_ASSERT_EQUAL_UINT32(0x80, v.volume);
@@ -60,6 +62,28 @@ void test_old_files(void) {
     TEST_ASSERT_EQUAL_UINT8(sizes[i] >= 28 ? 1 : 0, v.padKeys);
     TEST_ASSERT_EQUAL_UINT8(sizes[i] >= 28 ? FJ_KEY(7, 2) : FJ_KEY_NONE, v.padKeyTable[5]);
     TEST_ASSERT_EQUAL_UINT8(FJ_PAD_JUMP_B, v.padJump);
+    TEST_ASSERT_EQUAL_UINT8(0, v.padFire);
+  }
+}
+
+// Byte 29: 1 is Tap, anything else Hold (next22 saves 0); the other bytes stay as next22 has them
+void test_fire_button(void) {
+  for (uint32_t f = 0; f < 256; ++f) {
+    ZxSpectrumSettingValues o, v;
+    old_values(&o);
+    o.padJump = 3;
+    uint8_t b[64];
+    memcpy(b, &o, sizeof(o));
+    b[29] = (uint8_t)f;
+    put(b, sizeof(o));
+    TEST_ASSERT_TRUE(load(&v));
+    TEST_ASSERT_EQUAL_UINT8(f == 1 ? 1 : 0, v.padFire);
+    TEST_ASSERT_EQUAL_UINT8(3, v.padJump);
+    TEST_ASSERT_TRUE(save(&v));
+    TEST_ASSERT_EQUAL_UINT32(32, get(b, sizeof(b)));
+    TEST_ASSERT_EQUAL_UINT8(f == 1 ? 1 : 0, b[29]);
+    o.padFire = b[29];
+    TEST_ASSERT_EQUAL_MEMORY(&o, b, 32);
   }
 }
 
@@ -99,5 +123,6 @@ int main(void) {
   RUN_TEST(test_old_files);
   RUN_TEST(test_each_button);
   RUN_TEST(test_out_of_range);
+  RUN_TEST(test_fire_button);
   return UNITY_END();
 }

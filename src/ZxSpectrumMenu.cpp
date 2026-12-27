@@ -157,6 +157,9 @@ void __attribute__((weak)) zx_pad_b_set(uint8_t) {}
 // The button that is up then (FruitJamPad.h FJ_PAD_JUMPS)
 uint8_t __attribute__((weak)) zx_pad_jump_get() { return FJ_PAD_JUMP_B; }
 void __attribute__((weak)) zx_pad_jump_set(uint8_t) {}
+// The fire buttons: 0 Hold, 1 Tap
+uint8_t __attribute__((weak)) zx_pad_fire_get() { return 0; }
+void __attribute__((weak)) zx_pad_fire_set(uint8_t) {}
 // The joystick type Keys: on or off, and the table of keys (ZxSpectrumSettings.h padKeyTable)
 bool __attribute__((weak)) zx_pad_keys_get(uint8_t* table) { return false; }
 void __attribute__((weak)) zx_pad_keys_set(bool on, const uint8_t* table) {}
@@ -225,7 +228,7 @@ ZxSpectrumMenu::ZxSpectrumMenu(
   _reset128kOp("Reset 128K ZX Spectrum"),
   
 #if ZX_SPECTRUM_NEXT
-  _joystick(0, 0, _wizCols, 7, _menuRowsPerItem),
+  _joystick(0, 0, _wizCols, 8, _menuRowsPerItem),
 #else
   _joystick(0, 0, _wizCols, 6, _menuRowsPerItem),
 #endif
@@ -786,6 +789,7 @@ ZxSpectrumMenu::ZxSpectrumMenu(
   _joystick.addOption(_padKeysOp.addQuickKey(&_k5));
   _joystick.addOption(_padTestOp.addQuickKey(&_k6));
   _joystick.addOption(_padJumpOp.addQuickKey(&_k7));
+  _joystick.addOption(_padFireOp.addQuickKey(&_k8));
 #endif
   _joystick.enableQuickKeys();
 #if ZX_SPECTRUM_NEXT
@@ -826,6 +830,20 @@ ZxSpectrumMenu::ZxSpectrumMenu(
     settings.padJump = zx_pad_jump_get();
     _zxSpectrumSettings->save(&settings);
     _joystick.repaint();   // (the name in "Button B" too)
+  });
+  // "Fire button": Hold, or Tap: each press is a short one for the game, however long the button is held.
+  // Choosing it goes to the other one; saved at once.
+  _padFireOp.onPaint([=](PicoPen *pen){
+    pen->clear();
+    pen->printAtF(0, 0, false, "%-*s[ %-*s]", _wizCol1Width, "Fire button", _wizCol2Width,
+      zx_pad_fire_get() ? "Tap (a held button is one press)" : "Hold");
+  });
+  _padFireOp.toggle([=]() {
+    zx_pad_fire_set(zx_pad_fire_get() ? 0 : 1);
+    ZxSpectrumSettingValues settings;
+    _zxSpectrumSettings->load(&settings);
+    settings.padFire = zx_pad_fire_get();
+    _zxSpectrumSettings->save(&settings);
   });
   // "Keys": the joystick type Keys (the pad presses Spectrum keys). Choosing it turns it on (saved
   // at once) and opens the screen of the keys; Kempston or Sinclair turn it off again.
@@ -1411,6 +1429,7 @@ void ZxSpectrumMenu::saveSettings() {
 #if ZX_SPECTRUM_NEXT
   zx_pad_b_to(settings, zx_pad_b_get());
   settings.padJump = zx_pad_jump_get();
+  settings.padFire = zx_pad_fire_get();
   settings.padKeys = zx_pad_keys_get(settings.padKeyTable) ? 1 : 0;
 #endif
   settings.audioDriverDefault[_videoDriverIndex] = 
@@ -1439,6 +1458,7 @@ void ZxSpectrumMenu::loadSettings() {
 #if ZX_SPECTRUM_NEXT
   zx_pad_b_set(zx_pad_b_of(settings));
   zx_pad_jump_set(settings.padJump);
+  zx_pad_fire_set(settings.padFire);
   zx_pad_keys_set(settings.padKeys == 1, settings.padKeyTable);
 #endif
   _zxSpectrum->setAudioDriver(&_zx_spectrum_audio_drivers[settings.audioDriverDefault[_videoDriverIndex]]);

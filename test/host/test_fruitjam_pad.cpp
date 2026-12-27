@@ -6,6 +6,7 @@
 // ZxSpectrumHidJoystick, as the Fruit Jam images use them.
 #include "unity.h"
 #include "tusb.h"
+#include <string.h>
 #include "hid_host_joy.h"
 #include "ZxSpectrumHidJoystick.h"
 // The setting "Button B" of the Next image (FJ_PAD_B_SETTING is on with ZX_SPECTRUM_NEXT); the
@@ -593,6 +594,110 @@ void test_generic_first_x_and_y(void) {
   }
 }
 
+// "Fire button: Tap". Four looks at the buttons in each frame; what is held is a string of the looks, one
+// character each: the buttons A, B, X, Y as the bits of a digit. Gives the frames with fire (bit j) of 40 as
+// '1', and checks that a tap is on for whole frames.
+static void taps(const char* looks, uint8_t dev, uint32_t j, char* out) {
+  uint8_t tap[4] = { 0, 0, 0, 0 };
+  uint16_t held = 0;
+  const uint32_t n = (uint32_t)strlen(looks);
+  for (uint32_t f = 0; f < 40; ++f) {
+    for (uint32_t i = 0; f && i < 4; ++i) fj_tap_frame(&tap[i]);
+    out[f] = fj_tap_on(tap[j]) ? '1' : '0';
+    for (uint32_t q = 0; q < 4; ++q) {
+      const uint32_t l = f * 4 + q;
+      const uint8_t c = l < n ? looks[l] : '0';
+      const uint8_t bits = fj_fire_bits(dev, fj_tap_new(&held, (uint8_t)(c <= '9' ? c - '0' : c - 'a' + 10), q == 0));
+      for (uint32_t i = 0; i < 4; ++i) if (bits & (0x10 << i)) fj_tap_press(&tap[i]);
+      TEST_ASSERT_EQUAL_INT(out[f] == '1', fj_tap_on(tap[j]));
+    }
+  }
+  out[40] = 0;
+}
+
+static uint32_t count(const char* s) { uint32_t n = 0; while (*s) n += *s++ == '1'; return n; }
+
+// Any length of a press, from one look to 25 frames, at any place in a frame: three frames, from the next one on
+void test_tap_length(void) {
+  for (uint32_t at = 0; at < 8; ++at) for (uint32_t len = 1; len <= 100; ++len) {
+    char l[161], o[41], w[41];
+    memset(l, '0', 160);
+    l[160] = 0;
+    memset(l + at, '1', len);
+    memset(w, '0', 40);
+    w[40] = 0;
+    memset(w + at / 4 + 1, '1', FJ_TAP_FRAMES);
+    taps(l, FJ_DEV_RETRO, 0, o);
+    TEST_ASSERT_EQUAL_STRING(w, o);
+  }
+}
+
+void test_tap_twice(void) {
+  char o[41];
+  // Pressed, let go for a whole frame, pressed again: two taps, two frames between
+  taps("1111" "0000" "1111", FJ_DEV_RETRO, 0, o);
+  TEST_ASSERT_EQUAL_STRING_LEN("0111001110000000", o, 16);
+  // After the first tap: from the next frame
+  taps("1100" "0000" "0000" "0000" "0000" "0000" "0100", FJ_DEV_RETRO, 0, o);
+  TEST_ASSERT_EQUAL_STRING_LEN("0111000111000000", o, 16);
+  // In the gap: the gap is kept
+  taps("1100" "0000" "0000" "0000" "0100", FJ_DEV_RETRO, 0, o);
+  TEST_ASSERT_EQUAL_STRING_LEN("0111001110000000", o, 16);
+  // Many while a tap is on: one is kept
+  taps("1000" "0000" "1000" "0000" "1000", FJ_DEV_RETRO, 0, o);
+  TEST_ASSERT_EQUAL_UINT32(2 * FJ_TAP_FRAMES, count(o));
+}
+
+// A contact that opens for less than a frame is no second press
+void test_tap_bounce(void) {
+  char o[41];
+  taps("1011" "1111" "1101" "1110" "0111" "1111", FJ_DEV_RETRO, 0, o);
+  TEST_ASSERT_EQUAL_STRING_LEN("0111000000000000", o, 16);
+}
+
+// Another button that is the same fire, pressed while the first is held: a tap of its own, after the first one
+// or beside it as the bits are
+void test_tap_other_button(void) {
+  char o[41];
+  taps("1111" "3333" "3333" "1111" "1111", FJ_DEV_RETRO, 0, o);
+  TEST_ASSERT_EQUAL_STRING_LEN("0111001110000000", o, 16);
+  taps("1111" "5555" "5555" "5555" "5555", FJ_DEV_PAD, 0, o);   // A, then X
+  TEST_ASSERT_EQUAL_STRING_LEN("0111000000000000", o, 16);
+  taps("1111" "5555" "5555" "5555" "5555", FJ_DEV_PAD, 1, o);
+  TEST_ASSERT_EQUAL_STRING_LEN("0011100000000000", o, 16);
+}
+
+// Which bits a button has are those of the button held
+void test_fire_bits(void) {
+  for (uint32_t b = 0; b < 16; ++b) {
+    uint8_t r[8];
+    rest(r);
+    r[5] = (uint8_t)(0x0f | (b & 1 ? 0x20 : 0) | (b & 2 ? 0x40 : 0) | (b & 4 ? 0x10 : 0) | (b & 8 ? 0x80 : 0));
+    fj_pad_state_t s = decode(r);
+    TEST_ASSERT_EQUAL_HEX8(b, fj_pad_controls(&s) >> 4);
+    TEST_ASSERT_EQUAL_HEX8(s.joy & 0xf0, fj_fire_bits(FJ_DEV_PAD, (uint8_t)b));
+    r[5] = (uint8_t)(0x0f | b << 4);
+    TEST_ASSERT_TRUE(fj_retro_decode(r, 8, &s));
+    TEST_ASSERT_EQUAL_HEX8(b, fj_pad_controls(&s) >> 4);
+    TEST_ASSERT_EQUAL_HEX8(s.joy & 0xf0, fj_fire_bits(FJ_DEV_RETRO, (uint8_t)b));
+    TEST_ASSERT_EQUAL_HEX8(b << 4, fj_fire_bits(FJ_DEV_BITS, (uint8_t)b));
+  }
+}
+
+// The type Keys: the buttons with the key of A
+void test_fire_keys(void) {
+  uint8_t t[FJ_PAD_KEYS];
+  fj_pad_preset(0, t);
+  TEST_ASSERT_EQUAL_HEX16(FJ_CTL_A | FJ_CTL_L, fj_fire_keys(t));   // Space
+  fj_pad_preset(1, t);
+  TEST_ASSERT_EQUAL_HEX16(FJ_CTL_A, fj_fire_keys(t));
+  t[0] = t[4];   // (a direction is none, also with that key)
+  t[6] = t[4];
+  TEST_ASSERT_EQUAL_HEX16(FJ_CTL_A | FJ_CTL_X, fj_fire_keys(t));
+  t[4] = FJ_KEY_NONE;
+  TEST_ASSERT_EQUAL_HEX16(0, fj_fire_keys(t));
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_rest);
@@ -618,5 +723,11 @@ int main(void) {
   RUN_TEST(test_jump_names);
   RUN_TEST(test_generic_jump);
   RUN_TEST(test_generic_first_x_and_y);
+  RUN_TEST(test_tap_length);
+  RUN_TEST(test_tap_twice);
+  RUN_TEST(test_tap_bounce);
+  RUN_TEST(test_tap_other_button);
+  RUN_TEST(test_fire_bits);
+  RUN_TEST(test_fire_keys);
   return UNITY_END();
 }

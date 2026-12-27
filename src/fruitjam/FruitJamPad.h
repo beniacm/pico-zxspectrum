@@ -237,6 +237,57 @@ static inline uint8_t fj_pad_state_game(const fj_pad_state_t* s, uint8_t mode, u
   return fj_pad_jump(s->joy, fj_pad_controls(s), s->ab & FJ_PAD_RETRO ? FJ_DEV_RETRO : FJ_DEV_PAD, mode, j);
 }
 
+// ---- "Fire button": Hold, or Tap (next23). With Tap each press of a fire button is fire for FJ_TAP_FRAMES
+// frames of the machine, however long the button is held, for games that take a held fire as many presses.
+// A tap is on from the start of the frame after the press. One more press is kept while a tap is on, and
+// comes after FJ_TAP_GAP frames without fire, so that the game sees two.
+#define FJ_TAP_FRAMES 3
+#define FJ_TAP_GAP    2
+
+// One tap: bits 0 to 2 count down to 0 (more than FJ_TAP_FRAMES + FJ_TAP_GAP: waits for the frame), bit 7: another press waits
+static inline void fj_tap_press(uint8_t* t) {
+  if (*t & 7) *t |= 0x80;
+  else *t = FJ_TAP_FRAMES + FJ_TAP_GAP + 1;
+}
+static inline void fj_tap_frame(uint8_t* t) {
+  if (!(*t & 7) || (--*t & 7)) return;
+  *t = *t ? FJ_TAP_FRAMES + FJ_TAP_GAP : 0;
+}
+static inline bool fj_tap_on(uint8_t t) { return (t & 7) > FJ_TAP_GAP && (t & 7) <= FJ_TAP_GAP + FJ_TAP_FRAMES; }
+
+// The buttons of one device, up to 8: which are pressed anew. held has them in bits 0 to 7, and in bits 8 to
+// 15 those seen down since the frame began. A button has to be up for a whole frame before it counts
+// again: a contact that opens for a moment is no new press. newFrame: the first look in a frame.
+static inline uint8_t fj_tap_new(uint16_t* held, uint8_t now, bool newFrame) {
+  uint8_t h = (uint8_t)*held, seen = (uint8_t)(*held >> 8);
+  if (newFrame) { h &= seen; seen = 0; }
+  const uint8_t n = (uint8_t)(now & ~h);
+  h |= now;
+  seen |= now;
+  *held = (uint16_t)(seen << 8 | h);
+  return n;
+}
+
+// The fire bits of the buttons A, B, X, Y (bits 0 to 3), as they are when held; FJ_DEV_BITS: an Xbox type pad,
+// the bits 4 to 7 of its state
+#define FJ_DEV_BITS 3
+static inline uint8_t fj_fire_bits(uint8_t dev, uint8_t b) {
+  if (dev == FJ_DEV_BITS) return (uint8_t)(b << 4);
+  if (dev == FJ_DEV_RETRO) return b & 0x0f ? FJ_JOY_FIRE : 0;
+  uint8_t j = b & 0x03 ? FJ_JOY_FIRE : 0;
+  if (dev == FJ_DEV_GENERIC && (b & 0x01)) j |= FJ_JOY_BT0;
+  if (b & 0x04) j |= FJ_JOY_FIRE2;
+  if (b & 0x08) j |= FJ_JOY_FIRE3;
+  return j;
+}
+
+// The type Keys: the buttons (FJ_CTL_A to FJ_CTL_SELECT) that are fire, those with the key of A
+static inline uint16_t fj_fire_keys(const uint8_t* table) {
+  uint16_t m = 0;
+  for (uint32_t c = 4; c < FJ_PAD_KEYS; ++c) if (table[4] != 0 && table[c] == table[4]) m |= (uint16_t)(1u << c);
+  return m;
+}
+
 // A key of the table: 0 none, else 1 + (line << 3 | bit) of the keyboard matrix
 // (line 0: Caps Shift Z X C V ... line 7: Space Symbol Shift M N B, as FruitJamInput.cpp)
 #define FJ_KEY(line, bit) ((uint8_t)(1 + (((line) << 3) | (bit))))

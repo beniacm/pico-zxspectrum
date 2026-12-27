@@ -38,7 +38,9 @@ typedef struct {
   // Added in next22, after the 28 bytes that next9 to next21 read (when they save, the file is 28
   // bytes again and this goes back to the default)
   uint8_t padJump;         // The button that padB is about (FruitJamPad.h FJ_PAD_JUMPS), 1: B
-  uint8_t reserved29[3];   // Not used, 0
+  // Added in next23, in a byte that next22 saves as 0
+  uint8_t padFire;         // The fire buttons of the pads: 0 Hold, 1 Tap (FruitJamPad.h FJ_TAP_FRAMES)
+  uint8_t reserved30[2];   // Not used, 0
 #endif
 } ZxSpectrumSettingValues;
 

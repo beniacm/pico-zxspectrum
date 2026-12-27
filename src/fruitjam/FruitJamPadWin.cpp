@@ -201,9 +201,10 @@ void FjPadWin::paintTest(PicoPen* pen) {
 
   // What the game gets from it
   static const char* const types[4] = { "Kempston", "Sinclair, keys 1-5", "Sinclair, keys 6-0", "Keys" };
-  if (v.type == FJ_VIEW_KEYS) snprintf(b, sizeof(b), "Joystick type: %s (no button for up with it)", types[v.type]);
-  else snprintf(b, sizeof(b), "Joystick type: %s, Button %s: %s", types[v.type],
-    fj_pad_jump_name(fj_input_pad_jump()), fj_pad_jump_mode_name(fj_input_pad_b(), fj_input_pad_jump()));
+  const char* const tap = fj_input_fire_tap() ? ", fire: Tap" : "";
+  if (v.type == FJ_VIEW_KEYS) snprintf(b, sizeof(b), "Joystick type: %s (no button for up with it)%s", types[v.type], tap);
+  else snprintf(b, sizeof(b), "Joystick type: %s, Button %s: %s%s", types[v.type],
+    fj_pad_jump_name(fj_input_pad_jump()), fj_pad_jump_mode_name(fj_input_pad_b(), fj_input_pad_jump()), tap);
   fj_line(pen, 0, 6, b);
   pen->printAt(0, 7, false, "The game gets: ");
   x = 15;

@@ -78,7 +78,8 @@ void ZxSpectrumSettings::sanitise(ZxSpectrumSettingValues *values) {
     }
     // The button for up: B unless it is one of the others
     values->padJump = fj_pad_jump_valid(values->padJump);
-    memset(values->reserved29, 0, sizeof(values->reserved29));
+    if (values->padFire != 1) values->padFire = 0;
+    memset(values->reserved30, 0, sizeof(values->reserved30));
 #endif
 
     // Audio output
@@ -137,6 +138,7 @@ void ZxSpectrumSettings::defaults(ZxSpectrumSettingValues *values) {
   values->padKeys = 0;
   fj_pad_preset(0, values->padKeyTable);   // Q A O P, Space; L Space, Select Enter
   values->padJump = FJ_PAD_JUMP_B;
+  values->padFire = 0;
 #endif
   for(uint32_t i = 0; i < (uint32_t)ZX_SPECTRUM_VIDEO_DRIVER_COUNT; ++i) {
     zx_spectrum_video_driver_t* videoDriver = getZxSpectrumVideoDriver((zx_spectrum_video_driver_enum_t)i);

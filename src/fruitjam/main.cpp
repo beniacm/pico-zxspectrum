@@ -267,6 +267,11 @@ static void fj_buttons_poll() {
 
 static volatile uint _frames = 0;
 
+#if ZX_SPECTRUM_NEXT
+// The frames of the machine, for the taps of the fire button (FruitJamInput.cpp)
+uint32_t __not_in_flash_func(fj_input_machine_frames)() { return zxSpectrum.frames(); }
+#endif
+
 void __not_in_flash_func(ZxRenderLoopCallbackLine)(int32_t y) {
 }
 

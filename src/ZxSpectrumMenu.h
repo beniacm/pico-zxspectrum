@@ -129,6 +129,8 @@ private:
   PicoOption _padTestOp;
   // The button that "Button B" is about: "Button for up", saved at once too
   PicoOption _padJumpOp;
+  // The fire buttons: Hold or Tap, saved at once too
+  PicoOption _padFireOp;
 #endif
 
   PicoSelect _mouse;

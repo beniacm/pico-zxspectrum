@@ -433,7 +433,7 @@ static uint8_t fj_pad_game(const fj_pad_state_t& s) {
   return fj_pad_keys_flag ? 0 : fj_pad_state_game(&s, fj_pad_b_mode, fj_pad_jump_button);
 }
 
-uint8_t FruitJamJoystick::joyGame(uint32_t pad) {
+uint8_t FruitJamJoystick::joyHold(uint32_t pad) {
   if (fj_pad_b_mode == FJ_PAD_B_FIRE && !fj_pad_keys_flag) return joy(pad);
   uint8_t j = 0;
   if (pad < FJ_PADS) {
@@ -453,6 +453,96 @@ uint8_t FruitJamJoystick::joyGame(uint32_t pad) {
     j |= fj_pad_keys_flag || !js[i]->buttons.length ? g
        : fj_pad_jump(g, fj_generic_controls(js[i]->values.buttons), FJ_DEV_GENERIC, fj_pad_b_mode, fj_pad_jump_button);
   }
+  return j;
+}
+#endif
+
+#if ZX_SPECTRUM_NEXT
+// ---- "Fire button: Tap" (FruitJamPad.h fj_tap_...)
+static bool fj_fire_tap;
+static struct {
+  uint32_t frame, polled;   // the frame of the machine the taps are at, and of the last look at the buttons
+  uint16_t held[FJ_PADS][3];// of each pad: with a decoder here, of the control port, generic
+  uint16_t heldKeys;        // the type Keys
+  uint8_t bit[FJ_PADS][4];  // the taps of the bits 4 to 7 of each pad
+  uint8_t key;              // the tap of the key of A, with the type Keys
+} fj_tap;
+
+void fj_input_fire_tap(bool on) {
+  fj_fire_tap = on;
+  memset(&fj_tap, 0, sizeof(fj_tap));
+  // (a button held now is no press)
+  memset(fj_tap.held, 0xff, sizeof(fj_tap.held));
+  fj_tap.heldKeys = 0xffff;
+  fj_tap.frame = fj_tap.polled = fj_input_machine_frames();
+  fj_pad_keys_dirty = true;
+}
+bool fj_input_fire_tap() { return fj_fire_tap; }
+// The hooks of ZxSpectrumMenu
+uint8_t zx_pad_fire_get() { return fj_fire_tap; }
+void zx_pad_fire_set(uint8_t tap) { fj_input_fire_tap(tap == 1); }
+
+// The taps to the frame that the machine is in: at each look of the game, so a tap has whole frames
+static void fj_tap_sync() {
+  const uint32_t f = fj_input_machine_frames();
+  uint32_t n = f - fj_tap.frame;
+  if (!n) return;
+  fj_tap.frame = f;
+  if (n > 16) n = 16;   // (a reset, a snapshot: all of them end)
+  const bool k = fj_tap_on(fj_tap.key);
+  while (n--) {
+    for (uint32_t p = 0; p < FJ_PADS; ++p) for (uint32_t i = 0; i < 4; ++i) fj_tap_frame(&fj_tap.bit[p][i]);
+    fj_tap_frame(&fj_tap.key);
+  }
+  if (k != fj_tap_on(fj_tap.key)) fj_pad_keys_dirty = true;
+}
+
+// The buttons, after the USB host task. In the menu no press counts, nor a button still held as it closes
+void FruitJamJoystick::firePoll(bool menu) {
+  fj_tap_sync();
+  const bool nf = fj_tap.polled != fj_tap.frame;
+  fj_tap.polled = fj_tap.frame;
+  // The button that is up is no fire
+  const uint8_t no = fj_pad_b_mode == FJ_PAD_B_FIRE ? 0 : (uint8_t)(FJ_PAD_JUMP_CTL(fj_pad_jump_button) >> 4);
+  for (uint32_t p = 0; p < FJ_PADS; ++p) {
+    uint8_t dev[3] = { FJ_DEV_PAD, FJ_DEV_PAD, FJ_DEV_GENERIC }, now[3] = { 0, 0, 0 };
+    const fj_pad_state_t* s[2] = { fj_pads[p].dev && tuh_mounted(fj_pads[p].dev) ? &fj_pads[p].s : NULL, &fj_sim_report[p] };
+    for (uint32_t i = 0; i < 2 && !fj_pad_keys_flag; ++i) {
+      if (!s[i]) continue;
+      if (s[i]->ab & FJ_PAD_RETRO) dev[i] = FJ_DEV_RETRO;
+      now[i] = (uint8_t)(fj_pad_controls(s[i]) >> 4) & 0x0f & ~no;
+    }
+    tusb_hid_simple_joystick_t* js[4];
+    const uint32_t n = tuh_hid_get_simple_joysticks(js, 4);
+    uint32_t k = 0;
+    for (uint32_t i = 0; i < n; ++i) {
+      if (fj_dev_is_own(js[i]->key.elements.dev_addr) || !js[i]->has_values || k++ != p) continue;
+      if (js[i]->buttons.length) now[2] = (uint8_t)(js[i]->values.buttons & 0x0f & (fj_pad_keys_flag ? 0x0f : ~no));
+      else { dev[2] = FJ_DEV_BITS; now[2] = _hid.getjoystate(js[i]) >> 4; }
+    }
+    uint8_t bits = 0;
+    for (uint32_t i = 0; i < 3; ++i) {
+      if (menu) fj_tap.held[p][i] = (uint16_t)(now[i] * 0x101);
+      else bits |= fj_fire_bits(dev[i], fj_tap_new(&fj_tap.held[p][i], now[i], nf));
+    }
+    // (all of them are one key of a Sinclair joystick)
+    if (bits && mode() != ZxSpectrumJoystickModeKempston) bits = FJ_JOY_FIRE;
+    for (uint32_t i = 0; i < 4; ++i) {
+      if (menu) fj_tap.bit[p][i] = 0;
+      else if (bits & (0x10 << i)) fj_tap_press(&fj_tap.bit[p][i]);
+    }
+  }
+  const uint8_t keys = fj_pad_keys_flag ? (uint8_t)((fj_input_pad_controls() & fj_fire_keys(fj_pad_table)) >> 4) : 0;
+  if (menu) { fj_tap.heldKeys = (uint16_t)(keys * 0x101); fj_tap.key = 0; }
+  else if (fj_tap_new(&fj_tap.heldKeys, keys, nf)) fj_tap_press(&fj_tap.key);
+}
+
+uint8_t FruitJamJoystick::joyGame(uint32_t pad) {
+  uint8_t j = joyHold(pad);
+  if (!fj_fire_tap || pad >= FJ_PADS) return j;
+  fj_tap_sync();
+  j = (uint8_t)((j & 0x0f) | fj_sim_joy[pad]);
+  for (uint32_t i = 0; i < 4; ++i) if (fj_tap_on(fj_tap.bit[pad][i])) j |= (uint8_t)(0x10 << i);
   return j;
 }
 #endif
@@ -597,6 +687,7 @@ uint16_t fj_input_pad_controls() {
 void fj_input_pad_update(bool menu) {
   static uint16_t lastC = 0xffff;
   static uint8_t lastM = 0xff;
+  if (fj_fire_tap && fj_joystick_self) fj_joystick_self->firePoll(menu);
   const uint16_t c = fj_input_pad_controls();
   const uint8_t m = (uint8_t)((menu ? 1 : 0) | (fj_pad_screen_on ? 2 : 0) | (fj_pad_keys_flag ? 4 : 0));
   if (c == lastC && m == lastM && !fj_pad_keys_dirty) return;
@@ -607,7 +698,8 @@ void fj_input_pad_update(bool menu) {
   for (uint32_t l = 0; l < 8; ++l) rows[l] = 0xff;
   if (!menu) {
     if (fj_pad_keys_flag) {
-      fj_pad_keys_rows(c, fj_pad_table, rows);
+      const uint16_t fire = fj_fire_tap ? fj_fire_keys(fj_pad_table) : 0;
+      fj_pad_keys_rows((uint16_t)((c & ~fire) | (fire && fj_tap_on(fj_tap.key) ? FJ_CTL_A : 0)), fj_pad_table, rows);
     }
     else {
       const uint16_t k = fj_pad_b_mode == FJ_PAD_B_FIRE ? c : c & ~FJ_PAD_JUMP_CTL(fj_pad_jump_button);
@@ -673,7 +765,7 @@ void fj_input_pad_view(fj_pad_view_t* v) {
     const ZxSpectrumJoystickMode mode = j->mode();
     v->type = mode == ZxSpectrumJoystickModeSinclairLR ? FJ_VIEW_SINCLAIR_1
             : mode == ZxSpectrumJoystickModeSinclairRL ? FJ_VIEW_SINCLAIR_6 : FJ_VIEW_KEMPSTON;
-    v->game = j->joyGame(p);
+    v->game = j->joyHold(p);   // (the machine stands: a tap would not end)
   }
 }
 #endif

@@ -239,6 +239,29 @@ run only (not saved; `only` is "Up, stick up off").
 - It takes 68 bytes of RAM (next-jam-7), and L and R in the menu 8 more (next-jam-8).
 - In next-jam-9 the settings file is 28 bytes (see below); "Button B" stays where it was.
 
+**"Fire button"** (next23, menu Joystick, item 8, Next image only) is Hold or Tap; choosing it goes to the
+other one and saves it at once. `padfire [hold|tap]` on the control port shows it or sets it for this run.
+
+- **Hold** (the default): fire as long as the button is held, as always.
+- **Tap**: each press is fire for 3 frames, also when the button is held for longer or was
+  pressed for less. The next one needs the button let go and pressed again. It is for games that take a held
+  Kempston fire as many presses, for example a list of what you carry that opens and closes as long as fire is down.
+- **Tap breaks everything that wants fire held**: automatic fire, charging a shot, holding on to something. Set it back to Hold
+  after the game. There is one setting for all games.
+- The 3 frames are those of the emulated machine: 60 ms at 50 Hz, 50 ms at 60 Hz, at any CPU speed. They
+  begin with the frame after the press, so fire comes up to 20 ms later than with Hold.
+- One press made while a tap is on is kept, and comes after 2 frames without fire. More are left out, so
+  about ten presses a second get through.
+- The button has to be up for a whole frame (20 to 40 ms) before it counts again, so a contact that bounces is one press.
+- It acts on every button that is fire: 1 to 4 of the Retro Games joystick, A and B of the DragonRise pad, its X
+  and Y (Kempston bits 5 and 6, each a tap of its own), other HID sticks and Xbox type pads, for Kempston and both
+  Sinclair types. A second fire button pressed while the first is held is a press too.
+- With the type Keys the fire is the key of A; other buttons with the same key are fire too (L with "QAOP + Space").
+- Directions, the button that is up ("Button for up"), Select, the keyboard and the control port's keys
+  and `joy` are not changed. The control port's `hid pad` is a pad, so it is.
+- A button still held as the menu closes is no press. The pad test shows the buttons as held, and "fire: Tap".
+- Saved as byte 29 of the settings file, 1 for Tap. Next22 and older images set it back to Hold when they save.
+
 **L and R in the menu** (next-jam-8, Next image only): while the menu is shown, the pad's L is
 the keyboard's Page Up and R its Page Down.
 
@@ -300,7 +323,7 @@ when they save, they cut the file back to 16 bytes, and next-jam-9 then reads Ke
 the default table. A file of 12, 13 or 16 bytes gives the defaults too.
 
 **The settings file since next22** is 32 bytes: byte 28 is "Button for up" (0 to 6, 1 is B; anything
-else reads as B), bytes 29 to 31 are 0. A file of next-jam-9 to next-jam-21 (28 bytes) or older gives B, so all is as it
+else reads as B), byte 29 is "Fire button" since next23 (1 is Tap, anything else Hold), bytes 30 and 31 are 0. A file of next-jam-9 to next-jam-21 (28 bytes) or older gives B, so all is as it
 was. Those images read their part of the longer file; when they save, "Button for up" is B again.
 
 **The Sinclair types** (menu Joystick, "Sinclair L+R" and "Sinclair R+L") press the keys of the
@@ -315,7 +338,8 @@ Sinclair joysticks. The left one is 1 left, 2 right, 3 down, 4 up, 5 fire; the r
 - **If a held fire counts as many presses** with Kempston, for example a list of what you carry that opens and
   closes as long as fire is down: some games wait for the keys to be let go, but not for the Kempston port, and
   would do so on the real machine too. Choose the Sinclair joystick in the game and "Sinclair R+L" here (most games
-  with one Sinclair joystick mean the keys 6 to 0; if nothing moves, take "Sinclair L+R").
+  with one Sinclair joystick mean the keys 6 to 0; if nothing moves, take "Sinclair L+R"). If the game has only
+  Kempston, set "Fire button" to Tap.
 
 ### The Retro Games joystick, and other USB sticks
 
@@ -740,6 +764,7 @@ port under `/sys/class/tty` (Linux). The commands most people need:
 | `jamctl.py usb desc` | (Next image, next-jam-16) the HID report descriptor of each interface in hex, as it was read when the device was plugged in (the first 400 bytes) |
 | `jamctl.py stats on` | (Next image, next-jam-17) [the statistics line](#the-statistics-line) on or off; alone it shows the state and the text of the last second. Not saved |
 | `jamctl.py padb up` | (Next image, next-jam-7) the setting "Button B" for this run: `fire`, `up` or (next-jam-8) `only` for "Up, stick up off"; alone it shows it. Not saved: the menu item saves it |
+| `jamctl.py padfire tap` | (Next image, next23) the setting "Fire button" for this run: `hold` or `tap`; without a word it is shown |
 | `jamctl.py padkeys` | (Next image, next-jam-9) the joystick type Keys: alone it shows the type, whether a screen has the pad, and the table. `padkeys on` or `off`, `padkeys preset 0` or `1` (QAOP + Space, Cursor), and `padkeys <control> <key>` (controls `up down left right a b x y l r select`; keys `a` to `z`, `0` to `9`, `enter`, `space`, `caps`, `sym`, or `none`) set them for this run. Not saved: the menu saves them |
 | `jamctl.py hangclear` | (Next image) clears the record of a hang of the main loop. The record stays in the RAM over restarts (not over power-off), so clear it before a check. |
 | `jamctl.py remote` | (Next image, next20) [the control port over WiFi](#the-control-port-over-wifi): its state; `remote on [port] [save]`, `remote off [save]` |
@@ -1471,6 +1496,9 @@ On one network with one access point, on 21 December, with the next-jam-3 releas
   Retro Games joystick, and on the board with pad reports sent through the control port (B, X, L and A as up,
   read by a small Z80 program at the Kempston port). Not tried on the board: the Retro Games joystick itself,
   R, Y and Select, and the change of the value in the menu. Which letters are printed on the joystick is not known.
+- **"Fire button: Tap"** (next23): tested on the PC only (`test_tap_...` in `test/host/test_fruitjam_pad.cpp`, byte 29 in
+  `test_settings.cpp`, and a game that opens and closes its list with a held fire: once for each press of 1 to 50 frames).
+  Not on the board, with no real pad or joystick, and the menu item not seen on a screen.
 - **The Sinclair joysticks in a read of several rows** (next23): tested on the PC only, with
   `test/host/test_keyboard.cpp` (every choice of rows, both Sinclair types) and with a game that waits for the keys;
   not on the board.

@@ -33,7 +33,10 @@ public:
 #if ZX_SPECTRUM_NEXT
   // For the game: as joy, with the setting "Button B" (B or another button can be up, FruitJamPad.h fj_pad_jump).
   // joy itself (the menu, the pad keys) keeps B as fire.
+  // With "Fire button" on Tap its fire is short (joyHold: as with Hold).
   uint8_t joyGame(uint32_t pad);
+  uint8_t joyHold(uint32_t pad);
+  void firePoll(bool menu);
   virtual uint8_t kempston() { return joyGame(0); }
 #else
   virtual uint8_t kempston() { return joy(0); }
@@ -56,6 +59,12 @@ void fj_input_pad_jump(uint8_t button);
 uint8_t fj_input_pad_jump();
 void fj_input_pad_b(uint8_t mode);
 uint8_t fj_input_pad_b();
+
+// The setting "Fire button" (padfire): false Hold (as before, the default), true Tap (FruitJamPad.h FJ_TAP_FRAMES).
+// Not for "joy" and the keys of the control port. The frames are those of the machine (main.cpp)
+void fj_input_fire_tap(bool on);
+bool fj_input_fire_tap();
+uint32_t fj_input_machine_frames();
 
 // The joystick type "Keys" (next9): each control of a pad with its own decoder presses the Spectrum key of
 // a table (FruitJamPad.h, FJ_PAD_KEYS entries, FJ_KEY codes); nothing goes to the joystick ports

@@ -1496,12 +1496,14 @@ On one network with one access point, on 21 December, with the next-jam-3 releas
   Retro Games joystick, and on the board with pad reports sent through the control port (B, X, L and A as up,
   read by a small Z80 program at the Kempston port). Not tried on the board: the Retro Games joystick itself,
   R, Y and Select, and the change of the value in the menu. Which letters are printed on the joystick is not known.
-- **"Fire button: Tap"** (next23): tested on the PC only (`test_tap_...` in `test/host/test_fruitjam_pad.cpp`, byte 29 in
-  `test_settings.cpp`, and a game that opens and closes its list with a held fire: once for each press of 1 to 50 frames).
-  Not on the board, with no real pad or joystick, and the menu item not seen on a screen.
+- **"Fire button: Tap"** (next23): tested on the PC (`test_tap_...` in `test/host/test_fruitjam_pad.cpp`, byte 29 in
+  `test_settings.cpp`, and a game that opens and closes its list with a held fire: once for each press of 1 to 50 frames),
+  and on the board with pad reports sent through the control port: a press of up to 2 seconds is 3 frames of fire, the menu
+  shows the item, the pad test shows "fire: Tap". Not tried on the board with this image: a real button pressed by hand,
+  the item chosen in the menu and saved, the type Keys, Xbox type pads. Whether a real stick's contact bounces was not measured.
 - **The Sinclair joysticks in a read of several rows** (next23): tested on the PC only, with
   `test/host/test_keyboard.cpp` (every choice of rows, both Sinclair types) and with a game that waits for the keys;
-  not on the board.
+  not on the board with this image.
 - **If "Button B" was on "Up, stick up off" before next22** and you play with a joystick: its own up is
   off in a game now (before, the setting did not act on joysticks). Choose "Up" instead.
 - **The setting "Button B" on other DragonRise pads.** It was tested with pad reports sent

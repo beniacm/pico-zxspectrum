@@ -17,6 +17,9 @@
 > * Jump on a button of your choice, on joysticks too: "Button for up" in the
 >   menu says which one is up (next-jam-22; on the board tried with pad
 >   reports sent through the control port, not yet by hand)
+> * "Fire button: Tap": a press is one short fire however long you hold it,
+>   for games that take a held Kempston fire as many presses; and the Sinclair
+>   joysticks are seen by games that read all key rows at once (next-jam-23)
 > * Games with nxc's own start menu: choose cheats and colours at each start
 > * Files of up to 1 GB over WiFi with `wifi get` (tried up to 64 MB)
 > * The control port over WiFi too: commands, keys and file transfers without

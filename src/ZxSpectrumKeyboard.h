@@ -55,13 +55,14 @@ $7ffe 	32766 	 %0111 1111 1111 1110 	A15 	Spc 	Sym shft 	M 	N 	B
   unsigned char __not_in_flash_func(read)(int address) {
     int rs = ~(address >> 8);
     unsigned int a = 0xff;    
-    const unsigned int b =  address | 0xf0;
-    if (b == 0xf7fe) {
-      if (_zxSpectrumJoystick) a = _zxSpectrumJoystick->getSinclairL();
+    // The Sinclair joysticks are keys of the rows of A11 (1 to 5) and A12 (6 to 0), also when
+    // several rows are read at once
+    if (rs & (1 << 3)) {
+      if (_zxSpectrumJoystick) a &= _zxSpectrumJoystick->getSinclairL();
       if (_zxSpectrumMouse) a &= _zxSpectrumMouse->getSinclairL();
     }
-    if (b == 0xeffe) {
-      if (_zxSpectrumJoystick) a = _zxSpectrumJoystick->getSinclairR();
+    if (rs & (1 << 4)) {
+      if (_zxSpectrumJoystick) a &= _zxSpectrumJoystick->getSinclairR();
       if (_zxSpectrumMouse) a &= _zxSpectrumMouse->getSinclairR();
     }
 

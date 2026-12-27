@@ -303,6 +303,20 @@ the default table. A file of 12, 13 or 16 bytes gives the defaults too.
 else reads as B), bytes 29 to 31 are 0. A file of next-jam-9 to next-jam-21 (28 bytes) or older gives B, so all is as it
 was. Those images read their part of the longer file; when they save, "Button for up" is B again.
 
+**The Sinclair types** (menu Joystick, "Sinclair L+R" and "Sinclair R+L") press the keys of the
+Sinclair joysticks. The left one is 1 left, 2 right, 3 down, 4 up, 5 fire; the right one is 6 left, 7 right, 8 down,
+9 up, 0 fire. With "L+R" the first pad is the left one, with "R+L" the right one.
+
+- Since next23 a program sees them in every read of the keyboard that includes their row. Up to next22
+  they were only in a read of that row alone (ports 0xF7FE and 0xEFFE), and a read of several rows at
+  once, such as 0x00FE for "any key", missed them. On the real machine they are in the same matrix as
+  the keys. A game that waits like that until all is let go did not wait for the joystick, and a "press any key"
+  did not see it. The fault was upstream's and in all images.
+- **If a held fire counts as many presses** with Kempston, for example a list of what you carry that opens and
+  closes as long as fire is down: some games wait for the keys to be let go, but not for the Kempston port, and
+  would do so on the real machine too. Choose the Sinclair joystick in the game and "Sinclair R+L" here (most games
+  with one Sinclair joystick mean the keys 6 to 0; if nothing moves, take "Sinclair L+R").
+
 ### The Retro Games joystick, and other USB sticks
 
 Since next-jam-16, in both Fruit Jam images ("Keys", the pad test and `usb desc` are in the Next
@@ -1457,6 +1471,9 @@ On one network with one access point, on 21 December, with the next-jam-3 releas
   Retro Games joystick, and on the board with pad reports sent through the control port (B, X, L and A as up,
   read by a small Z80 program at the Kempston port). Not tried on the board: the Retro Games joystick itself,
   R, Y and Select, and the change of the value in the menu. Which letters are printed on the joystick is not known.
+- **The Sinclair joysticks in a read of several rows** (next23): tested on the PC only, with
+  `test/host/test_keyboard.cpp` (every choice of rows, both Sinclair types) and with a game that waits for the keys;
+  not on the board.
 - **If "Button B" was on "Up, stick up off" before next22** and you play with a joystick: its own up is
   off in a game now (before, the setting did not act on joysticks). Choose "Up" instead.
 - **The setting "Button B" on other DragonRise pads.** It was tested with pad reports sent

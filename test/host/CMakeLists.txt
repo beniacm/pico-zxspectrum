@@ -38,6 +38,7 @@ foreach(target
   tape
   builtin
   fruitjam_pad
+  keyboard
   stats
   send
 )
@@ -51,6 +52,8 @@ foreach(target
   add_test(NAME ${target}_suite COMMAND ${target}_tests)
   set_tests_properties(${target}_suite PROPERTIES TIMEOUT 300)
 endforeach()
+
+target_sources(keyboard_tests PRIVATE ${PICO_PROJECT_FOLDER}/src/ZxSpectrumJoystick.cpp)
 
 # Other USB sticks: the joystick code of pico-hid-host (with patches/pico-hid-host-fruitjam.patch) as
 # the Fruit Jam images build it, with a stand-in for TinyUSB

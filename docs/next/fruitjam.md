@@ -1454,7 +1454,11 @@ On one network with one access point, on 21 December, with the next-jam-3 releas
   real power-off.
 - **`wifi get` of more than 64 MB** on the board (the PC test has 70 MB).
 - **"Button B" and "Button for up" by hand** (next22): tested on the PC with the reports of the pad and of the
-  Retro Games joystick. Which letters are printed on the joystick is not known.
+  Retro Games joystick, and on the board with pad reports sent through the control port (B, X, L and A as up,
+  read by a small Z80 program at the Kempston port). Not tried on the board: the Retro Games joystick itself,
+  R, Y and Select, and the change of the value in the menu. Which letters are printed on the joystick is not known.
+- **If "Button B" was on "Up, stick up off" before next22** and you play with a joystick: its own up is
+  off in a game now (before, the setting did not act on joysticks). Choose "Up" instead.
 - **The setting "Button B" on other DragonRise pads.** It was tested with pad reports sent
   through the control port and by hand on one pad. Which letter is printed on the button that
   the image takes as B (bit 6 of byte 5 of the report) can differ from pad to pad.

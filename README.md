@@ -14,6 +14,9 @@
 >   other stick)
 > * The USB pad: B as the only "up" (jump), any Spectrum key on any button,
 >   a pad test screen, page keys in the menu
+> * Jump on a button of your choice, on joysticks too: "Button for up" in the
+>   menu says which one is up (next-jam-22; on the board tried with pad
+>   reports sent through the control port, not yet by hand)
 > * Games with nxc's own start menu: choose cheats and colours at each start
 > * Files of up to 1 GB over WiFi with `wifi get` (tried up to 64 MB)
 > * The control port over WiFi too: commands, keys and file transfers without
